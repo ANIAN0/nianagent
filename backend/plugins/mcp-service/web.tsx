@@ -89,6 +89,7 @@ const PLUGIN_LABELS: Record<string, string> = {
   opencli: "OpenCLI",
   memos: "Memos",
   keydex: "Keydex",
+  "git-repos": "本地 Git 仓库",
   filebrowser: "FileBrowser",
   "notes-workbench": "笔记工作台",
   "file-workbench": "文件工作台",

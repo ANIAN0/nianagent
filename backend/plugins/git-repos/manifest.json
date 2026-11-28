@@ -1,0 +1,53 @@
+{
+  "id": "git-repos",
+  "name": "本地 Git 仓库",
+  "description": "扫描并索引本机 Git 仓库路径，支持自定义标签与备注，方便 Agent 按标签或关键词直接查找并阅读本地参考代码，支持经 MCP 网关对外共享。",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "defaultEnabled": true,
+  "entries": {
+    "app": "host.mjs",
+    "pi": "pi.mjs",
+    "web": "web.tsx"
+  },
+  "defaultConfiguration": {
+    "defaultScanDepth": 3,
+    "readOnly": false
+  },
+  "configurationSchema": {
+    "type": "object",
+    "properties": {
+      "defaultScanDepth": {
+        "type": "integer",
+        "title": "默认扫描深度",
+        "description": "添加扫描根目录时默认向下递归的最大目录层级（1-6）。",
+        "minimum": 1,
+        "maximum": 6
+      },
+      "readOnly": {
+        "type": "boolean",
+        "title": "只读模式",
+        "description": "开启后禁止 Agent 工具添加目录、触发扫描或修改标签备注，仅允许查询仓库与标签。"
+      }
+    },
+    "required": ["defaultScanDepth", "readOnly"],
+    "additionalProperties": false
+  },
+  "contributions": [
+    {
+      "id": "repos",
+      "kind": "page",
+      "title": "本地 Git 仓库",
+      "version": 1,
+      "remote": false
+    }
+  ],
+  "effects": [
+    "检查更新时获取当前分支的上游提交；用户选择拉取后可快进当前分支和工作区",
+    "按用户配置的根目录或单个路径只读扫描本机 Git 仓库（仅读取 .git/HEAD 与 .git/config，不修改仓库内容）",
+    "委托本机 GitHub CLI（gh repo clone）拉取用户指定的仓库到本地目录（不覆盖已有目录）",
+    "将扫描根目录、仓库路径索引、标签与备注保存在插件私有目录 catalog.json",
+    "为 Pi 会话提供按标签、关键词查询本地仓库路径及管理标签的工具",
+    "通过 Moon 对外 MCP 网关按用户授权共享仓库查询与标签管理工具"
+  ]
+}
