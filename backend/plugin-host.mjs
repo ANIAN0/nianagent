@@ -1,3 +1,5 @@
+import { createPluginRuntime } from "./plugin-capabilities.mjs"
+import { bounded } from "./plugin-scope.mjs"
 import { createProjectRegistry } from "./project-registry.mjs"
 import { setTranslationEnabled } from "./native-translation.mjs"
 import { loadPiSdk } from "./pi-sdk.mjs"
@@ -38,24 +40,6 @@ const root = fileURLToPath(new URL("./plugins/", import.meta.url))
 // This process's module cache outlives an import record. Removing a record must
 // not erase the fact that Node has already executed that same physical source.
 const executedSources = new Set()
-const bounded = async (
-  promise,
-  limit = 15000,
-  message = "插件资源释放超时，请重启Moon。"
-) => {
-  let timer
-  try {
-    return await Promise.race([
-      promise,
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), limit)
-      }),
-    ])
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
 const workbenchModules = new Map([
   ["notes-workbench", "notes"],
   ["skill-workbench", "skills"],
@@ -520,13 +504,7 @@ export class PluginHost {
           if (inactive()) return
           const workbenchKind =
             entry.sourceKind === "bundled" && workbenchModules.get(entry.id)
-          activating = module.activate({
-            ...(entry.sourceKind === "bundled" &&
-              entry.id === "selection-translate" && { setTranslationEnabled }),
-            ...(workbenchKind && {
-              workbench: (operations) =>
-                this.workbench.forModule(workbenchKind, operations),
-            }),
+          const common = {
             directory,
             configuration: JSON.parse(configuration),
             generation,
@@ -535,33 +513,17 @@ export class PluginHost {
             materials: this.ports.materials,
             sessions: this.ports.sessions,
             workspaces: this.ports.workspaces,
-            ...(entry.sourceKind === "bundled" && entry.id === "project-manager"
-              ? { mcp: this.ports.projectMcp }
-              : {}),
-            ...(entry.sourceKind === "bundled" &&
-            ["agents-md", "project-manager", "skill-workbench"].includes(
-              entry.id
-            )
-              ? { projects: this.projects }
-              : {}),
-            registerRemoteContextResolver,
             isActive: () =>
               entry.generation === generation &&
               entry.enabled &&
               entry.state === "active" &&
               !this.closed &&
               !this.frozen,
-            lease: (action) => this.lease(entry, action),
-            logs: this.logs,
-            // T20-3：传输终态日志只读诊断端口（查询+状态摘要），未装配时为 undefined
-            operationLog: this.ports.operationLog,
-            diagnostics: this.ports.diagnostics,
-            sharedTools: {
-              list: () => this.sharedToolGateway.catalog(),
-              call: (...args) => this.sharedToolGateway.call(...args),
-              subscribe: (listener) =>
-                this.sharedToolGateway.subscribe(listener),
+            lease: (action) => {
+              check(entry.generation === generation, "插件代次已变化。")
+              return this.lease(entry, action)
             },
+            logs: this.logs,
             emit: (event, payload) => {
               if (
                 typeof event !== "string" ||
@@ -582,7 +544,27 @@ export class PluginHost {
                 },
               })
             },
+          }
+          entry.runtime = createPluginRuntime(entry, common, {
+            setTranslationEnabled,
+            registerRemoteContextResolver,
+            workbench: (operations) =>
+              this.workbench.forModule(workbenchKind, operations),
+            mcp: this.ports.projectMcp,
+            projects: this.projects,
+            diagnostics: this.ports.diagnostics,
+            operationLog: this.ports.operationLog,
+            runtimeSnapshot: () => this.runtimeSnapshot(),
+            sharedTools: {
+              list: () => this.sharedToolGateway.catalog(),
+              call: (...args) => this.sharedToolGateway.call(...args),
+              subscribe: (listener) =>
+                this.sharedToolGateway.subscribe(listener),
+            },
           })
+          activating = Promise.resolve(
+            module.activate(entry.runtime.capabilities)
+          )
           // 有界激活：单个插件挂死不得拖住全部插件 RPC；超时上限供清单覆盖。
           application = await bounded(
             activating,
@@ -599,7 +581,12 @@ export class PluginHost {
           this.validateSharedTools(application.sharedTools || [])
         }
         if (!current()) {
-          await application?.close()
+          if (entry.runtime?.scope.isClosed())
+            await bounded(application?.close())
+          else
+            await (entry.runtime
+              ? entry.runtime.close(() => application?.close())
+              : application?.close())
           application = undefined
           if (entry.generation === generation) entry.state = "disabled"
           return
@@ -613,13 +600,19 @@ export class PluginHost {
         let failure = error
         if (!application && activating) {
           // 启动超时等场景的迟到实例：落定后立即释放，避免泄漏。
-          void activating.then(
-            (late) => late?.close?.(),
-            () => {}
-          )
+          void activating
+            .then(
+              (late) => late?.close?.(),
+              () => {}
+            )
+            .catch((cleanup) => {
+              entry.error = safeError(cleanup)
+            })
         }
         try {
-          await application?.close()
+          await (entry.runtime
+            ? entry.runtime.close(() => application?.close())
+            : application?.close())
           application = undefined
         } catch (cleanup) {
           // Keep the actual late instance reachable for the next close attempt.
@@ -690,6 +683,18 @@ export class PluginHost {
             ? ""
             : "所属插件未启用或加载失败。",
       })),
+    }
+  }
+  runtimeSnapshot() {
+    check(requestContext().source === "local", "仅本机可读取插件运行态。")
+    const runtimes = [...this.entries.values()]
+      .map((entry) => entry.runtime)
+      .filter(Boolean)
+    return {
+      capturedAt: new Date().toISOString(),
+      processes: runtimes.flatMap((r) => r.processes.summary()),
+      tasks: runtimes.flatMap((r) => r.tasks.summary()),
+      sharedServices: this.workbench.runtimeSnapshot(),
     }
   }
   async list(signal) {
@@ -1119,6 +1124,7 @@ export class PluginHost {
   }
   async stop(entry) {
     if (entry.stopping) return entry.stopping
+    entry.runtime?.beginClose()
     entry.state = "stopping"
     entry.generation++
     for (const controller of entry.operationCalls) controller.abort()
@@ -1126,8 +1132,13 @@ export class PluginHost {
     this.sharedChanged()
     const stopping = (async () => {
       const application = entry.application
-      const closing = this.releaseApplication(entry, "close")
-      const quiesced = this.releaseApplication(entry, "quiesce")
+      const closeApplication = () => this.releaseApplication(entry, "close")
+      const closing = entry.runtime
+        ? entry.runtime.close(closeApplication)
+        : closeApplication()
+      const quiesced = entry.runtime
+        ? Promise.resolve()
+        : this.releaseApplication(entry, "quiesce")
       try {
         await bounded(
           (async () => {
@@ -1157,8 +1168,10 @@ export class PluginHost {
                 failures.map((result) => result.reason),
                 "插件资源释放未确认，请重新停用；仍未确认时请重启Moon。"
               )
-          })()
+          })(),
+          12000
         )
+        entry.runtime = undefined
         entry.application = undefined
         entry.applicationGeneration = undefined
         entry.closing = undefined
@@ -1602,22 +1615,37 @@ export class PluginHost {
   }
   async freeze() {
     this.frozen = true
+    for (const entry of this.entries.values()) entry.runtime?.beginFreeze()
     for (const entry of this.entries.values())
       for (const controller of entry.sharedCalls) controller.abort()
     this.sharedChanged()
     const results = await Promise.allSettled(
-      [...this.entries.values()].flatMap((entry) => [
-        bounded(Promise.resolve().then(() => entry.application?.quiesce?.())),
-        bounded(entry.starting ?? Promise.resolve()),
-        bounded(Promise.allSettled([...entry.sharedPending])),
-      ])
+      [...this.entries.values()].map(async (entry) => {
+        await bounded(
+          Promise.all([
+            entry.runtime
+              ? entry.runtime.freeze(entry.application)
+              : Promise.resolve().then(() => entry.application?.quiesce?.()),
+            entry.starting,
+            Promise.allSettled(entry.sharedPending),
+          ])
+        )
+        entry.runtime?.finishFreeze()
+      })
     )
-    if (results.some((result) => result.status === "rejected"))
-      throw new Error("插件维护准备的资源释放未确认，请重启Moon。")
+    const failures = results.filter((result) => result.status === "rejected")
+    if (failures.length)
+      throw new AggregateError(
+        failures.map((item) => item.reason),
+        "插件维护准备失败。",
+        { cause: failures[0].reason }
+      )
   }
   async resume() {
     for (const entry of this.entries.values())
-      await entry.application?.resume?.()
+      await (entry.runtime
+        ? entry.runtime.resume(entry.application)
+        : entry.application?.resume?.())
     this.frozen = false
     this.sharedChanged()
     await this.initialize()

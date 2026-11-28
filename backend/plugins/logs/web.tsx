@@ -1,3 +1,5 @@
+import { rpcCall } from "@/lib/rpc/client"
+import type { PluginRuntimeSnapshot } from "@/contracts/rpc.generated"
 import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import { useEffect, useRef, useState } from "react"
 import {
@@ -225,10 +227,121 @@ const TRANSPORT_PRESETS: ReadonlyArray<readonly [TransportPreset, string]> = [
   ["startup", "宿主启动"],
 ]
 
-export function Page({ service: source = service }: { service?: LogsClient }) {
-  const [activeTab, setActiveTab] = useState<"diagnostics" | "activity">(
-    "diagnostics"
+function RuntimePanel() {
+  const [snapshot, setSnapshot] = useState<PluginRuntimeSnapshot>()
+  const [issue, setIssue] = useState("")
+  const [loading, setLoading] = useState(true)
+  const [revision, refresh] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    void rpcCall("pluginRuntimeSnapshot", {}, controller.signal)
+      .then((value) => {
+        if (!controller.signal.aborted) setSnapshot(value)
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) setIssue(message(error))
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
+    return () => controller.abort()
+  }, [revision])
+  const phases: Record<string, string> = {
+    starting: "启动中",
+    running: "运行中",
+    stopping: "停止中",
+    stopped: "已停止",
+    crashed: "异常退出",
+    cancelling: "取消中",
+    done: "已完成",
+    cancelled: "已取消",
+    failed: "失败",
+  }
+  const sections = [
+    {
+      title: "进程",
+      items: snapshot?.processes.map((p) => ({
+        id: p.id,
+        label: p.pluginId + " · " + p.name,
+        detail: [phases[p.state], p.pid && "PID " + p.pid]
+          .filter(Boolean)
+          .join(" · "),
+      })),
+    },
+    {
+      title: "任务",
+      items: snapshot?.tasks.map((t) => ({
+        id: t.id,
+        label: t.pluginId + " · " + t.safeSummary,
+        detail: phases[t.phase],
+      })),
+    },
+    {
+      title: "共享服务",
+      items: snapshot?.sharedServices.map((s) => ({
+        id: s.name,
+        label: s.name,
+        detail: [s.statusLabel, ...s.activeModules].join(" · "),
+      })),
+    },
+  ]
+  return (
+    <div className="flex min-w-0 flex-col gap-3" aria-busy={loading}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {snapshot && (
+          <time dateTime={snapshot.capturedAt}>
+            采集于 {formatFullTime(snapshot.capturedAt)}
+          </time>
+        )}
+        <Button
+          variant="outline"
+          disabled={loading}
+          onClick={() => {
+            setLoading(true)
+            setIssue("")
+            refresh((n) => n + 1)
+          }}
+        >
+          <RefreshCw />
+          刷新
+        </Button>
+      </div>
+      {issue && (
+        <Alert>
+          <AlertTitle>后台运行态读取失败</AlertTitle>
+          <AlertDescription>{issue}</AlertDescription>
+        </Alert>
+      )}
+      {loading && !snapshot && <Skeleton className="h-20" />}
+      {snapshot &&
+        sections.map(({ title, items }) => (
+          <section key={title} className="rounded-xl border bg-card p-4">
+            <h3 className="font-medium">{title}</h3>
+            {items?.length ? (
+              <ul className="divide-y">
+                {items.map((item) => (
+                  <li
+                    key={item.id}
+                    className="flex flex-wrap justify-between gap-2 py-2 text-sm"
+                  >
+                    <span className="min-w-0 break-all">{item.label}</span>
+                    <span className="text-muted-foreground">{item.detail}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-muted-foreground">暂无{title}记录</p>
+            )}
+          </section>
+        ))}
+    </div>
   )
+}
+
+export function Page({ service: source = service }: { service?: LogsClient }) {
+  const [activeTab, setActiveTab] = useState<
+    "diagnostics" | "activity" | "runtime"
+  >("diagnostics")
 
   // 工具活动状态
   const [draft, setDraft] = useState(blankFilter)
@@ -455,7 +568,7 @@ export function Page({ service: source = service }: { service?: LogsClient }) {
       <Tabs
         value={activeTab}
         onValueChange={(next) =>
-          setActiveTab(next as "diagnostics" | "activity")
+          setActiveTab(next as "diagnostics" | "activity" | "runtime")
         }
         className="gap-3"
       >
@@ -463,6 +576,7 @@ export function Page({ service: source = service }: { service?: LogsClient }) {
           <TabsList aria-label="日志类型">
             <TabsTrigger value="diagnostics">诊断日志</TabsTrigger>
             <TabsTrigger value="activity">工具活动</TabsTrigger>
+            <TabsTrigger value="runtime">后台运行态</TabsTrigger>
           </TabsList>
           <div className="flex items-center gap-2">
             {activeTab === "diagnostics" && (
@@ -476,21 +590,23 @@ export function Page({ service: source = service }: { service?: LogsClient }) {
                 导出
               </Button>
             )}
-            <Button
-              variant="outline"
-              className="text-xs"
-              disabled={
-                activeTab === "diagnostics" ? transportPending : pending
-              }
-              onClick={() =>
-                activeTab === "diagnostics"
-                  ? loadTransport(transportDraft)
-                  : loadActivity(query.offset, query.filter)
-              }
-            >
-              <RefreshCw className="size-3.5" />
-              刷新
-            </Button>
+            {activeTab !== "runtime" && (
+              <Button
+                variant="outline"
+                className="text-xs"
+                disabled={
+                  activeTab === "diagnostics" ? transportPending : pending
+                }
+                onClick={() =>
+                  activeTab === "diagnostics"
+                    ? loadTransport(transportDraft)
+                    : loadActivity(query.offset, query.filter)
+                }
+              >
+                <RefreshCw className="size-3.5" />
+                刷新
+              </Button>
+            )}
           </div>
         </div>
 
@@ -795,6 +911,9 @@ export function Page({ service: source = service }: { service?: LogsClient }) {
           </div>
         </TabsContent>
 
+        <TabsContent value="runtime">
+          {activeTab === "runtime" && <RuntimePanel />}
+        </TabsContent>
         <TabsContent value="activity">
           <div
             className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card"

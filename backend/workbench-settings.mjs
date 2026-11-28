@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises"
+import { readSavedJson } from "./plugin-sdk/json-file.mjs"
 import { join } from "node:path"
 
 export const workbenchSettingsFile = (plugins) =>
@@ -13,7 +13,8 @@ export function workbenchDirectories(plugins) {
 
 async function readSettings(file) {
   try {
-    const value = JSON.parse(await readFile(file, "utf8"))
+    const value = await readSavedJson(file, undefined, "工作台端口")
+    if (value === undefined) return null
     if (
       !Number.isSafeInteger(value?.revision) ||
       value.revision < 0 ||
@@ -24,7 +25,6 @@ async function readSettings(file) {
       throw new Error("配置字段无效")
     return { port: value.port, revision: value.revision }
   } catch (error) {
-    if (error.code === "ENOENT") return null
     throw new Error(`工作台端口配置无法读取，原文件已保留：${file}`, {
       cause: error,
     })

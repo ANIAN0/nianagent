@@ -1,5 +1,6 @@
 // Generated from backend/schema.mjs and backend/contract.mjs. Do not edit.
 export const transportRecoveryByOperation = {
+  pluginRuntimeSnapshot: "reload",
   pluginResource: "reload",
   pluginList: "reload",
   pluginConfigure: "check",
@@ -125,6 +126,85 @@ export type FrontendPerfReportRequest = {
 export type FrontendPerfReportResult = {
   /** 本批交给本机诊断写入器的样本条数；日志异步落盘，重复样本可能合并。 */
   accepted: number
+}
+export type RuntimeProcessSummary = {
+  /** 受信清单声明的稳定标识 */
+  id: string
+  /** 受信清单声明的稳定标识 */
+  pluginId: string
+  /** 进程名称 */
+  name: string
+  /** 类别 */
+  kind: "exec" | "supervised"
+  /**  */
+  pid?: number
+  /** 进程状态 */
+  state: "starting" | "running" | "stopping" | "stopped" | "crashed"
+  /**  */
+  managed: boolean
+  /** 冻结策略 */
+  onQuiesce: "keep" | "cancel" | "stop"
+  /** 启动时间 */
+  startedAt: string
+  /**  */
+  errorCategory: RuntimeErrorCategory
+}
+export type RuntimeErrorCategory =
+  | "none"
+  | "port_in_use"
+  | "start_failed"
+  | "startup_timeout"
+  | "exited"
+  | "disconnected"
+  | "config_error"
+  | "unknown"
+export type RuntimeTaskSummary = {
+  /** 受信清单声明的稳定标识 */
+  id: string
+  /** 受信清单声明的稳定标识 */
+  pluginId: string
+  /** 任务类型 */
+  kind: string
+  /** 状态 */
+  phase: "running" | "cancelling" | "done" | "failed" | "cancelled"
+  /**  */
+  terminal: boolean
+  /** 安全摘要 */
+  safeSummary: string
+  /**  */
+  progress?: number
+  /** 开始时间 */
+  startedAt: string
+  /** 完成时间 */
+  finishedAt?: string
+}
+export type RuntimeSharedServiceSummary = {
+  /** 服务名 */
+  name: string
+  /**  */
+  running: boolean
+  /**  */
+  external: boolean
+  /**  */
+  port?: number
+  /**  */
+  pid?: number
+  /**  */
+  activeModules: string[]
+  /**  */
+  errorCategory: RuntimeErrorCategory
+  /** 状态 */
+  statusLabel: string
+}
+export type PluginRuntimeSnapshot = {
+  /** 采集时间 */
+  capturedAt: string
+  /**  */
+  processes: RuntimeProcessSummary[]
+  /**  */
+  tasks: RuntimeTaskSummary[]
+  /**  */
+  sharedServices: RuntimeSharedServiceSummary[]
 }
 export type PluginContribution = {
   /** 受信清单声明的稳定标识 */
@@ -1489,6 +1569,7 @@ export type AuthState = {
 export type RpcRequests = {
   bootStatus: Record<string, never>
   telemetryReportPerf: FrontendPerfReportRequest
+  pluginRuntimeSnapshot: Record<string, never>
   pluginResource: {
     /** 受信清单声明的稳定标识 */
     id: string
@@ -1959,6 +2040,7 @@ export type RpcRequests = {
 export type RpcResults = {
   bootStatus: BrowserBootStatus
   telemetryReportPerf: FrontendPerfReportResult
+  pluginRuntimeSnapshot: PluginRuntimeSnapshot
   pluginResource: PluginResource
   pluginList: PluginDescriptor[]
   pluginConfigure: PluginDescriptor

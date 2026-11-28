@@ -171,6 +171,16 @@ app 入口可以在本机回环地址托管独立工作台页面（mcp-service �
 
 未声明不能显示为“没有影响”。取消选择某个工具，不等于停用插件的事件钩子；工具是否可调用遵循 Pi 对应工具暴露方式和 Moon 正式配置契约。
 
+## 应用插件的后台能力
+
+每次 `activate(host)` 获得独立的生命周期作用域。完整签名见 [PluginHostContext](../backend/plugin-app.d.mts)。`host.scope.guard()` 检查当前是否接受业务，`onDispose` 登记资源回收，`setTimeout` 和 `setInterval` 返回取消函数。宿主在停用时中止作用域信号。
+
+`host.processes.exec` 接受可执行文件和 argv 数组，返回退出码、stdout、stderr 和耗时。二进制输出选择 `encoding: "buffer"`。常驻服务使用 `supervise`，明确声明冻结时保留或停止。需要 Windows Job Object 保护时设置 `requireManaged: true`，缺少启动器会拒绝执行。
+
+`host.tasks.run` 按 key 阻止重复执行。任务可以通过回调中的 `exec` 执行同一冻结策略的命令，通过 `report` 更新进度；`handle.done` 在成功、失败和取消时均返回终态快照。全局诊断会显示 `safeSummary`、任务类别和进程名称，请使用固定业务文案。
+
+`host.storage` 以插件目录为根读写 JSON，`updateJson` 比较 revision 后提交下一版本。`host.secrets` 以组为单位保存字符串凭据，旧文件迁移成功后才移除源文件。凭据存于本机私有文件，插件应控制其展示与传输。
+
 ## 对外共享工具与 MCP
 
 应用入口 `activate(host)` 可选返回 `sharedTools`；正式类型直接列在下方。它独立于 Pi 聊天工具工厂，不捕获某场聊天的工具实例，也不要求先创建聊天或运行模型。宿主按 `<plugin-id>__<name>` 提供带归属的稳定名称、描述、严格对象参数 schema，以及标准文本、图片和可选结构化结果。

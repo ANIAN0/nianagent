@@ -21,6 +21,87 @@ const json = s(
   { maxLength: 16777216 }
 )
 export const pluginSchemas = {
+  RuntimeProcessSummary: o(
+    {
+      id,
+      pluginId: id,
+      name: s("进程名称"),
+      kind: s("类别", { enum: ["exec", "supervised"] }),
+      pid: { type: "integer" },
+      state: s("进程状态", {
+        enum: ["starting", "running", "stopping", "stopped", "crashed"],
+      }),
+      managed: { type: "boolean" },
+      onQuiesce: s("冻结策略", { enum: ["keep", "cancel", "stop"] }),
+      startedAt: s("启动时间"),
+      errorCategory: r("RuntimeErrorCategory"),
+    },
+    [
+      "id",
+      "pluginId",
+      "name",
+      "kind",
+      "state",
+      "managed",
+      "onQuiesce",
+      "startedAt",
+      "errorCategory",
+    ]
+  ),
+  RuntimeErrorCategory: s("故障分类", {
+    enum: [
+      "none",
+      "port_in_use",
+      "start_failed",
+      "startup_timeout",
+      "exited",
+      "disconnected",
+      "config_error",
+      "unknown",
+    ],
+  }),
+  RuntimeTaskSummary: o(
+    {
+      id,
+      pluginId: id,
+      kind: s("任务类型"),
+      phase: s("状态", {
+        enum: ["running", "cancelling", "done", "failed", "cancelled"],
+      }),
+      terminal: { type: "boolean" },
+      safeSummary: s("安全摘要", { maxLength: 120 }),
+      progress: { type: "number" },
+      startedAt: s("开始时间"),
+      finishedAt: s("完成时间"),
+    },
+    ["id", "pluginId", "kind", "phase", "terminal", "safeSummary", "startedAt"]
+  ),
+  RuntimeSharedServiceSummary: o(
+    {
+      name: s("服务名"),
+      running: { type: "boolean" },
+      external: { type: "boolean" },
+      port: { type: "integer" },
+      pid: { type: "integer" },
+      activeModules: a(s("使用模块")),
+      errorCategory: r("RuntimeErrorCategory"),
+      statusLabel: s("状态"),
+    },
+    [
+      "name",
+      "running",
+      "external",
+      "activeModules",
+      "errorCategory",
+      "statusLabel",
+    ]
+  ),
+  PluginRuntimeSnapshot: o({
+    capturedAt: s("采集时间"),
+    processes: { type: "array", items: r("RuntimeProcessSummary") },
+    tasks: { type: "array", items: r("RuntimeTaskSummary") },
+    sharedServices: a(r("RuntimeSharedServiceSummary")),
+  }),
   PluginContribution: o({
     id,
     kind: s("网页贡献类型", { enum: ["page", "session-tab", "delivery"] }),
@@ -142,6 +223,14 @@ const op = (
   transportRecovery: recovery,
 })
 export const pluginOperations = {
+  pluginRuntimeSnapshot: op(
+    "plugins.runtimeSnapshot",
+    [],
+    o({}),
+    r("PluginRuntimeSnapshot"),
+    "读取本机插件后台运行态",
+    {}
+  ),
   pluginResource: op(
     "plugins.resource",
     ["id", "path", "generation", "$signal"],

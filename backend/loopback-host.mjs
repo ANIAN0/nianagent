@@ -3,7 +3,7 @@
 // Host/Origin 校验由各插件执行（MCP 使用官方 SDK 校验器），此处只沉淀双方重复的实现。
 import { spawn } from "node:child_process"
 import { access, readFile } from "node:fs/promises"
-import { createServer } from "node:net"
+import { portIsFree, killProcessTree as killTree } from "./plugin-processes.mjs"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { replaceJson } from "./atomic-file.mjs"
@@ -14,16 +14,6 @@ import {
   readWorkbenchSettings,
 } from "./workbench-settings.mjs"
 import { packagedWorkbenchEntry, workbenchAppPath } from "./workbench-paths.mjs"
-
-/** 读取带兜底的 JSON 配置文件：缺失返回 fallback，损坏抛出保留原文的中文错误。 */
-export async function readSavedJson(file, fallback, label) {
-  try {
-    return JSON.parse(await readFile(file, "utf8"))
-  } catch (error) {
-    if (error.code === "ENOENT") return fallback
-    throw new Error(`${label}配置无法读取，原文件已保留。`, { cause: error })
-  }
-}
 
 export const sendJson = (res, status, value) => {
   res.writeHead(status, {
@@ -77,53 +67,6 @@ const resolveStandaloneEntry = async () => {
 const pause = (ms) =>
   new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
 
-async function killTree(child) {
-  if (!child || child.exitCode !== null || child.killed) return
-  const pid = child.pid
-  if (!pid) return
-  if (process.platform === "win32") {
-    await new Promise((resolvePromise) => {
-      const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
-        stdio: "ignore",
-        windowsHide: true,
-      })
-      killer.once("exit", () => resolvePromise(undefined))
-      killer.once("error", () => resolvePromise(undefined))
-    })
-  } else {
-    try {
-      child.kill("SIGTERM")
-    } catch {
-      /* ignore */
-    }
-    await Promise.race([
-      new Promise((resolvePromise) => child.once("exit", resolvePromise)),
-      pause(3000),
-    ])
-    if (child.exitCode === null) {
-      try {
-        child.kill("SIGKILL")
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-}
-
-// 健康接口超时也可能是端口已占用。只有成功绑定回环地址才尝试启动。
-async function portIsFree(port) {
-  const listener = createServer()
-  return new Promise((done, reject) => {
-    listener.once("error", (error) => {
-      if ("code" in error && error.code === "EADDRINUSE") done(false)
-      else reject(error)
-    })
-    listener.listen({ host: "127.0.0.1", port, exclusive: true }, () =>
-      listener.close(() => done(true))
-    )
-  })
-}
-
 export function createWorkbenchSupervisor(plugins, logs) {
   const dataDirs = workbenchDirectories(resolve(plugins))
   const settingsFile = workbenchSettingsFile(plugins)
@@ -147,6 +90,11 @@ export function createWorkbenchSupervisor(plugins, logs) {
   let external = false
   let running = false
   let issue = ""
+  let category = "none"
+  function rememberIssue(error) {
+    issue = error instanceof Error ? error.message : String(error)
+    category = error?.category || "start_failed"
+  }
   let closed = false
   let connecting
   let changing
@@ -207,7 +155,10 @@ export function createWorkbenchSupervisor(plugins, logs) {
         .some((value) => ["1", "notes", "skills"].includes(value.trim()))
     const packagedEntry = join(sharedDir, packagedWorkbenchEntry)
     if (packaged && !(await exists(packagedEntry))) {
-      throw new Error(`缺少随包工作台入口：${packagedWorkbenchEntry}`)
+      throw Object.assign(
+        new Error(`缺少随包工作台入口：${packagedWorkbenchEntry}`),
+        { category: "config_error" }
+      )
     }
     const standaloneEntry = packaged
       ? packagedEntry
@@ -226,6 +177,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
     let proc
     if (!devMode && standaloneEntry) {
       proc = spawn(process.execPath, [standaloneEntry], {
+        detached: process.platform !== "win32",
         cwd: dirname(standaloneEntry),
         env,
         stdio: ["ignore", "pipe", "pipe"],
@@ -247,6 +199,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
           cwd: workbenchAppDir,
           env,
           stdio: ["ignore", "pipe", "pipe"],
+          detached: process.platform !== "win32",
           windowsHide: true,
         }
       )
@@ -266,6 +219,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
         child = null
         running = false
         if (!closed && code !== 0 && code !== null) {
+          category = "exited"
           issue = `独立工作台进程已退出（code=${code}）`
           void event("exited", issue)
         }
@@ -292,22 +246,28 @@ export function createWorkbenchSupervisor(plugins, logs) {
       await pause(300)
     }
     await killTree(proc)
-    throw new Error("独立工作台启动超时，未通过 /api/health 检查。")
+    throw Object.assign(
+      new Error("独立工作台启动超时，未通过 /api/health 检查。"),
+      { category: "startup_timeout" }
+    )
   }
 
   const stopChild = async () => {
     const current = child
-    child = null
+    await killTree(current)
+    if (child === current) child = null
     external = false
     running = false
-    await killTree(current)
   }
 
   const canReuse = async (port) => {
     if (await probeHealth(port)) return true
     if (!(await portIsFree(port)))
-      throw new Error(
-        `${label}端口 ${port} 已占用，无法确认工作台类型和数据目录。`
+      throw Object.assign(
+        new Error(
+          `${label}端口 ${port} 已占用，无法确认工作台类型和数据目录。`
+        ),
+        { category: "port_in_use" }
       )
     return false
   }
@@ -332,7 +292,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
     try {
       adopt(await connect(settings.port))
     } catch (error) {
-      issue = error instanceof Error ? error.message : String(error)
+      rememberIssue(error)
       throw error
     }
   }
@@ -358,7 +318,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
         await event(external ? "connected" : "started")
         return !closed
       } catch (error) {
-        issue = error instanceof Error ? error.message : String(error)
+        rememberIssue(error)
         await event("start_failed", issue)
         return false
       }
@@ -451,7 +411,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
               await replaceJson(settingsFile, next, { signal })
             } catch (error) {
               await stopChild()
-              issue = error instanceof Error ? error.message : String(error)
+              rememberIssue(error)
               if (restore && !closed) await restartChild()
               throw error
             }
@@ -500,6 +460,37 @@ export function createWorkbenchSupervisor(plugins, logs) {
 
   return {
     forModule,
+    runtimeSnapshot() {
+      if (!activeModules.size && !running && !issue) return []
+      const errorCategory = issue
+        ? category
+        : external && !running
+          ? "disconnected"
+          : "none"
+      const labels = {
+        none: running ? "运行中" : "已停止",
+        port_in_use: "端口被占用",
+        startup_timeout: "启动超时",
+        exited: "进程已退出",
+        start_failed: "启动失败",
+        disconnected: "外部连接已断开",
+        config_error: "工作台配置错误",
+      }
+      return [
+        {
+          name: label,
+          running,
+          external,
+          ...(settings && { port: settings.port }),
+          ...(child?.pid && { pid: child.pid }),
+          activeModules: [
+            ...new Set([...activeModules].map((token) => token.description)),
+          ],
+          errorCategory,
+          statusLabel: labels[errorCategory],
+        },
+      ]
+    },
     close() {
       if (closing) return closing
       closed = true
