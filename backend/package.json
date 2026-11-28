@@ -11,7 +11,8 @@
     "!plugins/**/*.test.mjs",
     "!plugins/**/test-fixtures/**",
     "plugins/**/manifest.json",
-    "plugins/screen-pin/ScreenPin.cs"
+    "plugins/screen-pin/ScreenPin.cs",
+    "plugins/resource-monitor/ResourceMonitor.cs"
   ],
   "type": "module",
   "dependencies": {

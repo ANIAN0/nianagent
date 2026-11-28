@@ -30,7 +30,8 @@ export async function backendSourceFiles(directory) {
       entry.isFile() &&
       (path.endsWith(".mjs") ||
         (kind === "plugins" && basename(path) === "manifest.json") ||
-        path === join(root, "plugins", "screen-pin", "ScreenPin.cs")) &&
+        path === join(root, "plugins", "screen-pin", "ScreenPin.cs") ||
+        path === join(root, "plugins", "resource-monitor", "ResourceMonitor.cs")) &&
       !basename(path).endsWith(".test.mjs")
     )
       files.push(local.replaceAll("\\", "/"))

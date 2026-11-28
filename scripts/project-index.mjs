@@ -212,6 +212,10 @@ export const directoryRules = {
     "全局划词翻译插件",
     "插件启停绑定桌面宿主内的快捷键和译文窗口。",
   ],
+  "backend/plugins/resource-monitor": [
+    "当前 Moon 实例资源监视器",
+    "插件启停管理置顶桌面窗口，按需采集进程与前端性能。",
+  ],
   "backend/plugins/screen-pin": [
     "Windows 全局截图与置顶贴图",
     "插件管理快捷键和桌面窗口生命周期。",

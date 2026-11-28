@@ -1,3 +1,7 @@
+import {
+  monitorOperations,
+  monitorModule,
+} from "../backend/plugins/resource-monitor/contract.mjs"
 import { readFileSync, readdirSync } from "node:fs"
 import { resolve } from "node:path"
 import { operations, schemas } from "../backend/contract.mjs"
@@ -494,6 +498,9 @@ const pluginCallers = {
   filebrowser: Object.fromEntries(
     Object.keys(filebrowserOperations).map((name) => [name, ["web.tsx"]])
   ),
+  "resource-monitor": {
+    frontend: ["src/features/plugins/resource-monitor.ts"],
+  },
   logs: { query: ["web.tsx"], detail: ["web.tsx"] },
   "file-workbench": {
     git: ["git-viewer.tsx"],
@@ -627,6 +634,7 @@ export function createApiDocumentation() {
     memos: [memosOperations, memosModule],
     keydex: [keydexOperations, keydexModule],
     filebrowser: [filebrowserOperations, filebrowserModule],
+    "resource-monitor": [monitorOperations, monitorModule],
     logs: [logsOperations, logsModule],
     "file-workbench": [fileOperations, fileModule],
     opencli: [openCliOperations, openCliModule],
@@ -673,8 +681,8 @@ export function createApiDocumentation() {
           source: module.source,
           storage: module.storage,
           responsibility: module.responsibility,
-          consumers: (pluginCallers[plugin][name] ?? []).map(
-            (file) => `backend/plugins/${plugin}/${file}`
+          consumers: (pluginCallers[plugin][name] ?? []).map((file) =>
+            file.startsWith("src/") ? file : `backend/plugins/${plugin}/${file}`
           ),
         }
       )
