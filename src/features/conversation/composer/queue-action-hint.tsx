@@ -19,8 +19,8 @@ export function QueueActionHint({
 }) {
   if (disabled || !content) return children
   return (
-    <Tooltip delayDuration={500}>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
+    <Tooltip delay={500}>
+      <TooltipTrigger render={children} />
       <TooltipContent
         side={side}
         sideOffset={8}

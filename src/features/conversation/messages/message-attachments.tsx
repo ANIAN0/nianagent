@@ -33,7 +33,7 @@ export function MessageAttachments({
   const environment = useMessageEnvironment()
   const cwd = providedCwd ?? environment?.cwd ?? ""
   const openAttachment = onOpenAttachment ?? environment?.onOpenAttachment
-  const trigger = useRef<HTMLButtonElement | null>(null)
+  const trigger = useRef<HTMLElement | null>(null)
   const [active, setActive] = useState<MessageAttachment | null>(null)
   if (!attachments.length) return null
   return (
@@ -111,10 +111,7 @@ export function MessageAttachments({
       >
         <DialogContent
           className="conversation-attachment-preview"
-          onCloseAutoFocus={(event) => {
-            event.preventDefault()
-            trigger.current?.focus()
-          }}
+          finalFocus={() => trigger.current}
         >
           <DialogHeader>
             <DialogTitle>{active?.name ?? "附件预览"}</DialogTitle>

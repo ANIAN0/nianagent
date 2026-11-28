@@ -1,3 +1,4 @@
+import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import {
   lazy,
   Suspense,
@@ -34,8 +35,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { Skeleton } from "@/components/ui/skeleton"
-import { toast } from "sonner"
-import { notifyToast } from "@/components/ui/notification-toast"
+import { dismissToast, notifyToast } from "@/components/ui/notification-toast"
 import { feedbackFromError } from "@/lib/operation-issue"
 import { AppShell } from "@/features/home/app-shell"
 import { ConversationArchiveDialog } from "@/features/home/conversation-archive-dialog"
@@ -244,10 +244,10 @@ export default function App() {
           id: toastId,
           actions: (
             <>
-              <button
+              <ButtonPrimitive
                 type="button"
                 onClick={() => {
-                  toast.dismiss(toastId)
+                  dismissToast(toastId)
                   void setArchived(id, false)
                     .then(() => refreshCatalog(true))
                     .catch((error) =>
@@ -259,17 +259,17 @@ export default function App() {
                 }}
               >
                 撤销
-              </button>
+              </ButtonPrimitive>
               {!isRemoteWeb() && (
-                <button
+                <ButtonPrimitive
                   type="button"
                   onClick={() => {
-                    toast.dismiss(toastId)
+                    dismissToast(toastId)
                     navigation.run(openArchivedSettings)
                   }}
                 >
                   查看已归档
-                </button>
+                </ButtonPrimitive>
               )}
             </>
           ),
@@ -667,20 +667,24 @@ function SelectedConversation({
         headerActions={
           <>
             <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size={lineageCount > 1 ? "sm" : "icon-sm"}
-                  aria-label="打开分支关系画板"
-                  onClick={() => setLineageOpen(true)}
-                >
-                  <GitBranch />
-                  {lineageCount > 1 && (
-                    <span className="text-xs tabular-nums">{lineageCount}</span>
-                  )}
-                </Button>
-              </TooltipTrigger>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size={lineageCount > 1 ? "sm" : "icon-sm"}
+                    aria-label="打开分支关系画板"
+                    onClick={() => setLineageOpen(true)}
+                  >
+                    <GitBranch />
+                    {lineageCount > 1 && (
+                      <span className="text-xs tabular-nums">
+                        {lineageCount}
+                      </span>
+                    )}
+                  </Button>
+                }
+              />
               <TooltipContent>分支关系画板</TooltipContent>
             </Tooltip>
             <PluginSidebarToggle />

@@ -75,9 +75,7 @@ export function HoverHint({
       open={open && !suppressed}
       onOpenChange={(next) => setOpen(next && needsHint())}
     >
-      <TooltipTrigger ref={trigger} asChild>
-        {children}
-      </TooltipTrigger>
+      <TooltipTrigger ref={trigger} render={children} />
       <TooltipContent side="top">{content}</TooltipContent>
     </Tooltip>
   )

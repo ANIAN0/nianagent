@@ -150,17 +150,16 @@ function MaterialPreviewContent({
           )
             onClose()
         }}
-        onCloseAutoFocus={(event) => {
-          if (returnFocus) {
-            event.preventDefault()
-            if (
-              returnFocus.isConnected &&
-              returnFocus.getClientRects().length > 0 &&
-              !returnFocus.matches(":disabled")
-            )
-              returnFocus.focus()
-          }
-        }}
+        finalFocus={
+          returnFocus
+            ? () =>
+                returnFocus.isConnected &&
+                returnFocus.getClientRects().length &&
+                !returnFocus.matches(":disabled")
+                  ? returnFocus
+                  : null
+            : "trigger"
+        }
       >
         <DialogHeader className={image ? "sr-only" : "moon-scrollbar min-w-0"}>
           <DialogTitle>{material?.name ?? "材料预览"}</DialogTitle>

@@ -78,15 +78,10 @@ export function useComposerPanelInactive() {
   return useContext(ComposerPanelContext)?.inactive ?? false
 }
 
-/** Radix must not return focus to an old trigger after another panel took over. */
-export function useComposerPanelCloseAutoFocus(name: string) {
+/** Keep focus in the panel that took over. */
+export function useComposerPanelFinalFocus(name: string) {
   const context = useContext(ComposerPanelContext)
   const active = context?.active
   const inactive = context?.inactive ?? false
-  return useCallback(
-    (event: Event) => {
-      if (inactive || (active && active !== name)) event.preventDefault()
-    },
-    [active, name, inactive]
-  )
+  return inactive || (active && active !== name) ? "none" : "trigger"
 }

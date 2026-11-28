@@ -84,7 +84,7 @@ function TraceDescription({
 function TraceCollapsible({
   className,
   ...props
-}: Omit<React.ComponentProps<typeof Collapsible>, "asChild" | "open"> &
+}: Omit<React.ComponentProps<typeof Collapsible>, "open"> &
   (
     | { open?: undefined }
     | {
@@ -107,7 +107,7 @@ function TraceCollapsibleTrigger({
   className,
   children,
   ...props
-}: Omit<React.ComponentProps<typeof CollapsibleTrigger>, "asChild">) {
+}: Omit<React.ComponentProps<typeof CollapsibleTrigger>, "children"> & { children?: React.ReactNode }) {
   return (
     <CollapsibleTrigger
       data-slot="trace-collapsible-trigger"
@@ -129,11 +129,11 @@ function TraceCollapsibleContent({
   className,
   children,
   ...props
-}: Omit<React.ComponentProps<typeof CollapsibleContent>, "asChild">) {
+}: Omit<React.ComponentProps<typeof CollapsibleContent>, "children"> & { children?: React.ReactNode }) {
   return (
     <CollapsibleContent
       data-slot="trace-collapsible-content"
-      className="min-w-0 overflow-hidden duration-200 [--radix-accordion-content-height:var(--radix-collapsible-content-height)] motion-reduce:animate-none data-open:animate-accordion-down data-closed:animate-accordion-up"
+      className="min-w-0 overflow-hidden duration-200 [--radix-accordion-content-height:var(--collapsible-panel-height)] motion-reduce:animate-none data-open:animate-accordion-down data-closed:animate-accordion-up"
       {...props}
     >
       <div

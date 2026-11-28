@@ -35,7 +35,7 @@ import {
 } from "@/components/ui/popover"
 import {
   useComposerPanel,
-  useComposerPanelCloseAutoFocus,
+  useComposerPanelFinalFocus,
 } from "@/components/composer/composer-panel-context"
 import {
   feedbackFromError,
@@ -108,29 +108,31 @@ export function PermissionPicker({
           onlyWhenTruncated={disabled ? false : "[data-hint-label]"}
           label={accessibleLabel}
         >
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="composer"
-              size="composer"
-              className="moon-permission-trigger moon-composer-selector"
-              type="button"
-              disabled={disabled || busy}
-              aria-label={accessibleLabel}
-              aria-busy={busy || undefined}
-            >
-              <Icon
-                data-icon="inline-start"
-                className={busy ? "animate-spin" : undefined}
-              />
-              <span className="moon-permission-label" data-hint-label>
-                {label}
-              </span>
-              <ChevronDown
-                data-icon="inline-end"
-                className="moon-permission-chevron"
-              />
-            </Button>
-          </DropdownMenuTrigger>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="composer"
+                size="composer"
+                className="moon-permission-trigger moon-composer-selector"
+                type="button"
+                disabled={disabled || busy}
+                aria-label={accessibleLabel}
+                aria-busy={busy || undefined}
+              >
+                <Icon
+                  data-icon="inline-start"
+                  className={busy ? "animate-spin" : undefined}
+                />
+                <span className="moon-permission-label" data-hint-label>
+                  {label}
+                </span>
+                <ChevronDown
+                  data-icon="inline-end"
+                  className="moon-permission-chevron"
+                />
+              </Button>
+            }
+          />
         </HoverHint>
         <DropdownMenuContent
           side="top"
@@ -223,7 +225,7 @@ export function SessionPermissionControl({
   const owner = useRef<object | null>(null)
   const [revision, setRevision] = useState(0)
   const [errorOpen, setErrorOpen] = useComposerPanel("permission-error")
-  const closeAutoFocus = useComposerPanelCloseAutoFocus("permission-error")
+  const finalFocus = useComposerPanelFinalFocus("permission-error")
   const key = `${sessionId}:${revision}:${connectionRevision}`
   const pending = pendingKey === key
   const current = result?.key === key ? result : undefined
@@ -253,28 +255,30 @@ export function SessionPermissionControl({
   if (issue)
     return (
       <Popover open={errorOpen} onOpenChange={setErrorOpen}>
-        <PopoverTrigger asChild>
-          <Button
-            type="button"
-            variant="composer"
-            size="composer"
-            className="moon-permission-trigger moon-composer-selector"
-            disabled={disabled}
-            aria-label={permission ? "会话权限待核对" : "会话权限未读取"}
-          >
-            <ShieldAlert data-icon="inline-start" />
-            <span className="moon-permission-label">
-              {permission ? "权限待核对" : "权限未读取"}
-            </span>
-            <ChevronDown data-icon="inline-end" />
-          </Button>
-        </PopoverTrigger>
+        <PopoverTrigger
+          render={
+            <Button
+              type="button"
+              variant="composer"
+              size="composer"
+              className="moon-permission-trigger moon-composer-selector"
+              disabled={disabled}
+              aria-label={permission ? "会话权限待核对" : "会话权限未读取"}
+            >
+              <ShieldAlert data-icon="inline-start" />
+              <span className="moon-permission-label">
+                {permission ? "权限待核对" : "权限未读取"}
+              </span>
+              <ChevronDown data-icon="inline-end" />
+            </Button>
+          }
+        />
         <PopoverContent
           side="top"
           align="start"
           sideOffset={4}
           collisionPadding={12}
-          onCloseAutoFocus={closeAutoFocus}
+          finalFocus={finalFocus}
           className="w-80 max-w-[calc(100vw-24px)] rounded-xl p-3"
           aria-label="会话权限恢复"
         >

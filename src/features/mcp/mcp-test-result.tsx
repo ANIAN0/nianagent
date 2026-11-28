@@ -74,20 +74,22 @@ export function McpTestResult({
         <div className="flex flex-col divide-y">
           {result.tools.map((tool) => (
             <Collapsible key={tool.id} className="py-2">
-              <CollapsibleTrigger asChild>
-                <Button
-                  variant="ghost"
-                  className="h-auto w-full justify-between py-3"
-                >
-                  <span className="flex min-w-0 flex-col items-start gap-1">
-                    <span>{tool.name}</span>
-                    <span className="text-left text-xs font-normal whitespace-normal text-muted-foreground">
-                      {tool.description || "此服务未提供工具说明"}
+              <CollapsibleTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    className="h-auto w-full justify-between py-3"
+                  >
+                    <span className="flex min-w-0 flex-col items-start gap-1">
+                      <span>{tool.name}</span>
+                      <span className="text-left text-xs font-normal whitespace-normal text-muted-foreground">
+                        {tool.description || "此服务未提供工具说明"}
+                      </span>
                     </span>
-                  </span>
-                  <ChevronDown />
-                </Button>
-              </CollapsibleTrigger>
+                    <ChevronDown />
+                  </Button>
+                }
+              />
               <CollapsibleContent className="px-3 pb-2">
                 <p className="mb-2 text-xs break-all text-muted-foreground">
                   {tool.id}

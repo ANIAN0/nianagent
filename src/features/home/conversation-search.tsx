@@ -214,14 +214,13 @@ export function ConversationSearch({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="flex max-h-[min(680px,calc(100dvh-48px))] flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-[640px]"
-        onOpenAutoFocus={(event) => {
-          event.preventDefault()
+        initialFocus={() => {
           setQuery("")
           setActive(0)
           setStatusFilter("all")
           setResultLimit(SEARCH_RESULT_LIMIT)
           setContent(null)
-          input.current?.focus()
+          return input.current
         }}
       >
         <div className="flex items-center justify-between gap-3 pt-4 pr-10 pb-3 pl-5">

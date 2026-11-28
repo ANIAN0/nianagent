@@ -1,3 +1,4 @@
+import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import { useState } from "react"
 import {
   Ellipsis,
@@ -366,7 +367,7 @@ export function McpServerList({
                       return (
                         <TableRow key={name}>
                           <TableCell className="max-w-[200px] align-middle">
-                            <button
+                            <ButtonPrimitive
                               type="button"
                               className="model-name"
                               disabled={rowBusy || unknown || deletionPending}
@@ -374,7 +375,7 @@ export function McpServerList({
                               aria-label={`编辑 ${name} 服务`}
                             >
                               <TableCellText text={name} />
-                            </button>
+                            </ButtonPrimitive>
                           </TableCell>
                           <TableCell className="align-middle whitespace-nowrap">
                             <Badge
@@ -422,22 +423,24 @@ export function McpServerList({
                           </TableCell>
                           <TableCell className="text-right align-middle whitespace-nowrap">
                             <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <Button
-                                  type="button"
-                                  size="icon-sm"
-                                  variant="ghost"
-                                  className="size-8"
-                                  disabled={
-                                    rowBusy ||
-                                    unknown ||
-                                    (!!removalPending && !deletionPending)
-                                  }
-                                  aria-label={`${name} 的操作`}
-                                >
-                                  <Ellipsis />
-                                </Button>
-                              </DropdownMenuTrigger>
+                              <DropdownMenuTrigger
+                                render={
+                                  <Button
+                                    type="button"
+                                    size="icon-sm"
+                                    variant="ghost"
+                                    className="size-8"
+                                    disabled={
+                                      rowBusy ||
+                                      unknown ||
+                                      (!!removalPending && !deletionPending)
+                                    }
+                                    aria-label={`${name} 的操作`}
+                                  >
+                                    <Ellipsis />
+                                  </Button>
+                                }
+                              />
                               <DropdownMenuContent align="end">
                                 <DropdownMenuGroup>
                                   <DropdownMenuItem

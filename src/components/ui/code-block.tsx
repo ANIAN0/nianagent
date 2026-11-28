@@ -110,8 +110,8 @@ function CodeBlockCopyButton({
         size={size}
         aria-label={copied ? "已复制" : "复制代码"}
         className={cn("", className)}
-        onClick={(event) => {
-          onClick?.(event)
+        onClick={(event, details) => {
+          onClick?.(event, details)
           navigator.clipboard
             .writeText(value)
             .then(() => setCopied(true))

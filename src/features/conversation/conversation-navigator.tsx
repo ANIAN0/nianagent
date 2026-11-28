@@ -102,12 +102,14 @@ export function ConversationNavigator({
     <>
       <div className="conversation-turn-menu">
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button size="sm" variant="ghost" aria-label="跳转会话轮次">
-              <ListOrdered data-icon="inline-start" />
-              {activeIndex < 0 ? "轮次" : `第 ${items[activeIndex].turn} 轮`}
-            </Button>
-          </DropdownMenuTrigger>
+          <DropdownMenuTrigger
+            render={
+              <Button size="sm" variant="ghost" aria-label="跳转会话轮次">
+                <ListOrdered data-icon="inline-start" />
+                {activeIndex < 0 ? "轮次" : `第 ${items[activeIndex].turn} 轮`}
+              </Button>
+            }
+          />
           <DropdownMenuContent
             align="end"
             className="max-h-[min(24rem,60vh)] w-64 overflow-y-auto"

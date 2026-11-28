@@ -19,7 +19,6 @@ import {
   Plus,
   X,
 } from "lucide-react"
-import type { PanelImperativeHandle } from "react-resizable-panels"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
@@ -119,7 +118,7 @@ export function PluginSidebar({
 }) {
   const root = useRef<HTMLDivElement>(null)
   const pane = useRef<HTMLElement>(null)
-  const track = useRef<PanelImperativeHandle>(null)
+  const track = useRef<HTMLDivElement>(null)
   const returnFocus = useRef<HTMLElement | null>(null)
   const wasExpanded = useRef(false)
   const previousSelection = useRef(layout.selected)
@@ -179,6 +178,15 @@ export function PluginSidebar({
     if (overlay && expanded && !pane.current?.contains(document.activeElement))
       pane.current?.focus({ preventScroll: true })
   }, [overlay, expanded])
+  useLayoutEffect(() => {
+    const element = track.current
+    if (!element || !expanded || compact) return
+    const measure = () => setTrackWidth(element.getBoundingClientRect().width)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [expanded, compact])
   const definition = (tab: PluginTab) =>
     entries.find(
       (entry) => entry.pluginId === tab.pluginId && entry.id === tab.id
@@ -245,9 +253,13 @@ export function PluginSidebar({
       >
         <ResizablePanelGroup
           orientation="horizontal"
-          onLayoutChanged={(_sizes, meta) => {
-            if (meta.isUserInteraction && expanded && !overlay) {
-              const width = track.current?.getSize().inPixels
+          onLayoutCommit={(_sizes, details) => {
+            if (
+              (details.reason === "drag" || details.reason === "step-key") &&
+              expanded &&
+              !overlay
+            ) {
+              const width = track.current?.getBoundingClientRect().width
               if (width) onWidthChange(Math.round(width))
             }
           }}
@@ -271,11 +283,10 @@ export function PluginSidebar({
               />
               <ResizablePanel
                 id="plugin-track"
-                panelRef={track}
+                ref={track}
                 defaultSize={`${layout.width}px`}
                 minSize="320px"
                 maxSize={`${Math.min(720, Math.max(320, room - 360))}px`}
-                onResize={(size) => setTrackWidth(size.inPixels)}
               >
                 <div aria-hidden />
               </ResizablePanel>
@@ -427,7 +438,7 @@ export function PluginSidebar({
             {layout.guide && (
               <TabsContent
                 value={GUIDE}
-                forceMount
+                keepMounted
                 hidden={layout.selected !== GUIDE}
                 className="plugin-pane-body"
               >
@@ -487,7 +498,7 @@ export function PluginSidebar({
                 <TabsContent
                   key={`${sessionId}:${key}`}
                   value={key}
-                  forceMount
+                  keepMounted
                   hidden={!visible}
                   inert={!visible}
                   className="plugin-pane-body"

@@ -1,3 +1,4 @@
+import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import {
   useCallback,
   useEffect,
@@ -386,12 +387,14 @@ export function PluginWorkbench({
                     setImportOpen(open)
                   }}
                 >
-                  <DialogTrigger asChild>
-                    <Button type="button" className="text-xs" disabled={busy}>
-                      <Plus data-icon="inline-start" className="size-3.5" />
-                      导入插件
-                    </Button>
-                  </DialogTrigger>
+                  <DialogTrigger
+                    render={
+                      <Button type="button" className="text-xs" disabled={busy}>
+                        <Plus data-icon="inline-start" className="size-3.5" />
+                        导入插件
+                      </Button>
+                    }
+                  />
                   <DialogContent>
                     <DialogHeader>
                       <DialogTitle>导入插件</DialogTitle>
@@ -449,14 +452,14 @@ export function PluginWorkbench({
                   onChange={(event) => setQuery(event.target.value)}
                 />
                 {query && (
-                  <button
+                  <ButtonPrimitive
                     type="button"
                     aria-label="清除搜索"
                     className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
                     onClick={() => setQuery("")}
                   >
                     <X className="size-3.5" />
-                  </button>
+                  </ButtonPrimitive>
                 )}
               </div>
               <div
@@ -621,7 +624,7 @@ export function PluginWorkbench({
                           role="listitem"
                           className="group flex items-center gap-3 px-4 py-3 transition-colors hover:bg-accent/35"
                         >
-                          <button
+                          <ButtonPrimitive
                             type="button"
                             className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             onClick={() => setSelectedId(plugin.id)}
@@ -680,7 +683,7 @@ export function PluginWorkbench({
                                 </span>
                               )}
                             </span>
-                          </button>
+                          </ButtonPrimitive>
                           <div className="flex shrink-0 items-center gap-2.5">
                             <Switch
                               aria-label={`启用${plugin.name}`}

@@ -44,7 +44,7 @@ export function SettingsConfirmDialog({
   onConfirm: () => void
 }) {
   return (
-    <Dialog
+    <Dialog dismissible={!busy}
       open={!!value}
       onOpenChange={(open) => {
         if (!open && !busy) onCancel()
@@ -52,12 +52,6 @@ export function SettingsConfirmDialog({
     >
       <DialogContent
         className="sm:max-w-[480px]"
-        onEscapeKeyDown={(e) => {
-          if (busy) e.preventDefault()
-        }}
-        onInteractOutside={(e) => {
-          if (busy) e.preventDefault()
-        }}
         showCloseButton={!busy}
       >
         <DialogHeader>

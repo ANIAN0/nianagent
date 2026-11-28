@@ -1,3 +1,4 @@
+import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import { useEffect, useRef, useState } from "react"
 import {
   ChevronRight,
@@ -530,14 +531,14 @@ export function Page({ service: source = service }: { service?: LogsClient }) {
                       className="h-7 gap-1 pr-1 font-mono text-xs font-normal"
                     >
                       链路 {transportQuery.traceId.slice(0, 8)}
-                      <button
+                      <ButtonPrimitive
                         type="button"
                         aria-label="清除链路筛选"
                         className="rounded p-0.5 hover:bg-background/60"
                         onClick={resetTransport}
                       >
                         <X className="size-3" />
-                      </button>
+                      </ButtonPrimitive>
                     </Badge>
                   )}
                   <Button
@@ -678,7 +679,7 @@ export function Page({ service: source = service }: { service?: LogsClient }) {
                   const hasNonNormalOutcome =
                     record.outcome && record.outcome !== "committed"
                   return (
-                    <button
+                    <ButtonPrimitive
                       key={`${record.timestamp}-${record.operationId}-${index}`}
                       type="button"
                       onClick={() => setSelectedTransport(record)}
@@ -731,7 +732,7 @@ export function Page({ service: source = service }: { service?: LogsClient }) {
                         </span>
                         <ChevronRight className="size-3.5 text-muted-foreground/40 transition-colors group-hover:text-muted-foreground" />
                       </div>
-                    </button>
+                    </ButtonPrimitive>
                   )
                 })}
               </div>
@@ -962,7 +963,7 @@ export function Page({ service: source = service }: { service?: LogsClient }) {
             ) : value?.entries.length ? (
               <div className="divide-y">
                 {value.entries.map((entry) => (
-                  <button
+                  <ButtonPrimitive
                     key={entry.id}
                     type="button"
                     aria-label={`查看 ${entry.tool || entry.plugin} ${statusLabel(entry.status)} 详情`}
@@ -996,7 +997,7 @@ export function Page({ service: source = service }: { service?: LogsClient }) {
                       {formatDuration(entry.durationMs)}
                     </span>
                     <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/40 transition-colors group-hover:text-muted-foreground" />
-                  </button>
+                  </ButtonPrimitive>
                 ))}
               </div>
             ) : (

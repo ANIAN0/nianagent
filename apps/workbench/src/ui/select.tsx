@@ -27,7 +27,10 @@ function Select<T extends string = string>({
   multiple?: false
   value?: T | null
   defaultValue?: T | null
-  onValueChange?: (value: T) => void
+  onValueChange?: (
+    value: T,
+    details: Parameters<NonNullable<SelectProps<T, false>["onValueChange"]>>[1]
+  ) => void
 }) {
   return (
     <SelectPrimitive<T, false>
@@ -35,8 +38,8 @@ function Select<T extends string = string>({
       multiple={false}
       onValueChange={
         onValueChange
-          ? (next) => {
-              if (next !== null) onValueChange(next)
+          ? (next, details) => {
+              if (next !== null) onValueChange(next, details)
             }
           : undefined
       }

@@ -159,7 +159,7 @@ function TableCellText({
 
   return (
     <Tooltip>
-      <TooltipTrigger asChild>{content}</TooltipTrigger>
+      <TooltipTrigger render={content} />
       <TooltipContent className="max-w-[min(480px,calc(100vw-24px))] break-all">
         {text}
       </TooltipContent>

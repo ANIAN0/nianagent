@@ -38,6 +38,7 @@ export function StartupDetailsDialog({
   const decisionVisible = locked && !!(exitAction || retryAction)
   return (
     <Dialog
+      dismissible={!locked}
       open={open}
       onOpenChange={(next) => {
         // 异常弹窗没有关闭出口：重试与退出都在弹窗内，关闭只属于启动详情。
@@ -46,11 +47,17 @@ export function StartupDetailsDialog({
       }}
     >
       {locked ? null : (
-        <DialogTrigger asChild>
-          <Button size="sm" variant="ghost" className="startup-details-trigger">
-            查看详情
-          </Button>
-        </DialogTrigger>
+        <DialogTrigger
+          render={
+            <Button
+              size="sm"
+              variant="ghost"
+              className="startup-details-trigger"
+            >
+              查看详情
+            </Button>
+          }
+        />
       )}
       <DialogContent
         variant="reader"
@@ -60,26 +67,12 @@ export function StartupDetailsDialog({
             : "startup-details-dialog max-w-[440px]"
         }
         showCloseButton={!locked}
-        onEscapeKeyDown={locked ? (event) => event.preventDefault() : undefined}
-        onPointerDownOutside={
-          locked ? (event) => event.preventDefault() : undefined
-        }
-        onInteractOutside={
-          locked ? (event) => event.preventDefault() : undefined
-        }
-        onOpenAutoFocus={
+        initialFocus={
           locked
-            ? (event) => {
-                // 失败时刻只有一个决定：初始焦点落在动作区最右的主动作上。
-                const actions =
-                  decisionRef.current?.querySelectorAll<HTMLButtonElement>(
-                    "button"
-                  )
-                const primary = actions?.[actions.length - 1]
-                if (!primary) return
-                event.preventDefault()
-                primary.focus()
-              }
+            ? () =>
+                decisionRef.current?.querySelector<HTMLButtonElement>(
+                  "button:last-of-type"
+                )
             : undefined
         }
       >

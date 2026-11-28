@@ -1,5 +1,6 @@
 "use client"
 
+import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import { useState } from "react"
 import {
   ArrowDown,
@@ -352,7 +353,7 @@ export function BlocksTab({
                           : "border-border bg-muted/50 text-foreground"
                       }`}
                     >
-                      <button
+                      <ButtonPrimitive
                         type="button"
                         onClick={() => {
                           setAssetPath(a.relPath)
@@ -363,7 +364,7 @@ export function BlocksTab({
                       >
                         <FileCode2 className="size-3 shrink-0" />
                         <span className="truncate">{a.relPath}</span>
-                      </button>
+                      </ButtonPrimitive>
                       <Button
                         type="button"
                         variant="ghost"

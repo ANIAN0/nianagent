@@ -52,55 +52,57 @@ function ConversationItemBase({
   return (
     <div className="group/item relative">
       <ContextMenu>
-        <ContextMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            className={cn(
-              "relative h-8 w-full justify-start rounded-lg pr-2 pl-8 text-sm font-normal data-[active=true]:bg-sidebar-accent data-[active=true]:text-sidebar-accent-foreground",
-              actions &&
-                "group-focus-within/item:pr-8 group-hover/item:pr-8 [@media(pointer:coarse)]:pr-8",
-              conversation.archived && "opacity-60"
-            )}
-            aria-current={active ? "page" : undefined}
-            aria-disabled={conversation.archived || undefined}
-            data-active={active}
-            data-conversation-id={conversation.id}
-            onClick={() => {
-              if (!conversation.archived) select.current(conversation)
-            }}
-          >
-            <span className="absolute left-2.5 flex size-3 items-center justify-center">
-              <ConversationStatusMark
-                status={conversation.status ?? "idle"}
-                unread={conversation.unread}
-              />
-            </span>
-            <MarqueeTitle
-              text={conversation.title}
-              className="flex-1 text-left text-sm"
-            />
-            {conversation.pinned && !conversation.archived && (
-              <Pin
-                aria-hidden
-                className="size-3 shrink-0 text-muted-foreground"
-              />
-            )}
-            {pendingLabel ? (
-              <span className="shrink-0 text-xs text-muted-foreground">
-                {pendingLabel}
+        <ContextMenuTrigger
+          render={
+            <Button
+              variant="ghost"
+              className={cn(
+                "relative h-8 w-full justify-start rounded-lg pr-2 pl-8 text-sm font-normal data-[active=true]:bg-sidebar-accent data-[active=true]:text-sidebar-accent-foreground",
+                actions &&
+                  "group-focus-within/item:pr-8 group-hover/item:pr-8 [@media(pointer:coarse)]:pr-8",
+                conversation.archived && "opacity-60"
+              )}
+              aria-current={active ? "page" : undefined}
+              aria-disabled={conversation.archived || undefined}
+              data-active={active}
+              data-conversation-id={conversation.id}
+              onClick={() => {
+                if (!conversation.archived) select.current(conversation)
+              }}
+            >
+              <span className="absolute left-2.5 flex size-3 items-center justify-center">
+                <ConversationStatusMark
+                  status={conversation.status ?? "idle"}
+                  unread={conversation.unread}
+                />
               </span>
-            ) : (
-              conversation.updatedLabel && (
-                <time
-                  dateTime={conversation.updatedAt}
-                  className="shrink-0 text-xs text-muted-foreground"
-                >
-                  {conversation.updatedLabel}
-                </time>
-              )
-            )}
-          </Button>
-        </ContextMenuTrigger>
+              <MarqueeTitle
+                text={conversation.title}
+                className="flex-1 text-left text-sm"
+              />
+              {conversation.pinned && !conversation.archived && (
+                <Pin
+                  aria-hidden
+                  className="size-3 shrink-0 text-muted-foreground"
+                />
+              )}
+              {pendingLabel ? (
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {pendingLabel}
+                </span>
+              ) : (
+                conversation.updatedLabel && (
+                  <time
+                    dateTime={conversation.updatedAt}
+                    className="shrink-0 text-xs text-muted-foreground"
+                  >
+                    {conversation.updatedLabel}
+                  </time>
+                )
+              )}
+            </Button>
+          }
+        />
         {actions && (
           <ContextMenuContent>
             <ContextRowMenuItems
@@ -112,17 +114,19 @@ function ConversationItemBase({
       </ContextMenu>
       {actions && (
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              className="absolute top-1/2 right-1.5 -translate-y-1/2 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100"
-              aria-label={`会话「${conversation.title}」操作`}
-              onClick={(event) => event.stopPropagation()}
-            >
-              <MoreHorizontal />
-            </Button>
-          </DropdownMenuTrigger>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                className="absolute top-1/2 right-1.5 -translate-y-1/2 opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100"
+                aria-label={`会话「${conversation.title}」操作`}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <MoreHorizontal />
+              </Button>
+            }
+          />
           <DropdownMenuContent side="top" align="end" className="min-w-36">
             <DropdownRowMenuItems
               conversation={conversation}

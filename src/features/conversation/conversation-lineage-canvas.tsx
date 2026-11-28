@@ -1,3 +1,4 @@
+import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import {
   useCallback,
   useEffect,
@@ -223,17 +224,19 @@ export function ConversationLineageCanvas({
       <header className="lineage-canvas-header">
         <div className="lineage-canvas-header-left">
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="返回对话"
-                onClick={onReturn}
-              >
-                <ArrowLeft />
-              </Button>
-            </TooltipTrigger>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="返回对话"
+                  onClick={onReturn}
+                >
+                  <ArrowLeft />
+                </Button>
+              }
+            />
             <TooltipContent>返回对话</TooltipContent>
           </Tooltip>
           <div className="lineage-canvas-title">
@@ -248,63 +251,71 @@ export function ConversationLineageCanvas({
         </div>
         <div className="lineage-canvas-header-right">
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="缩小"
-                onClick={() => zoomAroundCenter(transform.scale - 0.15)}
-              >
-                <Minus />
-              </Button>
-            </TooltipTrigger>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="缩小"
+                  onClick={() => zoomAroundCenter(transform.scale - 0.15)}
+                >
+                  <Minus />
+                </Button>
+              }
+            />
             <TooltipContent>缩小</TooltipContent>
           </Tooltip>
           <span className="lineage-canvas-zoom">
             {Math.round(transform.scale * 100)}%
           </span>
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="放大"
-                onClick={() => zoomAroundCenter(transform.scale + 0.15)}
-              >
-                <Plus />
-              </Button>
-            </TooltipTrigger>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="放大"
+                  onClick={() => zoomAroundCenter(transform.scale + 0.15)}
+                >
+                  <Plus />
+                </Button>
+              }
+            />
             <TooltipContent>放大</TooltipContent>
           </Tooltip>
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="适应画布"
-                onClick={fitViewport}
-              >
-                <Maximize2 />
-              </Button>
-            </TooltipTrigger>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="适应画布"
+                  onClick={fitViewport}
+                >
+                  <Maximize2 />
+                </Button>
+              }
+            />
             <TooltipContent>适应画布</TooltipContent>
           </Tooltip>
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="刷新分支关系"
-                disabled={loading}
-                onClick={reload}
-              >
-                <RefreshCw className={loading ? "animate-spin" : undefined} />
-              </Button>
-            </TooltipTrigger>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="刷新分支关系"
+                  disabled={loading}
+                  onClick={reload}
+                >
+                  <RefreshCw className={loading ? "animate-spin" : undefined} />
+                </Button>
+              }
+            />
             <TooltipContent>刷新</TooltipContent>
           </Tooltip>
         </div>
@@ -440,7 +451,7 @@ export function ConversationLineageCanvas({
                       {node.modelId || formatShortTime(node.updatedAt) || "—"}
                     </span>
                     {!node.missing && !isCurrent && (
-                      <button
+                      <ButtonPrimitive
                         type="button"
                         className="lineage-node-open"
                         onClick={(event) => {
@@ -450,7 +461,7 @@ export function ConversationLineageCanvas({
                       >
                         进入会话
                         <ArrowUpRight className="size-3" />
-                      </button>
+                      </ButtonPrimitive>
                     )}
                     {isCurrent && (
                       <span>{formatShortTime(node.updatedAt)}</span>

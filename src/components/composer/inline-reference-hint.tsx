@@ -77,19 +77,21 @@ export function InlineReferenceHint({
         if (!open) setHint(undefined)
       }}
     >
-      <TooltipTrigger asChild>
-        <span
-          aria-hidden="true"
-          style={{
-            position: "fixed",
-            pointerEvents: "none",
-            left: hint.bounds.left,
-            top: hint.bounds.top,
-            width: hint.bounds.width,
-            height: hint.bounds.height,
-          }}
-        />
-      </TooltipTrigger>
+      <TooltipTrigger
+        render={
+          <span
+            aria-hidden="true"
+            style={{
+              position: "fixed",
+              pointerEvents: "none",
+              left: hint.bounds.left,
+              top: hint.bounds.top,
+              width: hint.bounds.width,
+              height: hint.bounds.height,
+            }}
+          />
+        }
+      />
       <TooltipContent side="top">{hint.content}</TooltipContent>
     </Tooltip>
   )

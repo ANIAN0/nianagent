@@ -579,16 +579,18 @@ export function RemoteConnectionView({
           )}
         </div>
         <Dialog>
-          <DialogTrigger asChild>
-            <Button
-              variant="destructive"
-              className="text-xs"
-              disabled={busy || !status}
-            >
-              <RotateCcw className="size-3.5" />
-              重置连接
-            </Button>
-          </DialogTrigger>
+          <DialogTrigger
+            render={
+              <Button
+                variant="destructive"
+                className="text-xs"
+                disabled={busy || !status}
+              >
+                <RotateCcw className="size-3.5" />
+                重置连接
+              </Button>
+            }
+          />
           <DialogContent showCloseButton={false}>
             <DialogHeader>
               <DialogTitle>重置全部远程连接？</DialogTitle>
@@ -597,14 +599,14 @@ export function RemoteConnectionView({
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              <DialogClose asChild>
-                <Button variant="outline">取消</Button>
-              </DialogClose>
-              <DialogClose asChild>
-                <Button variant="destructive" onClick={onReset}>
-                  确认重置
-                </Button>
-              </DialogClose>
+              <DialogClose render={<Button variant="outline">取消</Button>} />
+              <DialogClose
+                render={
+                  <Button variant="destructive" onClick={onReset}>
+                    确认重置
+                  </Button>
+                }
+              />
             </DialogFooter>
           </DialogContent>
         </Dialog>
@@ -659,12 +661,16 @@ export function RemoteConnectionView({
                     )}
                     {copied ? "已复制" : "复制"}
                   </Button>
-                  <Button variant="outline" className="text-xs" asChild>
-                    <a href={status.url} target="_blank" rel="noreferrer">
-                      <ExternalLink className="size-3.5" />
-                      打开
-                    </a>
-                  </Button>
+                  <Button
+                    variant="outline"
+                    className="text-xs"
+                    render={
+                      <a href={status.url} target="_blank" rel="noreferrer">
+                        <ExternalLink className="size-3.5" />
+                        打开
+                      </a>
+                    }
+                  />
                 </div>
                 <p className="text-xs text-muted-foreground">
                   仅向信任对象提供此链接或二维码。

@@ -282,7 +282,7 @@ function ExtensionConfigDialog({
       </section>
     )
   return (
-    <Dialog
+    <Dialog closeOnOutsidePress={false}
       open
       onOpenChange={(next) => {
         if (!next) leave(onClose)
@@ -290,7 +290,6 @@ function ExtensionConfigDialog({
     >
       <DialogContent
         className="flex max-h-[calc(100dvh-32px)] flex-col gap-4 sm:max-w-[640px]"
-        onInteractOutside={(event) => event.preventDefault()}
       >
         {content}
       </DialogContent>

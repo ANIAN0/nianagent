@@ -1,6 +1,6 @@
 # Moon
 
-本地 agent 应用，使用 React、Vite、shadcn/ui 和 Tauri。工作区、模型与会话配置保存于本机；对话和工具执行由 Pi SDK 提供。
+本地 agent 应用，使用 React、Vite 和 Tauri。桌面端和 Next.js 工作台的共享交互控件使用 UI SDK，沿用项目的 shadcn/ui 样式。工作区、模型与会话配置保存于本机；对话和工具执行由 Pi SDK 提供。
 
 ## 运行
 
@@ -38,6 +38,8 @@ Windows 安装时请选择用户目录之外、当前用户可写的位置，例
 ## 开发资料与检查
 
 - 插件规范：[docs/plugin-spec.md](docs/plugin-spec.md)，为插件协议唯一正文；正式类型与示例以文中列出的源码为准。
+
+新增 shadcn/ui 交互组件时，按对应前端的 `components.json` 获取组件源码，在本地 UI 封装中接入 `@ui-sdk/react` 并保留现有主题和业务接口。
 
 文件用途维护在 `devtools/project-purposes.json`，模块边界维护在 `devtools/project-modules.ts`。
 

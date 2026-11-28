@@ -255,32 +255,32 @@ export function PluginDetail(props: PluginDetailProps) {
         </Button>
         {repository && (
           <Button
-            asChild
+            render={
+              <a
+                href={repository}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`在 GitHub 查看 ${repository.split("/").pop()} 仓库`}
+                onClick={(event) => {
+                  if (!isTauri()) return
+                  event.preventDefault()
+                  void invoke("open_authorization_url", {
+                    url: repository,
+                  }).catch(() =>
+                    notifyToast("未能打开仓库，请复制链接后在浏览器打开。", {
+                      tone: "error",
+                    })
+                  )
+                }}
+              >
+                GitHub
+                <ExternalLink aria-hidden="true" />
+              </a>
+            }
             variant="ghost"
             size="sm"
             className="text-muted-foreground"
-          >
-            <a
-              href={repository}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`在 GitHub 查看 ${repository.split("/").pop()} 仓库`}
-              onClick={(event) => {
-                if (!isTauri()) return
-                event.preventDefault()
-                void invoke("open_authorization_url", {
-                  url: repository,
-                }).catch(() =>
-                  notifyToast("未能打开仓库，请复制链接后在浏览器打开。", {
-                    tone: "error",
-                  })
-                )
-              }}
-            >
-              GitHub
-              <ExternalLink aria-hidden="true" />
-            </a>
-          </Button>
+          />
         )}
       </div>
       <header className="plugin-detail-header">

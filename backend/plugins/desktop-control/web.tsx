@@ -935,15 +935,17 @@ export function Page({
                         升级
                       </Button>
                       <Dialog>
-                        <DialogTrigger asChild>
-                          <Button
-                            variant="destructive"
-                            className="h-8 text-xs"
-                            disabled={busy}
-                          >
-                            卸载
-                          </Button>
-                        </DialogTrigger>
+                        <DialogTrigger
+                          render={
+                            <Button
+                              variant="destructive"
+                              className="h-8 text-xs"
+                              disabled={busy}
+                            >
+                              卸载
+                            </Button>
+                          }
+                        />
                         <DialogContent>
                           <DialogHeader>
                             <DialogTitle>卸载全局 agent-desktop</DialogTitle>
@@ -952,17 +954,19 @@ export function Page({
                             </DialogDescription>
                           </DialogHeader>
                           <DialogFooter>
-                            <DialogClose asChild>
-                              <Button variant="outline">取消</Button>
-                            </DialogClose>
-                            <DialogClose asChild>
-                              <Button
-                                variant="destructive"
-                                onClick={() => void manage("uninstall")}
-                              >
-                                确认卸载
-                              </Button>
-                            </DialogClose>
+                            <DialogClose
+                              render={<Button variant="outline">取消</Button>}
+                            />
+                            <DialogClose
+                              render={
+                                <Button
+                                  variant="destructive"
+                                  onClick={() => void manage("uninstall")}
+                                >
+                                  确认卸载
+                                </Button>
+                              }
+                            />
                           </DialogFooter>
                         </DialogContent>
                       </Dialog>

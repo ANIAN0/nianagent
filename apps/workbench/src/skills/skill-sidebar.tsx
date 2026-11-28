@@ -1,5 +1,6 @@
 "use client"
 
+import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import { PanelLeft, Plus, Search, Trash2 } from "lucide-react"
 import { Badge } from "@/ui/badge"
 import { Button } from "@/ui/button"
@@ -90,7 +91,7 @@ export function SkillSidebar({
                       : "hover:bg-muted/70"
                   }`}
                 >
-                  <button
+                  <ButtonPrimitive
                     type="button"
                     aria-current={active ? "true" : undefined}
                     onClick={() => onSelect(s.id)}
@@ -110,7 +111,7 @@ export function SkillSidebar({
                     <span className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">
                       {s.slug}
                     </span>
-                  </button>
+                  </ButtonPrimitive>
                   <Button
                     type="button"
                     variant="ghost"

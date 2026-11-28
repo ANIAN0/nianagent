@@ -5,6 +5,9 @@
 // - NodeResizer 拖拽缩放节点与分组尺寸
 // - 双击节点/分组就地多行编辑 + 非编辑态 Markdown 渲染
 // - 连线标签编辑、全屏编辑（Esc 退出）、撤销/重做（Ctrl+Z / Ctrl+Shift+Z）
+import { Textarea as TextareaPrimitive } from "@ui-sdk/react/textarea"
+import { Input as InputPrimitive } from "@ui-sdk/react/input"
+import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import "@xyflow/react/dist/style.css"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import {
@@ -77,7 +80,7 @@ function InlineTextarea({
 }) {
   const [draft, setDraft] = useState(initialValue)
   return (
-    <textarea
+    <TextareaPrimitive
       autoFocus
       aria-label={ariaLabel}
       className="nodrag nowheel h-full w-full resize-none bg-transparent text-xs leading-relaxed outline-none"
@@ -114,7 +117,7 @@ function InlineInput({
 }) {
   const [draft, setDraft] = useState(initialValue)
   return (
-    <input
+    <InputPrimitive
       autoFocus
       aria-label={ariaLabel}
       className="nodrag nowheel w-full bg-transparent px-3 pt-2 text-xs font-medium text-primary outline-none"
@@ -808,7 +811,7 @@ export function BoardEditor({
                   (selectedNode.data as { color?: string }).color ?? ""
                 ) === option.value
               return (
-                <button
+                <ButtonPrimitive
                   key={option.label}
                   type="button"
                   title={option.label}

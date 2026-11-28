@@ -1,3 +1,4 @@
+import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import { useEffect, useRef, useState } from "react"
 import { EditorState, RangeSetBuilder } from "@codemirror/state"
 import {
@@ -462,7 +463,7 @@ export function MarkdownEditor({
             const Icon = item.icon
             const active = mode === item.id
             return (
-              <button
+              <ButtonPrimitive
                 key={item.id}
                 type="button"
                 aria-pressed={active}
@@ -475,7 +476,7 @@ export function MarkdownEditor({
               >
                 <Icon className="size-3" />
                 {item.label}
-              </button>
+              </ButtonPrimitive>
             )
           })}
         </div>

@@ -1,6 +1,6 @@
+import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArchiveRestore, RefreshCw, Search, X } from "lucide-react"
-import { toast } from "sonner"
 import type { ConversationSummary } from "@/contracts/rpc.generated"
 import { rpcCall } from "@/lib/rpc/client"
 import {
@@ -8,7 +8,7 @@ import {
   type FeedbackDescription,
 } from "@/lib/operation-issue"
 import { OperationFeedback } from "@/components/feedback/operation-feedback"
-import { notifyToast } from "@/components/ui/notification-toast"
+import { dismissToast, notifyToast } from "@/components/ui/notification-toast"
 import { Button } from "@/components/ui/button"
 import {
   Empty,
@@ -131,15 +131,15 @@ export function ArchivedConversationsSettings({
       notifyToast(`已恢复「${item.title}」`, {
         id: toastId,
         actions: onOpenConversation ? (
-          <button
+          <ButtonPrimitive
             type="button"
             onClick={() => {
-              toast.dismiss(toastId)
+              dismissToast(toastId)
               onOpenConversation(item.id)
             }}
           >
             打开会话
-          </button>
+          </ButtonPrimitive>
         ) : undefined,
       })
     } catch (error) {

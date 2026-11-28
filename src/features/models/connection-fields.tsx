@@ -154,23 +154,25 @@ export function ConnectionFields({
             }}
           />
           <Collapsible open={headersOpen} onOpenChange={setAdvancedOpen}>
-            <CollapsibleTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="-ml-2 h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
-              >
-                <ChevronDown
-                  className={
-                    headersOpen
-                      ? "size-3.5 transition-transform"
-                      : "size-3.5 -rotate-90 transition-transform"
-                  }
-                />
-                高级设置（自定义请求头）
-              </Button>
-            </CollapsibleTrigger>
+            <CollapsibleTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="-ml-2 h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  <ChevronDown
+                    className={
+                      headersOpen
+                        ? "size-3.5 transition-transform"
+                        : "size-3.5 -rotate-90 transition-transform"
+                    }
+                  />
+                  高级设置（自定义请求头）
+                </Button>
+              }
+            />
             <CollapsibleContent className="pt-3">
               <Field data-invalid={!!errors.headers}>
                 <FieldLabel htmlFor="connection-headers">

@@ -9,7 +9,7 @@ import { Separator } from "@/components/ui/separator"
 import type { ConversationStatistics } from "@/contracts/rpc.generated"
 import {
   useComposerPanel,
-  useComposerPanelCloseAutoFocus,
+  useComposerPanelFinalFocus,
 } from "@/components/composer/composer-panel-context"
 import "./composer.css"
 
@@ -69,7 +69,7 @@ function StatSeparator() {
 
 function PerformanceStatistics({ value }: { value: ConversationStatistics }) {
   const [open, setOpen] = useComposerPanel("statistics")
-  const closeAutoFocus = useComposerPanelCloseAutoFocus("statistics")
+  const finalFocus = useComposerPanelFinalFocus("statistics")
   const counts =
     valid(value.turns) && valid(value.steps)
       ? `${format(value.turns)} 轮 ${format(value.steps)} 步`
@@ -79,27 +79,29 @@ function PerformanceStatistics({ value }: { value: ConversationStatistics }) {
     : null
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button variant="insight" size="insight" aria-label="运行统计">
-          <Gauge data-icon="inline-start" />
-          <span className="composer-insight-label">
-            {counts}
-            {speed !== null && (
-              <>
-                <StatSeparator />
-                {speed}
-              </>
-            )}
-          </span>
-        </Button>
-      </PopoverTrigger>
+      <PopoverTrigger
+        render={
+          <Button variant="insight" size="insight" aria-label="运行统计">
+            <Gauge data-icon="inline-start" />
+            <span className="composer-insight-label">
+              {counts}
+              {speed !== null && (
+                <>
+                  <StatSeparator />
+                  {speed}
+                </>
+              )}
+            </span>
+          </Button>
+        }
+      />
       <PopoverContent
         className="composer-insight-popover"
         align="center"
         side="top"
         sideOffset={8}
         collisionPadding={12}
-        onCloseAutoFocus={closeAutoFocus}
+        finalFocus={finalFocus}
         aria-label="运行统计详情"
       >
         <div className="context-usage-heading">
@@ -158,30 +160,32 @@ function TokenStatistics({
   cacheHit: string | null
 }) {
   const [open, setOpen] = useComposerPanel("usage")
-  const closeAutoFocus = useComposerPanelCloseAutoFocus("usage")
+  const finalFocus = useComposerPanelFinalFocus("usage")
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button variant="insight" size="insight" aria-label="会话累计用量">
-          <Database data-icon="inline-start" />
-          <span className="composer-insight-label">
-            {compactTokens(value.totalTokens)} token
-            {cacheHit !== null && (
-              <>
-                <StatSeparator />
-                缓存命中 {cacheHit}%
-              </>
-            )}
-          </span>
-        </Button>
-      </PopoverTrigger>
+      <PopoverTrigger
+        render={
+          <Button variant="insight" size="insight" aria-label="会话累计用量">
+            <Database data-icon="inline-start" />
+            <span className="composer-insight-label">
+              {compactTokens(value.totalTokens)} token
+              {cacheHit !== null && (
+                <>
+                  <StatSeparator />
+                  缓存命中 {cacheHit}%
+                </>
+              )}
+            </span>
+          </Button>
+        }
+      />
       <PopoverContent
         className="composer-insight-popover"
         align="center"
         side="top"
         sideOffset={8}
         collisionPadding={12}
-        onCloseAutoFocus={closeAutoFocus}
+        finalFocus={finalFocus}
         aria-label="会话累计用量详情"
       >
         <div className="context-usage-heading">

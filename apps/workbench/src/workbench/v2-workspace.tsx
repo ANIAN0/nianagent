@@ -38,7 +38,8 @@ import {
   Trash2,
   Check,
 } from "lucide-react"
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
+import { DialogContent as CommentDialogContent } from "@ui-sdk/react/dialog"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   loadAssetUrl,
   newRequestKey,
@@ -2975,7 +2976,6 @@ function CommentComposer(props: {
   onSubmit: () => Promise<void>
   onCancel: () => void
 }) {
-  const titleId = useId()
   const quote =
     typeof props.pending.target.exact === "string"
       ? props.pending.target.exact
@@ -3000,65 +3000,69 @@ function CommentComposer(props: {
     }
   }
   return (
-    <div
-      role="dialog"
-      aria-labelledby={titleId}
-      className="fixed bottom-6 left-1/2 z-50 w-[min(560px,calc(100vw-48px))] -translate-x-1/2 rounded-xl border bg-card p-5 shadow-xl"
-      onKeyDown={(event) => {
-        if (submitting) return
-        if (event.key === "Escape") {
-          event.preventDefault()
-          props.onCancel()
-        }
-        if (
-          event.key === "Enter" &&
-          (event.ctrlKey || event.metaKey) &&
-          !event.nativeEvent.isComposing &&
-          props.pending.body.trim()
-        ) {
-          event.preventDefault()
-          void submit()
-        }
+    <Dialog
+      open
+      modal={false}
+      closeOnOutsidePress={false}
+      dismissible={!submitting}
+      onOpenChange={(open) => {
+        if (!open && !submitting) props.onCancel()
       }}
     >
-      <div className="mb-3 flex items-center justify-between">
-        <p id={titleId} className="text-xs font-medium text-muted-foreground">
-          {props.title}
-        </p>
-        <Button
-          variant="ghost"
-          size="sm"
+      <CommentDialogContent
+        initialFocus="textarea"
+        className="fixed bottom-6 left-1/2 z-50 w-[min(560px,calc(100vw-48px))] -translate-x-1/2 rounded-xl border bg-card p-5 shadow-xl"
+        onKeyDown={(event) => {
+          if (submitting) return
+          if (
+            event.key === "Enter" &&
+            (event.ctrlKey || event.metaKey) &&
+            !event.nativeEvent.isComposing &&
+            props.pending.body.trim()
+          ) {
+            event.preventDefault()
+            void submit()
+          }
+        }}
+      >
+        <div className="mb-3 flex items-center justify-between">
+          <DialogTitle className="text-xs font-medium text-muted-foreground">
+            {props.title}
+          </DialogTitle>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={submitting}
+            onClick={props.onCancel}
+          >
+            取消
+          </Button>
+        </div>
+        {quote && (
+          <blockquote className="mb-3 max-h-20 overflow-auto border-l-2 border-primary/30 pl-3 text-sm whitespace-pre-wrap text-muted-foreground">
+            {quote}
+          </blockquote>
+        )}
+        <Textarea
+          className="max-h-64 min-h-28 w-full resize-y text-sm leading-relaxed"
+          aria-label="评论内容"
           disabled={submitting}
-          onClick={props.onCancel}
-        >
-          取消
-        </Button>
-      </div>
-      {quote && (
-        <blockquote className="mb-3 max-h-20 overflow-auto border-l-2 border-primary/30 pl-3 text-sm whitespace-pre-wrap text-muted-foreground">
-          {quote}
-        </blockquote>
-      )}
-      <Textarea
-        autoFocus
-        className="max-h-64 min-h-28 w-full resize-y text-sm leading-relaxed"
-        aria-label="评论内容"
-        disabled={submitting}
-        placeholder="输入评论内容，支持 Markdown（Ctrl+Enter 提交）…"
-        value={props.pending.body}
-        onChange={(event) => props.onBody(event.target.value)}
-      />
-      <div className="mt-3 flex justify-end">
-        <Button
-          variant="default"
-          size="sm"
-          disabled={submitting || !props.pending.body.trim()}
-          onClick={() => void submit()}
-        >
-          {submitting ? "提交中…" : "提交"}
-        </Button>
-      </div>
-    </div>
+          placeholder="输入评论内容，支持 Markdown（Ctrl+Enter 提交）…"
+          value={props.pending.body}
+          onChange={(event) => props.onBody(event.target.value)}
+        />
+        <div className="mt-3 flex justify-end">
+          <Button
+            variant="default"
+            size="sm"
+            disabled={submitting || !props.pending.body.trim()}
+            onClick={() => void submit()}
+          >
+            {submitting ? "提交中…" : "提交"}
+          </Button>
+        </div>
+      </CommentDialogContent>
+    </Dialog>
   )
 }
 

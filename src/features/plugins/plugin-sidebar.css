@@ -82,7 +82,7 @@
 .plugin-pane-tab[data-selected="true"] {
   background: var(--muted);
 }
-.plugin-pane-tab:has([data-state="active"]) {
+.plugin-pane-tab:has([data-selected]) {
   background: var(--muted);
 }
 .plugin-pane-tab [role="tab"] {

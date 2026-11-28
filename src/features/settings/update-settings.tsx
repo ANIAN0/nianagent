@@ -347,17 +347,19 @@ export function UpdateSettings({
                   </div>
                   {visibleError.detail && (
                     <Collapsible open={detailOpen} onOpenChange={setDetailOpen}>
-                      <CollapsibleTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="xs"
-                          className="-ml-2 text-muted-foreground"
-                        >
-                          {detailOpen ? "收起详情" : "查看详情"}
-                          <ChevronDown data-icon="inline-end" />
-                        </Button>
-                      </CollapsibleTrigger>
+                      <CollapsibleTrigger
+                        render={
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            className="-ml-2 text-muted-foreground"
+                          >
+                            {detailOpen ? "收起详情" : "查看详情"}
+                            <ChevronDown data-icon="inline-end" />
+                          </Button>
+                        }
+                      />
                       <CollapsibleContent>
                         <pre className="mt-2 max-h-32 overflow-auto rounded-md bg-muted/50 p-2.5 text-xs [overflow-wrap:anywhere] whitespace-pre-wrap text-muted-foreground">
                           {visibleError.detail}

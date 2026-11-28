@@ -2,7 +2,7 @@ import { ChevronDown } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   useComposerPanel,
-  useComposerPanelCloseAutoFocus,
+  useComposerPanelFinalFocus,
 } from "@/components/composer/composer-panel-context"
 import {
   DropdownMenu,
@@ -21,26 +21,28 @@ export function RunInputControl({
   onChange: (mode: BusyInputMode) => void
 }) {
   const [open, setOpen] = useComposerPanel("run-input")
-  const closeAutoFocus = useComposerPanelCloseAutoFocus("run-input")
+  const finalFocus = useComposerPanelFinalFocus("run-input")
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="composer-auxiliary-trigger"
-          aria-label="运行中发送方式"
-        >
-          {mode === "followUp" ? "后续（Follow-up）" : "补充（Steer）"}
-          <ChevronDown data-icon="inline-end" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" onCloseAutoFocus={closeAutoFocus}>
-        <DropdownMenuLabel>运行中发送方式</DropdownMenuLabel>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="sm"
+            className="composer-auxiliary-trigger"
+            aria-label="运行中发送方式"
+          >
+            {mode === "followUp" ? "后续（Follow-up）" : "补充（Steer）"}
+            <ChevronDown data-icon="inline-end" />
+          </Button>
+        }
+      />
+      <DropdownMenuContent align="start" finalFocus={finalFocus}>
         <DropdownMenuRadioGroup
           value={mode}
           onValueChange={(value) => onChange(value as BusyInputMode)}
         >
+          <DropdownMenuLabel>运行中发送方式</DropdownMenuLabel>
           <DropdownMenuRadioItem value="followUp">
             后续（Follow-up） · 当前工作准备结束时处理
           </DropdownMenuRadioItem>

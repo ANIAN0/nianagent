@@ -1,3 +1,4 @@
+import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
   Check,
@@ -428,12 +429,14 @@ export function Page({
               <div className="flex items-center gap-2">
                 {configurations && (
                   <Dialog>
-                    <DialogTrigger asChild>
-                      <Button variant="outline" className="text-xs">
-                        <Code2 className="size-3.5" />
-                        客户端配置
-                      </Button>
-                    </DialogTrigger>
+                    <DialogTrigger
+                      render={
+                        <Button variant="outline" className="text-xs">
+                          <Code2 className="size-3.5" />
+                          客户端配置
+                        </Button>
+                      }
+                    />
                     <DialogContent className="sm:max-w-lg">
                       <DialogHeader>
                         <DialogTitle>客户端接入配置</DialogTitle>
@@ -858,7 +861,7 @@ export function Page({
                     }}
                   />
                   {query && (
-                    <button
+                    <ButtonPrimitive
                       type="button"
                       aria-label="清除搜索"
                       className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
@@ -868,7 +871,7 @@ export function Page({
                       }}
                     >
                       <X className="size-3.5" />
-                    </button>
+                    </ButtonPrimitive>
                   )}
                 </div>
 
@@ -915,7 +918,7 @@ export function Page({
                       { id: "disabled", label: "未启用" },
                     ] as const
                   ).map((item) => (
-                    <button
+                    <ButtonPrimitive
                       key={item.id}
                       type="button"
                       aria-pressed={statusFilter === item.id}
@@ -930,7 +933,7 @@ export function Page({
                       }}
                     >
                       {item.label}
-                    </button>
+                    </ButtonPrimitive>
                   ))}
                 </div>
               </div>
@@ -1205,7 +1208,7 @@ export function Page({
                 </div>
                 <DialogDescription className="flex items-center gap-2 font-mono text-xs">
                   <span>{inspectTool.name}</span>
-                  <button
+                  <ButtonPrimitive
                     type="button"
                     aria-label="复制完整工具名"
                     className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -1221,7 +1224,7 @@ export function Page({
                       <Copy className="size-3" />
                     )}
                     {copiedKey === "inspect-name" ? "已复制" : "复制"}
-                  </button>
+                  </ButtonPrimitive>
                 </DialogDescription>
               </DialogHeader>
 

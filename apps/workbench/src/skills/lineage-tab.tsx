@@ -72,7 +72,7 @@ export function LineageTab({
             value={String(fromVer)}
             onValueChange={(v) => onFromVerChange(Number(v))}
           >
-            <SelectTrigger className="h-8 w-44 text-xs">
+            <SelectTrigger aria-label="起始版本" className="h-8 w-44 text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -89,7 +89,7 @@ export function LineageTab({
             value={String(toVer)}
             onValueChange={(v) => onToVerChange(Number(v))}
           >
-            <SelectTrigger className="h-8 w-44 text-xs">
+            <SelectTrigger aria-label="目标版本" className="h-8 w-44 text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

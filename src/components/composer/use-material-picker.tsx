@@ -4,6 +4,7 @@ import {
   materialMention,
   type ComposerEditorElement,
 } from "@/components/composer/composer-editor-contract"
+import { createFileInputController } from "@ui-sdk/react/file-input"
 import { useEffect, useId, useRef, useState } from "react"
 
 import { composerKeyIntent } from "@/components/composer/composer-keymap"
@@ -64,7 +65,7 @@ export function useMaterialPicker({
   const manualActivation = useRef(false)
   const [active, setActive] = useState(0)
   const trigger = useRef<HTMLButtonElement>(null)
-  const fileInput = useRef<HTMLInputElement>(null)
+  const [fileInput] = useState(createFileInputController)
   const search = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const id = useId()
@@ -407,7 +408,7 @@ export function useMaterialPicker({
       if (onChooseAttachments) {
         setOpen(false)
         void onChooseAttachments()
-      } else fileInput.current?.click()
+      } else fileInput.open()
     } else if (item.id === "files" || item.id === "skills") {
       setPane("resources")
       setResourceKind(item.id === "skills" ? "skill" : "file")

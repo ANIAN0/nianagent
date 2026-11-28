@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/tooltip"
 import {
   useComposerPanel,
-  useComposerPanelCloseAutoFocus,
+  useComposerPanelFinalFocus,
 } from "@/components/composer/composer-panel-context"
 import type { ConversationSnapshot } from "@/contracts/rpc.generated"
 
@@ -81,7 +81,7 @@ export function ContextUsage(props: ContextUsageProps) {
   } = props
   const [open, setOpen] = useComposerPanel("context", defaultOpen)
   const [tooltipOpen, setTooltipOpen] = useState(false)
-  const closeAutoFocus = useComposerPanelCloseAutoFocus("context")
+  const finalFocus = useComposerPanelFinalFocus("context")
   const reading = readContextUsage(props)
   const isEstimate = estimated ?? source === "pi-context-estimate"
   const unknownLabel =
@@ -102,43 +102,52 @@ export function ContextUsage(props: ContextUsageProps) {
       }}
     >
       <Tooltip
-        delayDuration={200}
+        delay={200}
         open={!open && tooltipOpen}
         onOpenChange={setTooltipOpen}
       >
-        <TooltipTrigger asChild>
-          <PopoverTrigger asChild>
-            <Button
-              variant="insight"
-              size="insight"
-              className="context-usage-trigger"
-              aria-label={label}
-            >
-              <svg
-                viewBox="0 0 14 14"
-                aria-hidden="true"
-                className="context-usage-ring"
-              >
-                <circle className="context-usage-track" cx="7" cy="7" r="5.5" />
-                {reading && reading.percent > 0 && (
-                  <circle
-                    className="context-usage-fill"
-                    cx="7"
-                    cy="7"
-                    r="5.5"
-                    strokeDasharray={`${(circumference * reading.percent) / 100} ${circumference}`}
-                    transform="rotate(-90 7 7)"
-                  />
-                )}
-              </svg>
-              <span>{reading ? percentLabel : unknownLabel}</span>
-            </Button>
-          </PopoverTrigger>
-        </TooltipTrigger>
+        <TooltipTrigger
+          render={
+            <PopoverTrigger
+              render={
+                <Button
+                  variant="insight"
+                  size="insight"
+                  className="context-usage-trigger"
+                  aria-label={label}
+                >
+                  <svg
+                    viewBox="0 0 14 14"
+                    aria-hidden="true"
+                    className="context-usage-ring"
+                  >
+                    <circle
+                      className="context-usage-track"
+                      cx="7"
+                      cy="7"
+                      r="5.5"
+                    />
+                    {reading && reading.percent > 0 && (
+                      <circle
+                        className="context-usage-fill"
+                        cx="7"
+                        cy="7"
+                        r="5.5"
+                        strokeDasharray={`${(circumference * reading.percent) / 100} ${circumference}`}
+                        transform="rotate(-90 7 7)"
+                      />
+                    )}
+                  </svg>
+                  <span>{reading ? percentLabel : unknownLabel}</span>
+                </Button>
+              }
+            />
+          }
+        />
         <TooltipContent side="top">{label}</TooltipContent>
       </Tooltip>
       <PopoverContent
-        onCloseAutoFocus={closeAutoFocus}
+        finalFocus={finalFocus}
         side="top"
         align="end"
         sideOffset={8}

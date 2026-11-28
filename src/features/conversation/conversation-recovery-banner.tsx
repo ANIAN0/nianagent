@@ -119,17 +119,19 @@ export function ConversationRecoveryBanner({
 
   return (
     <Collapsible className="conversation-recovery">
-      <CollapsibleTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="conversation-recovery-trigger w-full justify-between"
-        >
-          {hasRecovery ? "查看会话恢复操作" : "查看会话提示"}
-          <ChevronDown data-icon="inline-end" />
-        </Button>
-      </CollapsibleTrigger>
-      <CollapsibleContent forceMount className="conversation-recovery-content">
+      <CollapsibleTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="sm"
+            className="conversation-recovery-trigger w-full justify-between"
+          >
+            {hasRecovery ? "查看会话恢复操作" : "查看会话提示"}
+            <ChevronDown data-icon="inline-end" />
+          </Button>
+        }
+      />
+      <CollapsibleContent keepMounted className="conversation-recovery-content">
         {snapshot?.historyNotice && (
           <OperationFeedback
             notify={false}

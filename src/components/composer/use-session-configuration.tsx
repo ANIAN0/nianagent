@@ -24,7 +24,7 @@ import type { SessionOptions } from "@/lib/composer/types"
 import { useNavigationBoundary } from "@/lib/navigation/navigation-boundary"
 import {
   useComposerPanel,
-  useComposerPanelCloseAutoFocus,
+  useComposerPanelFinalFocus,
 } from "@/components/composer/composer-panel-context"
 import type { SessionConfigProps } from "./session-config.types"
 type SubmittedConfiguration = {
@@ -91,7 +91,7 @@ export function useSessionConfiguration({
   const toolPicker = useRef<ToolPickerHandle>(null)
   const navigation = useNavigationBoundary()
   const [open, setOpen] = useComposerPanel("config")
-  const closeAutoFocus = useComposerPanelCloseAutoFocus("config")
+  const finalFocus = useComposerPanelFinalFocus("config")
   const [pending, setPending] = useState(value)
   const pendingRef = useRef(value)
   const [baseline, setBaseline] = useState(value)
@@ -554,7 +554,7 @@ export function useSessionConfiguration({
     preventDismiss,
     handleEscape,
     selectTab: setActiveTab,
-    closeAutoFocus,
+    finalFocus,
     requestBusy,
     extensionOpen,
     activeTab,

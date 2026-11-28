@@ -447,16 +447,20 @@ export function OpenCliConnectionView({
                   {value.bridge.connected ? "已连接" : "未连接"}
                 </span>
               </div>
-              <Button variant="outline" className="text-xs" asChild>
-                <a
-                  href="https://github.com/jackwener/OpenCLI/releases"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  官方扩展
-                  <ExternalLink className="size-3.5" />
-                </a>
-              </Button>
+              <Button
+                variant="outline"
+                className="text-xs"
+                render={
+                  <a
+                    href="https://github.com/jackwener/OpenCLI/releases"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    官方扩展
+                    <ExternalLink className="size-3.5" />
+                  </a>
+                }
+              />
             </div>
             {value.bridge.profileRequired && !config.profile && (
               <Alert>

@@ -36,7 +36,7 @@ import { RecoveryAction } from "@/components/feedback/recovery-action"
 import { feedbackFromError } from "@/lib/operation-issue"
 import {
   useComposerPanel,
-  useComposerPanelCloseAutoFocus,
+  useComposerPanelFinalFocus,
 } from "@/components/composer/composer-panel-context"
 export type ModelPickerProps = {
   disabled?: boolean
@@ -63,7 +63,7 @@ export function ModelPicker({
   onThinkingChange,
 }: ModelPickerProps) {
   const [open, setOpen] = useComposerPanel("model")
-  const closeAutoFocus = useComposerPanelCloseAutoFocus("model")
+  const finalFocus = useComposerPanelFinalFocus("model")
   const [pane, setPane] = useState<"root" | "model" | "thinking">("root")
   const [query, setQuery] = useState("")
   const searchRef = useRef<HTMLInputElement>(null)
@@ -252,37 +252,44 @@ export function ModelPicker({
       }
       suppressed={open || catalog?.status === "loading"}
     >
-      <PopoverTrigger asChild>
-        <Button
-          ref={trigger}
-          disabled={disabled}
-          type="button"
-          variant="composer"
-          size="composer"
-          className="moon-composer-model-trigger moon-composer-selector"
-          aria-label={`选择模型，当前为 ${title}${value && stateLabel ? `，${stateLabel}` : ""}`}
-        >
-          <span className="moon-composer-model-short" aria-hidden="true">
-            模型
-          </span>
-          <span className="moon-composer-model-name">
-            {displayName || placeholder}
-          </span>
-          {value && stateLabel && (
-            <span className="moon-composer-model-state">{stateLabel}</span>
-          )}
-          {currentThinking && (
-            <span className="moon-composer-thinking">{currentThinking}</span>
-          )}
-          <ChevronDown data-icon="inline-end" />
-        </Button>
-      </PopoverTrigger>
+      <PopoverTrigger
+        render={
+          <Button
+            ref={trigger}
+            disabled={disabled}
+            type="button"
+            variant="composer"
+            size="composer"
+            className="moon-composer-model-trigger moon-composer-selector"
+            aria-label={`选择模型，当前为 ${title}${value && stateLabel ? `，${stateLabel}` : ""}`}
+          >
+            <span className="moon-composer-model-short" aria-hidden="true">
+              模型
+            </span>
+            <span className="moon-composer-model-name">
+              {displayName || placeholder}
+            </span>
+            {value && stateLabel && (
+              <span className="moon-composer-model-state">{stateLabel}</span>
+            )}
+            {currentThinking && (
+              <span className="moon-composer-thinking">{currentThinking}</span>
+            )}
+            <ChevronDown data-icon="inline-end" />
+          </Button>
+        }
+      />
     </HoverHint>
   )
   return (
     <Popover
       open={open}
-      onOpenChange={(next) => {
+      onOpenChange={(next, details) => {
+        if (!next && details.reason === "escape-key" && pane !== "root") {
+          details.cancel()
+          show("root")
+          return
+        }
         if (next) measure()
         setOpen(next)
         setPane("root")
@@ -291,7 +298,7 @@ export function ModelPicker({
     >
       {triggerButton}
       <PopoverContent
-        onCloseAutoFocus={closeAutoFocus}
+        finalFocus={finalFocus}
         ref={content}
         side={bounds.side}
         align="end"
@@ -299,22 +306,15 @@ export function ModelPicker({
         collisionPadding={12}
         style={{
           width: `${Math.max(catalog?.status === "error" ? 320 : 240, Math.min(420, Math.max(...models.map((model) => (lookup.get(model)?.name ?? labels?.[model] ?? model).length * 8), ...[...groups.keys()].map((name) => name.length * 8), 0) + 56))}px`,
-          maxHeight: `min(${bounds.height}px, var(--radix-popover-content-available-height))`,
+          maxHeight: `min(${bounds.height}px, var(--available-height))`,
         }}
         className="moon-model-menu max-w-[calc(100vw-24px)] gap-1 overflow-hidden rounded-xl p-1"
         aria-label="模型与思考"
-        onOpenAutoFocus={(event) => {
-          event.preventDefault()
-          content.current
-            ?.querySelector<HTMLButtonElement>("button:not(:disabled)")
-            ?.focus()
-        }}
-        onEscapeKeyDown={(event) => {
-          if (pane !== "root") {
-            event.preventDefault()
-            show("root")
-          }
-        }}
+        initialFocus={() =>
+          content.current?.querySelector<HTMLButtonElement>(
+            "button:not(:disabled)"
+          )
+        }
       >
         {pane !== "root" && (
           <Button

@@ -118,6 +118,7 @@ export function AppShell({
   const sidebar = useRef<HTMLElement>(null)
   const drag = useRef<SidebarDrag | null>(null)
   const main = useRef<HTMLElement>(null)
+  const navigationTrigger = useRef<HTMLButtonElement>(null)
   const focusNewHomeAfterClose = useRef(false)
   useEffect(() => {
     if (sidebarLayout.storageError) {
@@ -396,31 +397,35 @@ export function AppShell({
           className="relative flex min-h-0 min-w-0 flex-1 flex-col"
         >
           {!hideNavigation && (
-            <SheetTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="打开导航"
-                className="absolute top-3 left-3 z-10 md:hidden"
-                disabled={navigationBlocked}
-              >
-                <PanelLeft />
-              </Button>
-            </SheetTrigger>
+            <SheetTrigger
+              ref={navigationTrigger}
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="打开导航"
+                  className="absolute top-3 left-3 z-10 md:hidden"
+                  disabled={navigationBlocked}
+                >
+                  <PanelLeft />
+                </Button>
+              }
+            />
           )}
           {children}
         </main>
         <SheetContent
           side="left"
-          onCloseAutoFocus={(event) => {
-            if (!focusNewHomeAfterClose.current) return
-            focusNewHomeAfterClose.current = false
-            event.preventDefault()
-            requestAnimationFrame(() =>
-              main.current
-                ?.querySelector<HTMLElement>("[data-composer-editor]")
-                ?.focus({ preventScroll: true })
-            )
+          finalFocus={() => {
+            if (focusNewHomeAfterClose.current) {
+              focusNewHomeAfterClose.current = false
+              return (
+                main.current?.querySelector<HTMLElement>(
+                  "[data-composer-editor]"
+                ) ?? navigationTrigger.current
+              )
+            }
+            return navigationTrigger.current
           }}
           className="h-dvh min-h-0 max-w-[calc(100vw-48px)] min-w-0 gap-0 overflow-hidden p-0 data-[side=left]:w-80"
           showCloseButton={false}

@@ -214,7 +214,7 @@ export function WorkspacePicker({
             {chooseDirectly ? (
               trigger
             ) : (
-              <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+              <DropdownMenuTrigger render={trigger} />
             )}
           </HoverHint>
           <DropdownMenuContent

@@ -18,12 +18,14 @@ function FeedbackDetails({ details }: { details: string }) {
       data-open={open}
       className="min-w-0 data-[open=true]:basis-full"
     >
-      <CollapsibleTrigger asChild>
-        <Button type="button" variant="ghost" size="xs">
-          {open ? "收起诊断详情" : "诊断详情"}
-          <ChevronDown data-icon="inline-end" />
-        </Button>
-      </CollapsibleTrigger>
+      <CollapsibleTrigger
+        render={
+          <Button type="button" variant="ghost" size="xs">
+            {open ? "收起诊断详情" : "诊断详情"}
+            <ChevronDown data-icon="inline-end" />
+          </Button>
+        }
+      />
       <CollapsibleContent>
         <pre className="max-h-40 overflow-auto pt-2 text-xs [overflow-wrap:anywhere] whitespace-pre-wrap text-muted-foreground">
           {details}

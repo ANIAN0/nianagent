@@ -46,12 +46,9 @@ export function ConversationRenameDialog({
     >
       <DialogContent
         className="sm:max-w-sm"
-        onOpenAutoFocus={(event) => {
-          event.preventDefault()
-          requestAnimationFrame(() => {
-            input.current?.focus()
-            input.current?.select()
-          })
+        initialFocus={() => {
+          input.current?.select()
+          return input.current
         }}
       >
         <DialogHeader>

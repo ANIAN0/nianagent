@@ -1,3 +1,4 @@
+import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import {
   Children,
   createContext,
@@ -189,7 +190,7 @@ function LocalFileLink({
   )
   return (
     <span className="conversation-local-link-control">
-      <button
+      <ButtonPrimitive
         type="button"
         className={
           artifact
@@ -212,7 +213,7 @@ function LocalFileLink({
           children
         )}
         {pending && <span className="sr-only">，正在读取文件</span>}
-      </button>
+      </ButtonPrimitive>
       {issue && (
         <span className="conversation-inline-file-error" role="status">
           {issue.message}
@@ -308,7 +309,7 @@ function PreparedInlineImage({
     }
   }, [cwd, image.id, service])
   return (
-    <button
+    <ButtonPrimitive
       ref={anchor}
       type="button"
       className="inline-flex max-w-full items-center rounded-md border bg-card p-1 align-middle text-sm"
@@ -326,6 +327,6 @@ function PreparedInlineImage({
       ) : (
         <span>{result?.failed ? `打开图片 · ${name}` : name}</span>
       )}
-    </button>
+    </ButtonPrimitive>
   )
 }

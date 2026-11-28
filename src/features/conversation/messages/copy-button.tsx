@@ -48,41 +48,43 @@ export function CopyButton({
   return (
     <span className="conversation-copy-control">
       <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={description}
-            aria-busy={state === "pending"}
-            disabled={!text || state === "pending"}
-            onClick={async () => {
-              if (busy.current) return
-              busy.current = true
-              const request = epoch.current
-              setState("pending")
-              try {
-                await navigator.clipboard.writeText(text)
-                if (request !== epoch.current) return
-                setState(latestText.current === text ? "copied" : "idle")
-                if (timer.current) clearTimeout(timer.current)
-                timer.current = setTimeout(() => {
-                  if (request === epoch.current) setState("idle")
-                }, 1500)
-              } catch {
-                if (request === epoch.current) setState("failed")
-              } finally {
-                if (request === epoch.current) busy.current = false
-              }
-            }}
-          >
-            {state === "copied" ? (
-              <Check className="size-4" />
-            ) : (
-              <Copy className="size-4" />
-            )}
-          </Button>
-        </TooltipTrigger>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={description}
+              aria-busy={state === "pending"}
+              disabled={!text || state === "pending"}
+              onClick={async () => {
+                if (busy.current) return
+                busy.current = true
+                const request = epoch.current
+                setState("pending")
+                try {
+                  await navigator.clipboard.writeText(text)
+                  if (request !== epoch.current) return
+                  setState(latestText.current === text ? "copied" : "idle")
+                  if (timer.current) clearTimeout(timer.current)
+                  timer.current = setTimeout(() => {
+                    if (request === epoch.current) setState("idle")
+                  }, 1500)
+                } catch {
+                  if (request === epoch.current) setState("failed")
+                } finally {
+                  if (request === epoch.current) busy.current = false
+                }
+              }}
+            >
+              {state === "copied" ? (
+                <Check className="size-4" />
+              ) : (
+                <Copy className="size-4" />
+              )}
+            </Button>
+          }
+        />
         <TooltipContent>{description}</TooltipContent>
       </Tooltip>
       <span className="sr-only" role="status">

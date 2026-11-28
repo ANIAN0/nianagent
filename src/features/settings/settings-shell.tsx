@@ -65,11 +65,13 @@ export function SettingsShell({
         <div className="flex min-w-0 flex-wrap justify-end gap-1">
           {pendingConversations.length > 0 && (
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm">
-                  待处理会话（{pendingConversations.length}）
-                </Button>
-              </DropdownMenuTrigger>
+              <DropdownMenuTrigger
+                render={
+                  <Button variant="outline" size="sm">
+                    待处理会话（{pendingConversations.length}）
+                  </Button>
+                }
+              />
               <DropdownMenuContent
                 align="end"
                 className="max-h-72 w-64 overflow-y-auto"

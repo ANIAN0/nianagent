@@ -2,6 +2,7 @@
 
 // 左侧导航（T08）：项目 → 目录树 → 草稿；搜索/类型筛选/改名/移动/归档恢复。
 // 草稿元数据操作经 update_draft（metadataRevision 并发保护 + requestKey 幂等）。
+import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import {
   Search,
   Folder,
@@ -190,7 +191,7 @@ export const NavigationSidebar = memo(function NavigationSidebar(
       className="flex w-full shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground lg:w-[280px]"
     >
       <div className="flex h-14 items-center border-b px-4">
-        <button
+        <ButtonPrimitive
           type="button"
           className="inline-flex items-center rounded-md px-1 py-1 text-left transition-colors hover:bg-sidebar-accent"
           aria-label="返回工作台首页"
@@ -199,7 +200,7 @@ export const NavigationSidebar = memo(function NavigationSidebar(
           <span className="-translate-y-px text-lg leading-none font-semibold tracking-tight text-foreground">
             moon
           </span>
-        </button>
+        </ButtonPrimitive>
       </div>
       <div className="flex flex-col gap-3 p-3">
         <div className="relative">

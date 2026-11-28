@@ -65,18 +65,20 @@ export function ComposerRecoveryCard({
           >
             {actions}
             {fullDetails && (
-              <CollapsibleTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  className="composer-recovery-details-trigger"
-                  data-open={open || undefined}
-                >
-                  {open ? "收起详情" : "详情"}
-                  <ChevronDown data-icon="inline-end" />
-                </Button>
-              </CollapsibleTrigger>
+              <CollapsibleTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="composer-recovery-details-trigger"
+                    data-open={open || undefined}
+                  >
+                    {open ? "收起详情" : "详情"}
+                    <ChevronDown data-icon="inline-end" />
+                  </Button>
+                }
+              />
             )}
           </div>
         )}

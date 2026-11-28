@@ -289,7 +289,6 @@ export function ToolPicker({
                 </SelectValue>
               </SelectTrigger>
               <SelectContent
-                position="popper"
                 align="end"
                 className="w-64 max-w-[calc(100vw-32px)]"
               >

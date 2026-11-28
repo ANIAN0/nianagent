@@ -16,23 +16,25 @@ export function ForkAction({
 }) {
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <span
-          tabIndex={pending || disabledReason ? 0 : undefined}
-          aria-label={disabledReason}
-        >
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="在新会话中分支"
-            disabled={pending || !!disabledReason}
-            onClick={onFork}
+      <TooltipTrigger
+        render={
+          <span
+            tabIndex={pending || disabledReason ? 0 : undefined}
+            aria-label={disabledReason}
           >
-            <GitBranch className="size-4" />
-          </Button>
-        </span>
-      </TooltipTrigger>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="在新会话中分支"
+              disabled={pending || !!disabledReason}
+              onClick={onFork}
+            >
+              <GitBranch className="size-4" />
+            </Button>
+          </span>
+        }
+      />
       <TooltipContent>
         {pending ? "正在创建分支" : disabledReason || "在新会话中分支"}
       </TooltipContent>

@@ -56,7 +56,7 @@ function SessionConfigPanel({
     preventDismiss,
     handleEscape,
     selectTab,
-    closeAutoFocus,
+    finalFocus,
     requestBusy,
     extensionOpen,
     activeTab,
@@ -121,7 +121,16 @@ function SessionConfigPanel({
   )
   return (
     <>
-      <Dialog open={open} onOpenChange={changeOpen}>
+      <Dialog
+        open={open}
+        onOpenChange={(next, details) => {
+          if (!next && details.reason === "escape-key")
+            handleEscape({ preventDefault: details.cancel })
+          if (!next && details.reason === "outside-press")
+            preventDismiss({ preventDefault: details.cancel })
+          if (!details.canceled) changeOpen(next)
+        }}
+      >
         {disabled ? (
           <HoverHint
             disabled
@@ -136,14 +145,12 @@ function SessionConfigPanel({
             onlyWhenTruncated="[data-hint-label]"
             suppressed={open}
           >
-            <DialogTrigger asChild>{trigger}</DialogTrigger>
+            <DialogTrigger render={trigger} />
           </HoverHint>
         )}
         <DialogContent
-          onCloseAutoFocus={closeAutoFocus}
+          finalFocus={finalFocus}
           showCloseButton={!requestBusy && !extensionOpen}
-          onInteractOutside={preventDismiss}
-          onEscapeKeyDown={handleEscape}
           className="flex h-[560px] max-h-[calc(100dvh-32px)] flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-[640px] [&>[data-slot=dialog-close]]:top-4 [&>[data-slot=dialog-close]]:right-4"
         >
           {extensionOpen &&
@@ -258,9 +265,9 @@ function SessionConfigPanel({
                     )}
                   </div>
                   <TabsContent
-                    forceMount
+                    keepMounted
                     value="tools"
-                    className="flex min-h-0 flex-col gap-3 pb-4 data-[state=inactive]:hidden"
+                    className="flex min-h-0 flex-col gap-3 pb-4 not-data-selected:hidden"
                   >
                     <ToolPicker
                       ref={toolPicker}
@@ -278,9 +285,9 @@ function SessionConfigPanel({
                     />
                   </TabsContent>
                   <TabsContent
-                    forceMount
+                    keepMounted
                     value="instructions"
-                    className="flex min-h-0 flex-col pb-4 data-[state=inactive]:hidden"
+                    className="flex min-h-0 flex-col pb-4 not-data-selected:hidden"
                   >
                     <InstructionScopePicker
                       instructions={catalog?.instructions}
@@ -371,16 +378,18 @@ function SessionConfigPanel({
                       : "关闭不会撤销提交，重开后可继续核对。"}
                 </p>
               )}
-              <DialogClose asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  disabled={requestBusy}
-                  className="h-9 w-[72px]"
-                >
-                  {submissionBlocked ? "关闭" : "取消"}
-                </Button>
-              </DialogClose>
+              <DialogClose
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={requestBusy}
+                    className="h-9 w-[72px]"
+                  >
+                    {submissionBlocked ? "关闭" : "取消"}
+                  </Button>
+                }
+              />
               <Button
                 type="button"
                 className="h-9 w-[72px]"

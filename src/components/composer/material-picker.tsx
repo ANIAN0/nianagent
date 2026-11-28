@@ -1,3 +1,4 @@
+import { FileInput } from "@ui-sdk/react/file-input"
 import { useMaterialPicker } from "./use-material-picker"
 import type { MaterialPickerProps } from "./material-picker.types"
 export type { MaterialPickerProps } from "./material-picker.types"
@@ -89,19 +90,15 @@ function MaterialPickerContent({
 
   return (
     <>
-      <input
-        ref={fileInput}
-        type="file"
+      <FileInput
+        controller={fileInput}
         multiple
         hidden
-        tabIndex={-1}
+        value={[]}
+        disabled={disabled || choosing}
         aria-label="选择附件"
-        onChange={(event) => {
-          if (disabled || choosing) {
-            event.target.value = ""
-            return
-          }
-          Array.from(event.target.files ?? []).forEach((file) =>
+        onValueChange={(files) => {
+          files.forEach((file) =>
             onAdd({
               id: `file:${file.name}:${file.size}:${file.lastModified}`,
               name: file.name,
@@ -113,25 +110,26 @@ function MaterialPickerContent({
               retryable: false,
             })
           )
-          event.target.value = ""
           setOpen(false)
         }}
       />
       <Tooltip>
-        <TooltipTrigger asChild>
-          <InputGroupButton
-            ref={trigger}
-            size="icon-xs"
-            className="size-7 rounded-full bg-composer-selector text-foreground hover:bg-composer-selector-hover aria-expanded:bg-composer-selector-hover [&>svg]:size-3.5"
-            aria-label="添加消息材料"
-            disabled={disabled || choosing}
-            aria-expanded={open}
-            aria-controls={open ? id : undefined}
-            onClick={toggle}
-          >
-            <Plus className="size-3.5" />
-          </InputGroupButton>
-        </TooltipTrigger>
+        <TooltipTrigger
+          render={
+            <InputGroupButton
+              ref={trigger}
+              size="icon-xs"
+              className="size-7 rounded-full bg-composer-selector text-foreground hover:bg-composer-selector-hover aria-expanded:bg-composer-selector-hover [&>svg]:size-3.5"
+              aria-label="添加消息材料"
+              disabled={disabled || choosing}
+              aria-expanded={open}
+              aria-controls={open ? id : undefined}
+              onClick={toggle}
+            >
+              <Plus className="size-3.5" />
+            </InputGroupButton>
+          }
+        />
         <TooltipContent side="top">
           {choosing ? "正在选择附件…" : "添加文件或调用指令"}
         </TooltipContent>

@@ -1,3 +1,4 @@
+import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import { useState } from "react"
 import { Ellipsis, Pencil, Plus, Search, Trash2, X } from "lucide-react"
 import { OperationFeedback } from "@/components/feedback/operation-feedback"
@@ -219,7 +220,7 @@ export function ConnectionList({
                       return (
                         <TableRow key={item.id}>
                           <TableCell className="max-w-[240px] align-middle">
-                            <button
+                            <ButtonPrimitive
                               id={`model-connection-${item.id}`}
                               type="button"
                               className="model-name"
@@ -228,7 +229,7 @@ export function ConnectionList({
                               aria-label={`编辑 ${item.name} 连接`}
                             >
                               <TableCellText text={item.name} />
-                            </button>
+                            </ButtonPrimitive>
                           </TableCell>
                           <TableCell
                             variant="secondary"
@@ -264,18 +265,20 @@ export function ConnectionList({
                           </TableCell>
                           <TableCell className="text-right align-middle whitespace-nowrap">
                             <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <Button
-                                  type="button"
-                                  size="icon-sm"
-                                  variant="ghost"
-                                  className="size-8"
-                                  disabled={itemBusy}
-                                  aria-label={`${item.name} 的操作`}
-                                >
-                                  <Ellipsis />
-                                </Button>
-                              </DropdownMenuTrigger>
+                              <DropdownMenuTrigger
+                                render={
+                                  <Button
+                                    type="button"
+                                    size="icon-sm"
+                                    variant="ghost"
+                                    className="size-8"
+                                    disabled={itemBusy}
+                                    aria-label={`${item.name} 的操作`}
+                                  >
+                                    <Ellipsis />
+                                  </Button>
+                                }
+                              />
                               <DropdownMenuContent align="end">
                                 <DropdownMenuGroup>
                                   <DropdownMenuItem

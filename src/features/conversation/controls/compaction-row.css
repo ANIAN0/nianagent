@@ -94,7 +94,7 @@
 }
 
 .conversation-compaction-row:has(
-    .conversation-compaction-body[data-state="open"]
+    .conversation-compaction-body[data-open]
   )
   > .conversation-compaction-trigger {
   position: sticky;

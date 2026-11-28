@@ -345,7 +345,7 @@ export function PiAuthorization({
     }
   }
   return (
-    <Dialog
+    <Dialog closeOnOutsidePress={false} dismissible={!closing}
       open
       onOpenChange={(next) => {
         if (!next && !closingRef.current) void close()
@@ -354,10 +354,6 @@ export function PiAuthorization({
       <DialogContent
         className="sm:max-w-[520px]"
         showCloseButton={!closing}
-        onEscapeKeyDown={(event) => {
-          if (closing) event.preventDefault()
-        }}
-        onInteractOutside={(event) => event.preventDefault()}
       >
         <DialogHeader>
           <DialogTitle>订阅账号授权</DialogTitle>

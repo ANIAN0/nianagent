@@ -1,3 +1,4 @@
+import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { isTauri } from "@tauri-apps/api/core"
 import {
@@ -783,7 +784,7 @@ export function Page() {
                     className="h-8 pr-7 pl-8 text-xs"
                   />
                   {query && (
-                    <button
+                    <ButtonPrimitive
                       type="button"
                       aria-label="清空搜索"
                       className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
@@ -793,7 +794,7 @@ export function Page() {
                       }}
                     >
                       <X className="size-3.5" />
-                    </button>
+                    </ButtonPrimitive>
                   )}
                 </div>
 
@@ -810,7 +811,7 @@ export function Page() {
                   >
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent position="popper" align="start">
+                  <SelectContent align="start">
                     <SelectItem value="all">全部状态</SelectItem>
                     <SelectItem value="different">不一致</SelectItem>
                     <SelectItem value="missing">缺失</SelectItem>
@@ -1032,7 +1033,7 @@ export function Page() {
                         >
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent position="popper" align="end">
+                        <SelectContent align="end">
                           <SelectItem value="10" className="text-xs">
                             10
                           </SelectItem>

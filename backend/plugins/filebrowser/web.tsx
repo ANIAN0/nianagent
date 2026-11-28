@@ -578,7 +578,7 @@ export function Page() {
                   <SelectTrigger className="h-8 w-24 text-xs">
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent position="popper">
+                  <SelectContent >
                     <SelectItem value="seconds">秒</SelectItem>
                     <SelectItem value="minutes">分钟</SelectItem>
                     <SelectItem value="hours">小时</SelectItem>

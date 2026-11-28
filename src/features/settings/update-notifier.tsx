@@ -1,6 +1,6 @@
+import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import { useEffect, useRef, useState } from "react"
-import { toast } from "sonner"
-import { notifyToast } from "@/components/ui/notification-toast"
+import { dismissToast, notifyToast } from "@/components/ui/notification-toast"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import {
@@ -63,10 +63,10 @@ export function UpdateNotifier({
       actions: (
         <>
           {canInstall && (
-            <button
+            <ButtonPrimitive
               type="button"
               onClick={() => {
-                toast.dismiss(toastId)
+                dismissToast(toastId)
                 void service
                   .call("update_install", {
                     releaseId: release.releaseId,
@@ -78,17 +78,17 @@ export function UpdateNotifier({
               }}
             >
               重启更新
-            </button>
+            </ButtonPrimitive>
           )}
-          <button
+          <ButtonPrimitive
             type="button"
             onClick={() => {
-              toast.dismiss(toastId)
+              dismissToast(toastId)
               onOpenUpdates()
             }}
           >
             查看
-          </button>
+          </ButtonPrimitive>
         </>
       ),
     })

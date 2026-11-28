@@ -493,6 +493,7 @@
   "src/components/ui/select.tsx": "提供项目共享的下拉选择基础组件及其组合/变体。",
   "src/components/ui/separator.tsx": "提供项目共享的分隔线基础组件及其组合/变体。",
   "src/components/ui/sheet.tsx": "提供窄窗导航使用的侧边模态面板、关闭与可访问标题。",
+  "src/components/ui/slotted.tsx": "将共享组件的属性与事件合并到现有子元素。",
   "src/components/ui/skeleton.tsx": "提供项目共享的加载骨架基础组件及其组合/变体。",
   "src/components/ui/spinner.tsx": "提供项目共享的加载旋转指示器基础组件。",
   "src/components/ui/switch.tsx": "提供项目共享的开关基础组件及其组合/变体。",

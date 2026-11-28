@@ -1,6 +1,12 @@
 import { useEffect, useEffectEvent, useRef, type ReactNode } from "react"
 import { CheckCircle, TriangleAlert } from "lucide-react"
-import { Toaster, toast } from "sonner"
+import {
+  Toast,
+  ToastRegion,
+  ToastTitle,
+  ToastDescription,
+  toast,
+} from "@ui-sdk/react/toast"
 import "./notification-toast.css"
 
 export type NotificationTone = "info" | "warning" | "error" | "success"
@@ -12,6 +18,8 @@ export type NotificationOptions = {
   anchor?: Element | null
   persistent?: boolean
 }
+export const dismissToast = toast.dismiss
+
 let activeAnchor: Element | null = null
 function positionToast() {
   const rect = activeAnchor?.isConnected
@@ -38,43 +46,13 @@ export function notifyToast(
     null
   positionToast()
   const tone = options.tone ?? (options.error ? "error" : "info")
-  return toast.custom(
-    () => (
-      <div
-        className="moon-notification-toast"
-        data-tone={tone}
-        data-persistent={options.persistent ? "true" : "false"}
-        role={tone === "error" || tone === "warning" ? "alert" : "status"}
-      >
-        {tone !== "info" &&
-          (tone === "success" ? (
-            <CheckCircle className="moon-notification-toast-icon" aria-hidden />
-          ) : (
-            <TriangleAlert
-              className="moon-notification-toast-icon"
-              aria-hidden
-            />
-          ))}
-        <div className="moon-notification-toast-copy">
-          {message}
-          {options.actions && (
-            <div className="moon-notification-toast-actions">
-              {options.actions}
-            </div>
-          )}
-        </div>
-      </div>
-    ),
-    {
-      id: options.id,
-      duration: options.persistent ? Infinity : 4000,
-      position: "top-center",
-      style: {
-        width: "100%",
-        pointerEvents: options.actions ? "auto" : "none",
-      },
-    }
-  )
+  return toast(message, {
+    id: options.id,
+    type: tone,
+    duration: options.persistent ? Infinity : 4000,
+    priority: tone === "warning" || tone === "error" ? "assertive" : "polite",
+    description: options.actions,
+  })
 }
 export function NotificationToaster() {
   useEffect(() => {
@@ -82,17 +60,37 @@ export function NotificationToaster() {
     return () => window.removeEventListener("resize", positionToast)
   }, [])
   return (
-    <Toaster
+    <ToastRegion
       className="moon-notification-toaster"
-      position="top-center"
-      offset={40}
-      mobileOffset={40}
-      visibleToasts={1}
-      style={{
-        width: "min(640px, calc(100vw - 48px))",
-        fontFamily: "inherit",
-      }}
-    />
+      aria-label="通知"
+      side="top"
+      align="center"
+      maxVisible={1}
+    >
+      {(item) => (
+        <Toast
+          className="moon-notification-toast"
+          data-tone={item.type}
+          data-persistent={item.duration === Infinity}
+          style={{ pointerEvents: item.description ? "auto" : "none" }}
+        >
+          {item.type === "success" ? (
+            <CheckCircle className="moon-notification-toast-icon" aria-hidden />
+          ) : (
+            (item.type === "error" || item.type === "warning") && (
+              <TriangleAlert
+                className="moon-notification-toast-icon"
+                aria-hidden
+              />
+            )
+          )}
+          <div className="moon-notification-toast-copy">
+            <ToastTitle className="inline" />
+            <ToastDescription className="moon-notification-toast-actions" />
+          </div>
+        </Toast>
+      )}
+    </ToastRegion>
   )
 }
 /** trigger 需传稳定引用（如 useCallback/useRef 或稳定 props），仅用于控制重播时机；每次渲染新建值会导致重复提示。 */

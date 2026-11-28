@@ -170,18 +170,20 @@ export function ModelDirectory({
         }}
         renderActions={(model) => (
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                size="icon-sm"
-                variant="ghost"
-                className="size-8"
-                disabled={busy}
-                aria-label={`${model.name} 的操作`}
-              >
-                <Ellipsis />
-              </Button>
-            </DropdownMenuTrigger>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  className="size-8"
+                  disabled={busy}
+                  aria-label={`${model.name} 的操作`}
+                >
+                  <Ellipsis />
+                </Button>
+              }
+            />
             <DropdownMenuContent align="end">
               <DropdownMenuGroup>
                 <DropdownMenuItem

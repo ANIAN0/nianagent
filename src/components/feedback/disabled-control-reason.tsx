@@ -23,28 +23,30 @@ export function DisabledControlReason({
   return (
     <TooltipProvider>
       <Tooltip>
-        <TooltipTrigger asChild>
-          <span
-            tabIndex={0}
-            role="button"
-            aria-disabled="true"
-            aria-label={label}
-            aria-describedby={id}
-            className={cn(
-              "inline-flex min-w-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
-              className
-            )}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === " ")
-                event.preventDefault()
-            }}
-          >
-            {children}
-            <span id={id} className="sr-only">
-              {reason}
+        <TooltipTrigger
+          render={
+            <span
+              tabIndex={0}
+              role="button"
+              aria-disabled="true"
+              aria-label={label}
+              aria-describedby={id}
+              className={cn(
+                "inline-flex min-w-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
+                className
+              )}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ")
+                  event.preventDefault()
+              }}
+            >
+              {children}
+              <span id={id} className="sr-only">
+                {reason}
+              </span>
             </span>
-          </span>
-        </TooltipTrigger>
+          }
+        />
         <TooltipContent side="top">{reason}</TooltipContent>
       </Tooltip>
     </TooltipProvider>

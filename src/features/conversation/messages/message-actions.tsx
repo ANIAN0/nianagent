@@ -71,18 +71,22 @@ export function MessageActions({
       {statistics && (
         <Popover>
           <Tooltip>
-            <TooltipTrigger asChild>
-              <PopoverTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`本轮用量 · ${formatCompactTokens(statistics.totalTokens)} token`}
-                >
-                  <Database className="size-4" />
-                </Button>
-              </PopoverTrigger>
-            </TooltipTrigger>
+            <TooltipTrigger
+              render={
+                <PopoverTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`本轮用量 · ${formatCompactTokens(statistics.totalTokens)} token`}
+                    >
+                      <Database className="size-4" />
+                    </Button>
+                  }
+                />
+              }
+            />
             <TooltipContent>
               本轮用量 · {formatCompactTokens(statistics.totalTokens)} token
             </TooltipContent>
@@ -130,18 +134,20 @@ export function MessageActions({
       )}
       {onRetry && (
         <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="重新生成回复"
-              disabled={running}
-              onClick={onRetry}
-            >
-              <RotateCcw className="size-4" />
-            </Button>
-          </TooltipTrigger>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="重新生成回复"
+                disabled={running}
+                onClick={onRetry}
+              >
+                <RotateCcw className="size-4" />
+              </Button>
+            }
+          />
           <TooltipContent>
             {running ? "输出完成后可重试" : "重新生成回复"}
           </TooltipContent>

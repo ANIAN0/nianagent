@@ -208,7 +208,7 @@
   transform: rotate(-90deg);
   transition: transform 120ms ease;
 }
-[data-state="open"] > .conversation-disclosure-chevron {
+[data-open] > .conversation-disclosure-chevron {
   transform: rotate(0deg);
 }
 .conversation-thinking-body {

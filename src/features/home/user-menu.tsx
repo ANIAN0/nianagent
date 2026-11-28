@@ -43,39 +43,41 @@ export function UserMenu({
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          className={
-            compact
-              ? "relative size-9 rounded-xl p-0"
-              : "h-10 w-full justify-start gap-2.5 rounded-xl px-2.5"
-          }
-          aria-label="设置与外观"
-        >
-          <Settings className="size-4 shrink-0 text-muted-foreground" />
-          {compact && hasUpdateDot && (
-            <span
-              aria-hidden
-              className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary"
-            />
-          )}
-          {!compact && (
-            <>
-              <span className="flex-1 text-left text-[13px] font-medium">
-                设置与外观
-              </span>
-              {hasUpdateDot && (
-                <span
-                  aria-hidden
-                  className="size-1.5 shrink-0 rounded-full bg-primary"
-                />
-              )}
-              <ChevronUp className="size-3.5 text-muted-foreground" />
-            </>
-          )}
-        </Button>
-      </DropdownMenuTrigger>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="ghost"
+            className={
+              compact
+                ? "relative size-9 rounded-xl p-0"
+                : "h-10 w-full justify-start gap-2.5 rounded-xl px-2.5"
+            }
+            aria-label="设置与外观"
+          >
+            <Settings className="size-4 shrink-0 text-muted-foreground" />
+            {compact && hasUpdateDot && (
+              <span
+                aria-hidden
+                className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary"
+              />
+            )}
+            {!compact && (
+              <>
+                <span className="flex-1 text-left text-[13px] font-medium">
+                  设置与外观
+                </span>
+                {hasUpdateDot && (
+                  <span
+                    aria-hidden
+                    className="size-1.5 shrink-0 rounded-full bg-primary"
+                  />
+                )}
+                <ChevronUp className="size-3.5 text-muted-foreground" />
+              </>
+            )}
+          </Button>
+        }
+      />
       <DropdownMenuContent
         side="top"
         align="start"
@@ -110,13 +112,13 @@ export function UserMenu({
           </DropdownMenuItem>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuLabel>主题</DropdownMenuLabel>
         <DropdownMenuRadioGroup
           value={theme}
           onValueChange={(value) =>
             setTheme(value as "light" | "dark" | "system")
           }
         >
+          <DropdownMenuLabel>主题</DropdownMenuLabel>
           {(
             [
               ["light", "浅色", Sun],

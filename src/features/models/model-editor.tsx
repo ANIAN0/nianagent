@@ -305,19 +305,21 @@ export function ModelEditor({
                 open={advancedOpen || hasAdvancedError}
                 onOpenChange={setAdvancedOpen}
               >
-                <CollapsibleTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="-ml-2 gap-1.5 text-muted-foreground"
-                  >
-                    <ChevronDown
-                      className={`size-4 transition-transform ${advancedOpen || hasAdvancedError ? "rotate-180" : ""}`}
-                    />
-                    高级参数（默认 128K 上下文 / 8K 输出）
-                  </Button>
-                </CollapsibleTrigger>
+                <CollapsibleTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="-ml-2 gap-1.5 text-muted-foreground"
+                    >
+                      <ChevronDown
+                        className={`size-4 transition-transform ${advancedOpen || hasAdvancedError ? "rotate-180" : ""}`}
+                      />
+                      高级参数（默认 128K 上下文 / 8K 输出）
+                    </Button>
+                  }
+                />
                 <CollapsibleContent className="flex flex-col gap-4 pt-3">
                   <FieldSet data-invalid={!!errors.input}>
                     <FieldLegend variant="label">输入能力</FieldLegend>
