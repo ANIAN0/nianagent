@@ -242,6 +242,14 @@ export class WorkbenchStore {
           `工作台库版本 ${userVersion} 无法识别，原文件保留。`
         )
       }
+      // 早期 v3 库缺少草稿共识字段；同版数据库按实际结构补齐。
+      this.tx(() => {
+        const columns = this.db.prepare("PRAGMA table_info(drafts)").all()
+        if (!columns.some((column) => column.name === "consensus_status"))
+          this.db.exec(
+            "ALTER TABLE drafts ADD COLUMN consensus_status TEXT NOT NULL DEFAULT 'discussing'"
+          )
+      })
       // 健康检查通过才允许启动并创建备份；坏库不轮转好恢复点（Q08）
       const check = this.db.prepare("PRAGMA quick_check").get()
       if (!check || check.quick_check !== "ok")
