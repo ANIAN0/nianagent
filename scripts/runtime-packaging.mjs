@@ -403,6 +403,7 @@ export async function verifyRuntimeResources(directory) {
     "plugins/file-workbench/manifest.json",
     "plugins/memos/manifest.json",
     "plugins/keydex/manifest.json",
+    "plugins/git-repos/manifest.json",
     "plugins/filebrowser/manifest.json",
     "plugins/opencli/manifest.json",
     "plugins/selection-translate/manifest.json",

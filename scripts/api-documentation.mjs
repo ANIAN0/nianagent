@@ -47,6 +47,10 @@ import {
   keydexModule,
 } from "../backend/plugins/keydex/contract.mjs"
 import {
+  gitReposOperations,
+  gitReposModule,
+} from "../backend/plugins/git-repos/contract.mjs"
+import {
   projectManagerOperations,
   projectManagerModule,
 } from "../backend/plugins/project-manager/contract.mjs"
@@ -495,6 +499,9 @@ const pluginCallers = {
   keydex: Object.fromEntries(
     Object.keys(keydexOperations).map((name) => [name, ["web.tsx"]])
   ),
+  "git-repos": Object.fromEntries(
+    Object.keys(gitReposOperations).map((name) => [name, ["web.tsx"]])
+  ),
   filebrowser: Object.fromEntries(
     Object.keys(filebrowserOperations).map((name) => [name, ["web.tsx"]])
   ),
@@ -633,6 +640,7 @@ export function createApiDocumentation() {
     board: [boardOperations, boardModule],
     memos: [memosOperations, memosModule],
     keydex: [keydexOperations, keydexModule],
+    "git-repos": [gitReposOperations, gitReposModule],
     filebrowser: [filebrowserOperations, filebrowserModule],
     "resource-monitor": [monitorOperations, monitorModule],
     logs: [logsOperations, logsModule],

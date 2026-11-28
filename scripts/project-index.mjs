@@ -232,6 +232,10 @@ export const directoryRules = {
     "Keydex 直连插件的宿主、Pi 与网页贡献",
     "自动发现并直连本机 Keydex agent-server HTTP 接口，提供读写分离的 PM、知识库、协作与通知工具。",
   ],
+  "backend/plugins/git-repos": [
+    "本地 Git 仓库索引与标签管理插件",
+    "登记、检索和克隆本地 Git 仓库，比较跟踪分支并按用户选择快进更新，向 Pi 与 MCP 提供索引工具。",
+  ],
   "backend/plugins/filebrowser": [
     "FileBrowser直连插件的宿主、Pi与网页贡献",
     "兼容已归档的 FileBrowser 既有实例，通过 HTTP 提供读写分离工具并在文件完整下载后提交。",
