@@ -1,8 +1,4 @@
-import { execFile } from "node:child_process"
-import { promisify } from "node:util"
 import { redactSensitive } from "../../redact.mjs"
-
-const execFileAsync = promisify(execFile)
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"])
 
@@ -111,7 +107,7 @@ function parseDataDirFromCommandLine(commandLine) {
   return match ? (match[1] || match[2] || "").trim() : ""
 }
 
-export async function discoverKeydexServer(installDir, signal) {
+export async function discoverKeydexServer(installDir, signal, exec) {
   if (process.platform !== "win32") {
     throw new Error(
       "自动发现 Keydex 进程仅支持 Windows；请手动填写 Keydex 固定服务地址。"
@@ -120,17 +116,14 @@ export async function discoverKeydexServer(installDir, signal) {
 
   const script =
     "Get-CimInstance Win32_Process -Filter \"Name='agent-server.exe'\" | Select-Object ProcessId, ExecutablePath, CommandLine | ConvertTo-Json -Compress"
-  const { stdout } = await execFileAsync(
-    "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", script],
-    {
-      windowsHide: true,
-      timeout: 8000,
-      maxBuffer: 1024 * 1024,
-      signal,
-    }
-  )
-
+  const { stdout, code, stderr } = await exec({
+    binary: "powershell.exe",
+    args: ["-NoProfile", "-NonInteractive", "-Command", script],
+    timeoutMs: 8000,
+    maxStdoutBytes: 1024 * 1024,
+    signal,
+  })
+  if (code !== 0) throw new Error(redactSensitive(stderr) || "进程查询失败。")
   const trimmed = String(stdout || "").trim()
   if (!trimmed) {
     throw new Error(
@@ -256,7 +249,7 @@ function buildQueryString(params) {
   return encoded ? `?${encoded}` : ""
 }
 
-export function createKeydexClient({ config }) {
+export function createKeydexClient({ config, exec }) {
   let cachedEndpoint = null
 
   const resolveEndpoint = async (signal, forceRefresh = false) => {
@@ -269,7 +262,11 @@ export function createKeydexClient({ config }) {
       }
     }
     if (!forceRefresh && cachedEndpoint) return cachedEndpoint
-    const discovered = await discoverKeydexServer(config.installDir, signal)
+    const discovered = await discoverKeydexServer(
+      config.installDir,
+      signal,
+      exec
+    )
     cachedEndpoint = {
       baseUrl: discovered.baseUrl,
       source: "discovered",

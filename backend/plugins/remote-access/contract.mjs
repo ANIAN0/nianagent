@@ -63,7 +63,7 @@ export const remoteModule = {
   source:
     "backend/plugins/remote-access/host.mjs → uploads.mjs / directories.mjs",
   storage:
-    "插件身份 connection.json 与设备允许表 clients.json；材料目录中的 uploads 接收记录；网页草稿、原请求及上传记录按认证主机和数据集隔离；在线通道在内存中",
+    "插件身份 .secrets.json 与设备允许表 clients.json；材料目录中的 uploads 接收记录；网页草稿、原请求及上传记录按认证主机和数据集隔离；在线通道在内存中",
   responsibility:
     "连接 evework 网页入口；设备须在本机允许表确认后才能执行远程操作，并向已信任客户端提供目录选择和分块文件接收。",
 }

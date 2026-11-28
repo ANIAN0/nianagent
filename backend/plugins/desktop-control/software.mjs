@@ -6,88 +6,20 @@ import {
   readFile,
   realpath,
 } from "node:fs/promises"
-import { delimiter, dirname, join, isAbsolute, resolve } from "node:path"
-import { stripVTControlCharacters } from "node:util"
+import { dirname, join, isAbsolute, resolve } from "node:path"
+import {
+  executable,
+  resolveNpmRuntime,
+  formatCliFailure as npmFailure,
+} from "../../plugin-sdk/software.mjs"
 
 export const packageName = "agent-desktop"
 const registry = "https://registry.npmjs.org"
-
-const exists = (file) =>
-  access(file).then(
-    () => true,
-    (error) => {
-      if (error.code === "ENOENT") return false
-      throw error
-    }
-  )
 
 const samePath = (a, b) =>
   process.platform === "win32"
     ? resolve(a).toLowerCase() === resolve(b).toLowerCase()
     : resolve(a) === resolve(b)
-
-function npmFailure(result) {
-  const detail = stripVTControlCharacters(
-    result.stderr?.trim() || result.stdout?.trim() || ""
-  )
-    .split(/\r?\n/)
-    .filter((line) => line.trim())
-    .slice(-8)
-    .join("\n")
-    .slice(-1400)
-    .replace(/(https?:\/\/)[^\s/@]+(?::[^\s/@]*)?@/gi, "$1[隐藏]@")
-    .replace(/Bearer\s+[^\s"'<>]+/gi, "Bearer [隐藏]")
-    .replace(
-      /((?:Proxy-)?Authorization\s*[:=]\s*)(?:Basic|Bearer)\s+[^\s"'<>]+/gi,
-      "$1[隐藏]"
-    )
-    .replace(
-      /(["']?(?:access[_-]?token|token|password|secret|api[_-]?key|_auth(?:Token)?)["']?\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s"'&,;]+)/gi,
-      "$1[隐藏]"
-    )
-  return `${detail || "npm未提供可读错误"}（退出码${result.code}）。请重新读取实际安装状态，再决定重试。`
-}
-
-async function executable(names) {
-  for (const directory of (process.env.PATH || process.env.Path || "").split(
-    delimiter
-  )) {
-    if (!directory) continue
-    for (const name of names) {
-      const file = join(directory.replace(/^"|"$/g, ""), name)
-      if (await exists(file)) return resolve(file)
-    }
-  }
-}
-
-async function npmRuntime() {
-  const wrapper = await executable(
-    process.platform === "win32" ? ["npm.cmd", "npm.ps1"] : ["npm"]
-  )
-  if (!wrapper) return null
-  const actual = await realpath(wrapper)
-  const candidates = [
-    join(dirname(actual), "node_modules/npm/bin/npm-cli.js"),
-    actual,
-  ]
-  const script = await (async () => {
-    for (const candidate of candidates) {
-      if (candidate.endsWith(".js") && (await exists(candidate)))
-        return candidate
-    }
-    return null
-  })()
-  if (!script) return null
-  const localNode = join(
-    dirname(actual),
-    process.platform === "win32" ? "node.exe" : "node"
-  )
-  const node = (await exists(localNode))
-    ? localNode
-    : await executable(process.platform === "win32" ? ["node.exe"] : ["node"])
-  if (!node) return null
-  return { node, script, wrapper }
-}
 
 async function packageBinary(directory, candidates) {
   for (const name of candidates) {
@@ -202,7 +134,7 @@ export function softwareService(run) {
       reading = (async () => {
         let value
         try {
-          const npm = await npmRuntime()
+          const npm = await resolveNpmRuntime()
           let npmIssue = ""
           if (npm) {
             const result = await run(

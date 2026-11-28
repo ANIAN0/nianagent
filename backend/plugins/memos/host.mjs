@@ -1,32 +1,15 @@
-import { rm } from "node:fs/promises"
-import { isAbsolute, join, resolve } from "node:path"
-import { replaceJson } from "../../atomic-file.mjs"
-import { readSavedJson } from "../../loopback-host.mjs"
+import {
+  createToolRegistry,
+  schema,
+  resolveLocalFilePath,
+  formatToolResult,
+  formatToolError,
+} from "../../plugin-sdk/tools.mjs"
 import { redactSensitive } from "../../redact.mjs"
 import { createMemosClient, normalizeBaseUrl } from "./client.mjs"
 import { memosOperations } from "./contract.mjs"
 
-const MAX_TEXT_CHARS = 128 * 1024
-
-const object = (properties = {}, required = []) => ({
-  type: "object",
-  properties,
-  required,
-  additionalProperties: false,
-})
-
-const str = (description, extra = {}) => ({
-  type: "string",
-  description,
-  ...extra,
-})
-
-const int = (description, minimum, maximum) => ({
-  type: "integer",
-  description,
-  minimum,
-  ...(maximum !== undefined ? { maximum } : {}),
-})
+const { object, string: str, integer: int } = schema
 
 export const READ_ONLY_TOOLS = new Set([
   "list_memos",
@@ -38,55 +21,16 @@ export const READ_ONLY_TOOLS = new Set([
 
 const DESTRUCTIVE_TOOLS = new Set(["delete_memo", "delete_attachment"])
 
-function maskToken(token) {
-  if (!token) return ""
-  if (token.length <= 8) return "已配置（长度较短）"
-  return `${token.slice(0, 4)}…${token.slice(-4)}`
-}
-
-function resolveLocalFilePath(rawPath, context) {
-  const input = String(rawPath || "").trim()
-  if (!input) throw new Error("localPath 不能为空。")
-  if (isAbsolute(input)) return resolve(input)
-  const baseDir = context?.workspace || context?.cwd
-  if (baseDir && typeof baseDir === "string") return resolve(baseDir, input)
-  throw new Error("外部调用请提供本机文件的绝对路径。")
-}
-
-function formatToolResult(payload, oversizedPageError) {
-  const raw = JSON.stringify(payload, null, 2)
-  const sanitized = redactSensitive(raw)
-  const truncated = sanitized.length > MAX_TEXT_CHARS
-  if (oversizedPageError && (truncated || raw.length > MAX_TEXT_CHARS))
-    throw new Error(oversizedPageError)
-  const text = truncated
-    ? `${sanitized.slice(0, MAX_TEXT_CHARS)}\n\n[结果超过 128 KiB 已截断，请缩小分页或过滤条件]`
-    : sanitized
-  return {
-    content: [{ type: "text", text }],
-    ...(truncated
-      ? {}
-      : {
-          structuredContent:
-            payload && typeof payload === "object" && !Array.isArray(payload)
-              ? payload
-              : { value: payload },
-        }),
-  }
-}
-
-function formatToolError(error) {
-  const message = redactSensitive(
-    error instanceof Error ? error.message : String(error || "Memos 调用失败。")
-  )
-  return {
-    isError: true,
-    content: [{ type: "text", text: message }],
+function instanceKeyFor(url) {
+  if (typeof url !== "string") return ""
+  try {
+    return normalizeBaseUrl(url)
+  } catch {
+    return ""
   }
 }
 
 export async function activate(host) {
-  const credentialsFile = join(host.directory, "credentials.json")
   const config = {
     instanceUrl: String(host.configuration?.instanceUrl || "").trim(),
     defaultVisibility: host.configuration?.defaultVisibility || "PRIVATE",
@@ -95,30 +39,25 @@ export async function activate(host) {
     readOnly: Boolean(host.configuration?.readOnly),
   }
 
-  const saved = await readSavedJson(
-    credentialsFile,
-    { accessToken: "" },
-    "Memos 凭据"
-  )
-  let instanceKey = ""
-  try {
-    instanceKey = normalizeBaseUrl(config.instanceUrl)
-  } catch {
-    // Allow the management page to open and correct invalid saved configuration.
-  }
+  const instanceKey = instanceKeyFor(config.instanceUrl)
+  const { group } = await host.secrets.migrateGroupOnce({
+    groupId: "default",
+    legacyFile: "credentials.json",
+    label: "Memos 凭据",
+    transform: (old) => {
+      const url =
+        old.instanceUrl === undefined
+          ? instanceKey
+          : instanceKeyFor(old.instanceUrl)
+      return typeof old.accessToken === "string" && url
+        ? { accessToken: old.accessToken.trim(), instanceUrl: url }
+        : null
+    },
+  })
   let accessToken =
-    typeof saved?.accessToken === "string" &&
-    (saved.instanceUrl === undefined || saved.instanceUrl === instanceKey)
-      ? saved.accessToken.trim()
+    instanceKey && instanceKeyFor(group?.instanceUrl) === instanceKey
+      ? group.accessToken
       : ""
-
-  // Existing credentials predate instance binding. Associate them with the
-  // activation's current address before a later configuration can reuse them.
-  if (accessToken && instanceKey && saved.instanceUrl === undefined)
-    await replaceJson(credentialsFile, {
-      accessToken,
-      instanceUrl: instanceKey,
-    })
 
   let closed = false
   let frozen = false
@@ -151,12 +90,14 @@ export async function activate(host) {
   }
 
   const ensureAvailable = () => {
+    host.scope.guard()
     if (closed) throw new Error("Memos 插件已停用。")
     if (frozen) throw new Error("Moon 正在维护，Memos 插件暂不接受新请求。")
   }
 
   const toolSpecs = [
     {
+      shareable: true,
       name: "list_memos",
       description: "列出 Memos 备忘录，支持分页、过滤表达式与排序。",
       inputSchema: object({
@@ -168,6 +109,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.listMemos(input, signal),
     },
     {
+      shareable: true,
       name: "search_memos",
       description: "按关键词全文搜索 Memos 备忘录内容。",
       inputSchema: object(
@@ -180,6 +122,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.searchMemos(input, signal),
     },
     {
+      shareable: true,
       name: "get_memo",
       description: "按 ID 读取单条 Memos 备忘录详情。",
       inputSchema: object(
@@ -191,6 +134,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.getMemo(input.memoId, signal),
     },
     {
+      shareable: true,
       name: "list_comments",
       description:
         "按页列出指定备忘录的直接评论。若有 nextPageToken，使用同一 memoId 并将其原样作为 pageToken 继续读取。",
@@ -207,6 +151,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.listComments(input, signal),
     },
     {
+      shareable: true,
       name: "list_attachments",
       description:
         "按页列出当前凭据可见的 Memos 附件。若有 nextPageToken，将其作为 pageToken 继续读取。",
@@ -219,6 +164,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.listAttachments(input, signal),
     },
     {
+      shareable: true,
       name: "create_memo",
       description: "创建一条新的 Memos 备忘录。",
       inputSchema: object(
@@ -240,6 +186,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.createMemo(input, signal),
     },
     {
+      shareable: true,
       name: "update_memo",
       description:
         "更新已有 Memos 备忘录的正文或可见性。标签由正文中的 #标签 生成。",
@@ -263,6 +210,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.updateMemo(input, signal),
     },
     {
+      shareable: true,
       name: "delete_memo",
       description: "永久删除指定的 Memos 备忘录（不可恢复）。",
       inputSchema: object(
@@ -274,6 +222,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.deleteMemo(input.memoId, signal),
     },
     {
+      shareable: true,
       name: "create_comment",
       description: "在指定 Memos 备忘录下发表一条评论。",
       inputSchema: object(
@@ -286,6 +235,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.createComment(input, signal),
     },
     {
+      shareable: true,
       name: "upload_attachment",
       description: "从本机路径上传文件为 Memos 附件。",
       inputSchema: object(
@@ -306,6 +256,7 @@ export async function activate(host) {
         ),
     },
     {
+      shareable: true,
       name: "download_attachment",
       description: "下载指定 Memos 附件到本机文件路径。",
       inputSchema: object(
@@ -330,6 +281,7 @@ export async function activate(host) {
         ),
     },
     {
+      shareable: true,
       name: "delete_attachment",
       description: "永久删除指定的 Memos 附件（不可恢复）。",
       inputSchema: object(
@@ -343,47 +295,51 @@ export async function activate(host) {
     },
   ]
 
-  const sharedTools = toolSpecs.map((spec) => {
-    const readOnly = READ_ONLY_TOOLS.has(spec.name)
-    const destructive = DESTRUCTIVE_TOOLS.has(spec.name)
-    return {
-      name: spec.name,
-      description: spec.description,
-      inputSchema: spec.inputSchema,
-      shareable: true,
-      annotations: {
-        readOnlyHint: readOnly,
-        destructiveHint: destructive,
-        idempotentHint: readOnly,
-        openWorldHint: true,
-      },
-      async execute(input, context, signal) {
-        try {
-          ensureAvailable()
-          if (!readOnly && config.readOnly) {
-            return formatToolError(
-              new Error("Memos 插件当前处于只读模式，已拒绝写入操作。")
-            )
+  const { tools, sharedTools } = createToolRegistry(
+    toolSpecs.map((spec) => {
+      const readOnly = READ_ONLY_TOOLS.has(spec.name)
+      const destructive = DESTRUCTIVE_TOOLS.has(spec.name)
+      return {
+        name: spec.name,
+        description: spec.description,
+        inputSchema: spec.inputSchema,
+        shareable: spec.shareable === true,
+        annotations: {
+          readOnlyHint: readOnly,
+          destructiveHint: destructive,
+          idempotentHint: readOnly,
+          openWorldHint: true,
+        },
+        async execute(input, context, signal) {
+          try {
+            ensureAvailable()
+            if (!readOnly && config.readOnly) {
+              return formatToolError(
+                new Error("Memos 插件当前处于只读模式，已拒绝写入操作。")
+              )
+            }
+            const combined = AbortSignal.any([
+              lifecycle.signal,
+              credentialLifetime.signal,
+              ...(signal ? [signal] : []),
+            ])
+            const data = await spec.run(input || {}, context || {}, combined)
+            return formatToolResult(data, {
+              overflowError: spec.oversizedPageError,
+            })
+          } catch (error) {
+            return formatToolError(error)
           }
-          const combined = AbortSignal.any([
-            lifecycle.signal,
-            credentialLifetime.signal,
-            ...(signal ? [signal] : []),
-          ])
-          const data = await spec.run(input || {}, context || {}, combined)
-          return formatToolResult(data, spec.oversizedPageError)
-        } catch (error) {
-          return formatToolError(error)
-        }
-      },
-    }
-  })
+        },
+      }
+    })
+  )
 
   const buildStatus = () => ({
     configured: Boolean(config.instanceUrl && accessToken),
     hasCredentials: Boolean(accessToken),
     accessToken,
-    credentialSummary: maskToken(accessToken),
+    credentialSummary: host.secrets.mask(accessToken),
     instanceUrl: config.instanceUrl,
     readOnly: config.readOnly,
     connection: { ...connection },
@@ -423,6 +379,7 @@ export async function activate(host) {
   })
 
   return {
+    tools,
     sharedTools,
     operations: {
       status: operation("status", () => buildStatus()),
@@ -431,8 +388,8 @@ export async function activate(host) {
         if (!nextToken) throw new Error("Access Token 不能为空。")
         const result = await changeCredentials(signal, async () => {
           const instanceUrl = normalizeBaseUrl(config.instanceUrl)
-          await replaceJson(
-            credentialsFile,
+          await host.secrets.setGroup(
+            "default",
             { accessToken: nextToken, instanceUrl },
             { signal }
           )
@@ -445,7 +402,7 @@ export async function activate(host) {
         "clearCredentials",
         async (_input, signal) => {
           const result = await changeCredentials(signal, async () => {
-            await rm(credentialsFile, { force: true })
+            await host.secrets.deleteGroup("default", "credentials.json")
             return ""
           })
           host.emit?.("status-changed", { reason: "credentials-cleared" })

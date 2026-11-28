@@ -1,88 +1,15 @@
-import { access, lstat, readFile, realpath } from "node:fs/promises"
-import {
-  delimiter,
-  dirname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-} from "node:path"
+import { lstat, readFile, realpath } from "node:fs/promises"
+import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { homedir } from "node:os"
-import { stripVTControlCharacters } from "node:util"
+import {
+  executable,
+  resolveNpmRuntime,
+  formatCliFailure as npmFailure,
+} from "../../plugin-sdk/software.mjs"
 
 export const packageName = "@jackwener/opencli"
 const registry = "https://registry.npmjs.org"
-const exists = (file) =>
-  access(file).then(
-    () => true,
-    (error) => {
-      if (error.code === "ENOENT") return false
-      throw error
-    }
-  )
 const samePath = (a, b) => resolve(a).toLowerCase() === resolve(b).toLowerCase()
-
-function npmFailure(result) {
-  const detail = stripVTControlCharacters(
-    result.stderr?.trim() || result.stdout?.trim() || ""
-  )
-    .split(/\r?\n/)
-    .filter((line) => line.trim())
-    .slice(-8)
-    .join("\n")
-    .slice(-1400)
-    .replace(/(https?:\/\/)[^\s/@]+(?::[^\s/@]*)?@/gi, "$1[隐藏]@")
-    .replace(/Bearer\s+[^\s"'<>]+/gi, "Bearer [隐藏]")
-    .replace(
-      /((?:Proxy-)?Authorization\s*[:=]\s*)(?:Basic|Bearer)\s+[^\s"'<>]+/gi,
-      "$1[隐藏]"
-    )
-    .replace(
-      /(["']?(?:access[_-]?token|token|password|secret|api[_-]?key|_auth(?:Token)?)["']?\s*[=:]\s*)(?:"[^"]*"|'[^']*'|[^\s"'&,;]+)/gi,
-      "$1[隐藏]"
-    )
-  return `${detail || "npm未提供可读错误"}（退出码${result.code}）。请重新读取实际安装状态，再决定重试。`
-}
-
-async function executable(names) {
-  for (const directory of (process.env.PATH || process.env.Path || "").split(
-    delimiter
-  )) {
-    if (!directory) continue
-    for (const name of names) {
-      const file = join(directory.replace(/^"|"$/g, ""), name)
-      if (await exists(file)) return resolve(file)
-    }
-  }
-}
-
-async function npmRuntime() {
-  const wrapper = await executable(
-    process.platform === "win32" ? ["npm.cmd", "npm.ps1"] : ["npm"]
-  )
-  if (!wrapper)
-    throw new Error("未找到npm。请先安装可用的Node.js/npm，再重新读取。")
-  const actual = await realpath(wrapper)
-  const candidates = [
-    join(dirname(actual), "node_modules/npm/bin/npm-cli.js"),
-    actual,
-  ]
-  const script = await (async () => {
-    for (const candidate of candidates)
-      if (candidate.endsWith(".js") && (await exists(candidate)))
-        return candidate
-    throw new Error("npm入口无法定位，请检查当前Node.js/npm安装。")
-  })()
-  const localNode = join(
-    dirname(actual),
-    process.platform === "win32" ? "node.exe" : "node"
-  )
-  const node = (await exists(localNode))
-    ? localNode
-    : await executable(process.platform === "win32" ? ["node.exe"] : ["node"])
-  if (!node) throw new Error("未找到npm使用的Node.js程序。")
-  return { node, script, wrapper }
-}
 
 async function inspectPackage(directory) {
   let manifest
@@ -196,17 +123,10 @@ export function softwareService(run) {
       reading = (async () => {
         let value
         try {
-          let npm = null
+          const npm = await resolveNpmRuntime()
           let directory = null
           let found = null
           let source = null
-          let npmMissingError = null
-          try {
-            npm = await npmRuntime()
-          } catch (error) {
-            if (!error?.message?.startsWith("未找到npm")) throw error
-            npmMissingError = error
-          }
           if (npm) {
             const result = await run(
               npm.node,
@@ -235,8 +155,8 @@ export function softwareService(run) {
             if (compatPkg) {
               found = compatPkg
               source = "external"
-            } else if (npmMissingError) {
-              throw npmMissingError
+            } else if (!npm) {
+              throw new Error("未找到可用的Node.js/npm。")
             }
           }
           const nodePath =

@@ -1,5 +1,4 @@
 import { createServer } from "node:http"
-import { join } from "node:path"
 import { randomUUID } from "node:crypto"
 import { AsyncLocalStorage } from "node:async_hooks"
 import {
@@ -15,9 +14,7 @@ import {
   localhostHostValidation,
   localhostOriginValidation,
 } from "@modelcontextprotocol/node"
-import { replaceJson } from "../../atomic-file.mjs"
 import { redactSensitive } from "../../redact.mjs"
-import { readSavedJson } from "../../loopback-host.mjs"
 import {
   authenticate,
   loadRegistry,
@@ -37,8 +34,8 @@ const clientName = (name) =>
     ? name
     : "未提供"
 export async function activate(host) {
-  const settingsFile = join(host.directory, "settings.json")
-  let settings = await readSavedJson(
+  const settingsFile = "settings.json"
+  let settings = await host.storage.readJson(
     settingsFile,
     {
       revision: 0,
@@ -463,19 +460,23 @@ export async function activate(host) {
       server.close((error) => (error ? reject(error) : resolve()))
     )
   }
+  host.scope.onDispose(() => listener?.listening && stopListener(listener))
   try {
     listener = await open(settings.port)
+    if (host.scope.isClosed()) {
+      await stopListener(listener)
+      throw new Error("插件已停止。")
+    }
     await event("started")
   } catch (error) {
     issue = error.message
     await event("error", issue)
   }
-  const timer = setInterval(() => {
+  const cancelTimer = host.scope.setInterval(() => {
     for (const item of sessions.values())
       if (!item.open && item.lastActive < Date.now() - 30 * 60000)
         void item.server.close()
   }, 60000)
-  timer.unref()
   const status = () => ({
     running: !!listener?.listening && !frozen,
     port: settings.port,
@@ -618,7 +619,13 @@ export async function activate(host) {
               : undefined
           try {
             signal.throwIfAborted()
-            await replaceJson(settingsFile, next, { signal })
+            await host.storage.updateJson(
+              settingsFile,
+              settings,
+              input.revision,
+              () => next,
+              { signal }
+            )
           } catch (error) {
             if (replacement)
               await new Promise((resolve) => replacement.close(resolve))
@@ -662,7 +669,7 @@ export async function activate(host) {
       closed = true
       frozen = true
       lifecycle.abort()
-      clearInterval(timer)
+      cancelTimer()
       unsubscribe()
       closing = (async () => {
         await changing?.catch(() => {})

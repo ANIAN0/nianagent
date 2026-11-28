@@ -1,7 +1,8 @@
 import { Documents } from "./documents.mjs"
-import { gitStatus, gitDiff } from "./git.mjs"
+import { createGitOperations } from "./git.mjs"
 import { fileOperations } from "./contract.mjs"
 export async function activate(host) {
+  const { gitStatus, gitDiff } = createGitOperations(host.processes.exec)
   const documents = new Documents(host)
   const views = new Map()
   const events = new Map()

@@ -14,32 +14,8 @@ import {
   validateAndroidPolicy,
 } from "./tool-result.mjs"
 
-const MAX_OUTPUT_BYTES = 16 * 1024 * 1024
 const MAX_OPERATION_LOGS = 80
 const SPINNER_ONLY_RE = /^[\s\\|/\-⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]+$/
-
-function killProcessTree(child) {
-  try {
-    child.kill()
-  } catch {
-    /* ignore */
-  }
-  if (process.platform === "win32" && child.pid) {
-    try {
-      const killer = spawn(
-        "taskkill",
-        ["/pid", String(child.pid), "/t", "/f"],
-        {
-          windowsHide: true,
-          stdio: "ignore",
-        }
-      )
-      killer.unref()
-    } catch {
-      /* ignore */
-    }
-  }
-}
 
 function appendOperationLogs(logs, chunkText) {
   const cleaned = stripVTControlCharacters(String(chunkText || ""))
@@ -80,94 +56,6 @@ function appendOperationLogs(logs, chunkText) {
   return next.slice(-MAX_OPERATION_LOGS)
 }
 
-function runChildProcess(binary, args, options = {}) {
-  const {
-    cwd,
-    env = process.env,
-    signal,
-    timeoutMs = 30000,
-    label = "android-control",
-    binaryOutput = false,
-    onOutput,
-  } = options
-
-  signal?.throwIfAborted()
-
-  const useShell =
-    process.platform === "win32" &&
-    (binary.toLowerCase().endsWith(".cmd") ||
-      binary.toLowerCase().endsWith(".bat"))
-
-  const child = spawn(binary, args, {
-    cwd,
-    env,
-    windowsHide: true,
-    shell: useShell,
-    stdio: ["ignore", "pipe", "pipe"],
-  })
-
-  return new Promise((resolve, reject) => {
-    const stdoutChunks = []
-    let stdoutLen = 0
-    let stderr = ""
-    let settled = false
-    let timedOut = false
-
-    const finish = (fn, value) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      signal?.removeEventListener("abort", onAbort)
-      fn(value)
-    }
-
-    const onAbort = () => {
-      killProcessTree(child)
-      finish(reject, signal.reason || new Error(`${label} 已取消。`))
-    }
-
-    const timer = setTimeout(() => {
-      timedOut = true
-      killProcessTree(child)
-      finish(reject, new Error(`${label} 执行超时（${timeoutMs}ms）。`))
-    }, timeoutMs)
-
-    signal?.addEventListener("abort", onAbort, { once: true })
-
-    child.stdout.on("data", (chunk) => {
-      if (stdoutLen < MAX_OUTPUT_BYTES) {
-        stdoutChunks.push(chunk)
-        stdoutLen += chunk.length
-      }
-      if (!binaryOutput && onOutput) {
-        onOutput(chunk.toString("utf8"), "stdout")
-      }
-    })
-
-    child.stderr.on("data", (chunk) => {
-      const text = chunk.toString("utf8")
-      stderr = (stderr + text).slice(-32768)
-      if (onOutput) {
-        onOutput(text, "stderr")
-      }
-    })
-
-    child.once("error", (error) => {
-      finish(reject, new Error(`${label} 启动失败：${error.message}`))
-    })
-
-    child.once("close", (code) => {
-      if (timedOut) return
-      const buf = Buffer.concat(stdoutChunks)
-      finish(resolve, {
-        code: code ?? 1,
-        stdout: binaryOutput ? buf : buf.toString("utf8"),
-        stderr,
-      })
-    })
-  })
-}
-
 function normalizeConfig(raw = {}) {
   const maxSize = Number(raw.mirrorMaxSize)
   return {
@@ -191,6 +79,13 @@ function normalizeConfig(raw = {}) {
 }
 
 export async function activate(host) {
+  const runChildProcess = (binary, args, options = {}) =>
+    host.processes.exec({
+      binary,
+      args,
+      ...options,
+      encoding: options.binaryOutput ? "buffer" : "utf8",
+    })
   let closed = false
   let frozen = false
   let management = null

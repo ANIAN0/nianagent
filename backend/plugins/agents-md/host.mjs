@@ -145,16 +145,14 @@ export async function activate(host) {
 
   const ensureOpen = (signal) => {
     signal?.throwIfAborted()
+    host.scope.guard()
     check(!closed, "AGENTS.md 管理插件已停止。")
   }
 
   async function readState() {
-    try {
-      return validateState(JSON.parse(await readFile(stateFile, "utf8")))
-    } catch (error) {
-      if (error.code === "ENOENT") return defaultState()
-      throw error
-    }
+    return validateState(
+      await host.storage.readJson("state.json", defaultState(), "AGENTS.md")
+    )
   }
 
   async function withStateLock(action, signal) {

@@ -3,7 +3,6 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { createConnection } from "node:net"
 import { randomUUID } from "node:crypto"
-import { managedProcess } from "./processes.mjs"
 import { softwareService } from "./software.mjs"
 import {
   openCliArguments,
@@ -107,8 +106,7 @@ export async function activate(host) {
     job = null,
     capabilities
   let business = "官方全局OpenCLI；尚未读取安装和后台状态。"
-  const clients = new Set(),
-    tools = new Set(),
+  const tools = new Set(),
     tasks = new Map(),
     used = new Map()
   const confirmedStops = new Set()
@@ -135,39 +133,14 @@ export async function activate(host) {
         : lifecycle.signal,
     }
     options.signal?.throwIfAborted()
-    const child = managedProcess(binary, args, {
+    return host.processes.exec({
+      binary,
+      args,
+      ...options,
       cwd: options.cwd || host.directory,
-      env: options.env || process.env,
+      timeoutMs: options.timeoutMs || 120000,
+      requireManaged: true,
     })
-    clients.add(child)
-    void child.done.then(
-      () => clients.delete(child),
-      () => clients.delete(child)
-    )
-    const abort = () => child.stop()
-    options.signal?.addEventListener("abort", abort, { once: true })
-    try {
-      await child.ready
-      const result = await bounded(
-        child.done,
-        options.timeoutMs || 120000,
-        (options.label || "OpenCLI操作") + "超时，结果需要重新检查。"
-      )
-      options.signal?.throwIfAborted()
-      return result
-    } catch (error) {
-      child.stop()
-      const result = await bounded(child.done, 10000, "所属进程退出未确认。")
-      if (!child.pid && result.stderr.trim()) {
-        const diagnostic = failure(result)
-        throw new Error(`${error.message} ${diagnostic.message}`, {
-          cause: error,
-        })
-      }
-      throw error
-    } finally {
-      options.signal?.removeEventListener("abort", abort)
-    }
   }
   const software = softwareService(run)
   const runnable = (info) => {
@@ -225,7 +198,7 @@ export async function activate(host) {
         state: live ? "running" : unknown ? "unknown" : "stopped",
         pid: live?.pid || null,
         version: live?.daemonVersion || null,
-        owned: !!live && live.pid === daemon?.pid && !daemon.settled,
+        owned: !!live && live.pid === daemon?.pid && daemon.state === "running",
       },
       bridge: {
         connected: !!live?.extensionConnected || profiles.length > 0,
@@ -263,18 +236,20 @@ export async function activate(host) {
     starting = (async () => {
       if (!info.daemonPath)
         throw new Error("当前官方包缺少可用后台入口，请修复或升级安装。")
-      const child = managedProcess(
-        info.nodePath,
-        [info.daemonPath],
-        { cwd: host.directory, env: process.env },
-        { output: "tail" }
-      )
+      const child = await host.processes.supervise({
+        name: "daemon",
+        binary: info.nodePath,
+        args: [info.daemonPath],
+        cwd: host.directory,
+        requireManaged: true,
+        onQuiesce: "keep",
+      })
+      child.stdout.resume()
       daemon = child
       explicitDaemonPid = undefined
       try {
-        await child.ready
         const deadline = Date.now() + 6000
-        while (Date.now() < deadline && !child.settled && !closed) {
+        while (Date.now() < deadline && child.state === "running" && !closed) {
           const current = await status()
           if (current) {
             if (
@@ -289,7 +264,7 @@ export async function activate(host) {
         }
         throw new Error("官方OpenCLI后台未能实际启动。")
       } catch (error) {
-        child.stop()
+        await child.stop()
         await bounded(child.done, 10000, "自身后台回收未确认。")
         throw error
       }
@@ -329,7 +304,7 @@ export async function activate(host) {
           confirmedStops.has(resource.pid) &&
           explicitDaemonPid === live.pid &&
           daemon?.pid === live.pid &&
-          !daemon.settled
+          daemon.state === "running"
         if (
           !current?.extensionConnected ||
           current.profileRequired ||
@@ -740,19 +715,11 @@ export async function activate(host) {
       frozen = true
       control?.abort()
       lifecycle.abort()
-      for (const child of clients) child.stop()
       const failures = []
       const deadline = Date.now() + 12000
       const remaining = (reserve = 3000) =>
         Math.max(1, deadline - Date.now() - reserve)
       try {
-        const clientsResult = await bounded(
-          Promise.allSettled([...clients].map((child) => child.done)),
-          remaining(),
-          "所属客户端/npm进程回收未确认。"
-        )
-        if (clientsResult.some((result) => result.status === "rejected"))
-          throw new Error("所属客户端/npm进程回收失败。")
         if (management)
           await bounded(management, remaining(), "管理操作结束未确认。")
         if (starting)
@@ -796,9 +763,9 @@ export async function activate(host) {
       } catch (error) {
         failures.push(error)
       } finally {
-        if (daemon && !daemon.settled) {
-          daemon.stop()
+        if (daemon && daemon.state === "running") {
           try {
+            await daemon.stop()
             await bounded(
               daemon.done,
               remaining(0),

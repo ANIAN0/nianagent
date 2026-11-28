@@ -71,7 +71,7 @@ const operation = (title, input, value, effect, example = {}) => ({
 
 export const filebrowserModule = {
   source: "backend/plugins/filebrowser/host.mjs",
-  storage: "plugins/filebrowser/credentials.json（仅本机私有目录）",
+  storage: "plugins/filebrowser/.secrets.json（仅本机私有目录）",
   responsibility:
     "兼容已归档的 filebrowser/filebrowser 既有实例，使用账号密码登录和文件 HTTP API 提供读写分离的工具及 MCP 共享。",
 }

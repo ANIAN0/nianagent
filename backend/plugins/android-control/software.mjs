@@ -1,7 +1,11 @@
 import { access, lstat, readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
-import { delimiter, dirname, join, resolve } from "node:path"
-import { stripVTControlCharacters } from "node:util"
+import { dirname, join, resolve } from "node:path"
+import {
+  findExecutable as discover,
+  isFile,
+  formatCliFailure,
+} from "../../plugin-sdk/software.mjs"
 import { SCRCPY_CONTROL_VERSION } from "./scrcpy-control.mjs"
 
 const exists = (file) =>
@@ -12,25 +16,6 @@ const exists = (file) =>
       throw error
     }
   )
-
-const isFile = async (file) => {
-  try {
-    return (await stat(file)).isFile()
-  } catch (error) {
-    if (process.platform === "win32" && error?.code === "EACCES") {
-      try {
-        const info = await lstat(file)
-        if (!info.isDirectory() && (info.isFile() || info.isSymbolicLink())) {
-          await access(file)
-          return true
-        }
-      } catch {
-        return false
-      }
-    }
-    return false
-  }
-}
 
 const isDir = async (dir) => {
   try {
@@ -50,13 +35,7 @@ async function extraSearchDirs() {
     const localAppData =
       process.env.LOCALAPPDATA || join(homedir(), "AppData/Local")
     const programData = process.env.ProgramData || "C:\\ProgramData"
-    dirs.push(
-      join(homedir(), "scoop/shims"),
-      join(homedir(), "scoop/apps/scrcpy/current"),
-      join(localAppData, "Microsoft/WinGet/Links"),
-      join(localAppData, "Microsoft/WindowsApps"),
-      join(programData, "chocolatey/bin")
-    )
+    dirs.push(join(homedir(), "scoop/apps/scrcpy/current"))
     const packagesDir = join(localAppData, "Microsoft/WinGet/Packages")
     try {
       const entries = (await readdir(packagesDir))
@@ -88,39 +67,16 @@ async function extraSearchDirs() {
     } catch {
       /* ignore */
     }
-  } else if (process.platform === "darwin") {
-    dirs.push("/opt/homebrew/bin", "/usr/local/bin")
-  } else {
-    dirs.push("/usr/local/bin", "/usr/bin")
   }
   return dirs
 }
 
-async function findInDirs(dirs, names) {
-  for (const rawDir of dirs) {
-    if (!rawDir) continue
-    const dir = rawDir.replace(/^"|"$/g, "")
-    for (const name of names) {
-      const candidate = join(dir, name)
-      if (await isFile(candidate)) return resolve(candidate)
-    }
-  }
-  return null
+async function findExecutable(names, customDir) {
+  return discover(names, {
+    customDirs: customDir ? [customDir] : [],
+    packageManagerDirs: await extraSearchDirs(),
+  })
 }
-
-async function findExecutable(names, customDir = null) {
-  if (customDir) {
-    const hit = await findInDirs([customDir], names)
-    if (hit) return { path: hit, source: "custom" }
-  }
-  const pathDirs = (process.env.PATH || process.env.Path || "").split(delimiter)
-  const inPath = await findInDirs(pathDirs, names)
-  if (inPath) return { path: inPath, source: "path" }
-  const inExtra = await findInDirs(await extraSearchDirs(), names)
-  if (inExtra) return { path: inExtra, source: "package-manager" }
-  return null
-}
-
 async function resolveCustomInput(customPath) {
   const trimmed = String(customPath || "").trim()
   if (!trimmed) return { valid: true, dir: null, issue: "" }
@@ -253,17 +209,7 @@ async function detectPackageManager() {
   return info?.name || null
 }
 
-function failureDetail(result, fallback) {
-  const detail = stripVTControlCharacters(
-    result?.stderr?.trim() || result?.stdout?.trim() || ""
-  )
-    .split(/\r?\n/)
-    .filter((line) => line.trim())
-    .slice(-8)
-    .join("\n")
-    .slice(-1200)
-  return `${detail || fallback}（退出码 ${result?.code ?? "未知"}）。`
-}
+const failureDetail = formatCliFailure
 
 export function softwareService(run) {
   let cached = null
@@ -490,7 +436,10 @@ export function softwareService(run) {
     const [defaultBin, args] = spec
     const bin = pmInfo?.path || defaultBin
     options.onOutput?.(`$ ${pm} ${args.join(" ")}\n`, "stdout")
-    const res = await run(bin, args, {
+    const script = process.platform === "win32" && /\.ps1$/i.test(bin)
+    const program = script ? "powershell.exe" : bin
+    const argv = script ? ["-NoProfile", "-File", bin, ...args] : args
+    const res = await run(program, argv, {
       signal: options.signal,
       onOutput: options.onOutput,
       timeoutMs: 900000,

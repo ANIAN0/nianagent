@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto"
 import { stat } from "node:fs/promises"
 import { join } from "node:path"
 import { createMcpChanges } from "./mcp-changes.mjs"
-import { replaceJson } from "../../atomic-file.mjs"
 import { summarizeMcp } from "./mcp-files.mjs"
 import { globalSources, importDefinition } from "./mcp-sources.mjs"
 import { inspect } from "./inspect.mjs"
@@ -12,6 +11,7 @@ import { projectManagerOperations } from "./contract.mjs"
 export async function activate(host) {
   const observations = new Map()
   async function project(id, signal) {
+    host.scope.guard()
     const entry = (await host.projects.list(signal)).find((row) =>
       row.aliases.includes(id)
     )
@@ -185,8 +185,8 @@ export async function activate(host) {
           signal
         )
         if (result.conflicts) return result
-        await replaceJson(
-          join(host.directory, "previews", result.previewId + ".json"),
+        await host.storage.writeJson(
+          join("previews", result.previewId + ".json"),
           { kind: "skill" },
           { signal }
         )
@@ -212,8 +212,8 @@ export async function activate(host) {
         },
         signal
       )
-      await replaceJson(
-        join(host.directory, "previews", result.publicationId + ".json"),
+      await host.storage.writeJson(
+        join("previews", result.publicationId + ".json"),
         { revision: result.revision, path: result.path },
         { signal }
       )

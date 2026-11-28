@@ -1,4 +1,9 @@
-import { randomUUID } from "node:crypto"
+import {
+  createToolRegistry,
+  schema,
+  formatToolResult,
+  formatToolError,
+} from "../../plugin-sdk/tools.mjs"
 import { compareUpstream } from "./upstream.mjs"
 import { redactSensitive } from "../../redact.mjs"
 import { detectGhCli, resolveCloneTarget, runClone } from "./clone.mjs"
@@ -6,29 +11,7 @@ import { gitReposOperations } from "./contract.mjs"
 import { clampDepth, DEFAULT_SCAN_DEPTH, pathKey } from "./scanner.mjs"
 import { createRepoStore } from "./store.mjs"
 
-const MAX_TEXT_CHARS = 128 * 1024
-
-const object = (properties = {}, required = []) => ({
-  type: "object",
-  properties,
-  required,
-  additionalProperties: false,
-})
-
-const str = (description, extra = {}) => ({
-  type: "string",
-  description,
-  ...extra,
-})
-
-const int = (description, minimum, maximum) => ({
-  type: "integer",
-  description,
-  minimum,
-  ...(maximum !== undefined ? { maximum } : {}),
-})
-
-const bool = (description) => ({ type: "boolean", description })
+const { object, string: str, integer: int, boolean: bool } = schema
 
 export const READ_ONLY_TOOLS = new Set([
   "list_repos",
@@ -36,38 +19,6 @@ export const READ_ONLY_TOOLS = new Set([
   "get_repo",
   "list_roots",
 ])
-
-function formatToolResult(payload) {
-  const raw = JSON.stringify(payload, null, 2)
-  const sanitized = redactSensitive(raw)
-  const truncated = sanitized.length > MAX_TEXT_CHARS
-  const text = truncated
-    ? `${sanitized.slice(0, MAX_TEXT_CHARS)}\n\n[结果超过 128 KiB 已截断，请缩小过滤条件或 limit]`
-    : sanitized
-  return {
-    content: [{ type: "text", text }],
-    ...(truncated
-      ? {}
-      : {
-          structuredContent:
-            payload && typeof payload === "object" && !Array.isArray(payload)
-              ? payload
-              : { value: payload },
-        }),
-  }
-}
-
-function formatToolError(error) {
-  const message = redactSensitive(
-    error instanceof Error
-      ? error.message
-      : String(error || "本地 Git 仓库操作失败。")
-  )
-  return {
-    isError: true,
-    content: [{ type: "text", text: message }],
-  }
-}
 
 function toCompactRepo(repo) {
   return {
@@ -153,7 +104,7 @@ export async function activate(host) {
       }
     }
 
-    await runClone(target.repo, target.targetPath, signal)
+    await runClone(host.processes.exec, target.repo, target.targetPath, signal)
 
     try {
       const res = await store.addRepo(
@@ -203,17 +154,7 @@ export async function activate(host) {
   function startTask(kind, path, repoId, input, action, announce = true) {
     ensureAvailable()
     const key = pathKey(path)
-    if (tasks.get(key)?.view.running)
-      throw new Error("该仓库已有任务正在运行。")
-    const oldClones = Array.from(tasks).filter(
-      ([, entry]) =>
-        entry.view.kind === "clone" && !entry.view.running && !entry.view.repoId
-    )
-    for (const [oldKey] of oldClones.slice(0, -24)) tasks.delete(oldKey)
-    const controller = new AbortController()
-    const signal = AbortSignal.any([lifecycle.signal, controller.signal])
     const view = {
-      id: randomUUID(),
       kind,
       path,
       repoId,
@@ -231,22 +172,27 @@ export async function activate(host) {
       tags: input.tags || [],
       note: input.note || "",
     }
-    const entry = { view, controller, promise: null }
+    const handle = host.tasks.run({
+      key,
+      kind,
+      initialMessage: view.message,
+      safeSummary: view.message,
+      execute: ({ signal }) => action(signal),
+    })
+    view.id = handle.id
+    const entry = { view, handle }
+    void handle.done.then((snapshot) => {
+      view.running = false
+      if (snapshot.phase === "done") Object.assign(view, snapshot.result)
+      else
+        view.message =
+          snapshot.phase === "cancelled" ? "任务已取消" : snapshot.error
+      for (const [previousKey, entry] of tasks) {
+        if (!host.tasks.get(entry.handle.id)) tasks.delete(previousKey)
+      }
+      host.emit?.("catalog-changed", { reason: "task-ended" })
+    })
     tasks.set(key, entry)
-    entry.promise = Promise.resolve()
-      .then(() => action(signal))
-      .then((result) => {
-        Object.assign(view, result)
-      })
-      .catch((error) => {
-        view.message = signal.aborted
-          ? "任务已取消"
-          : redactSensitive(error.message)
-      })
-      .finally(() => {
-        view.running = false
-        host.emit?.("catalog-changed", { reason: "task-ended" })
-      })
     if (announce) host.emit?.("catalog-changed", { reason: "task-started" })
     return { ...view }
   }
@@ -264,12 +210,18 @@ export async function activate(host) {
       throw new Error("请先检查当前仓库的上游状态。")
     }
     return startTask(kind, repo.path, repo.id, {}, (taskSignal) =>
-      compareUpstream(repo, kind === "pull" ? previous : null, taskSignal)
+      compareUpstream(
+        host.processes.exec,
+        repo,
+        kind === "pull" ? previous : null,
+        taskSignal
+      )
     )
   }
 
   const toolSpecs = [
     {
+      shareable: true,
       name: "list_repos",
       description:
         "列出本机已索引的 Git 仓库及其绝对路径、GitHub owner/repo、当前分支、标签与备注。支持按标签（tag/tags）或关键词（query）过滤，便于直接获取本地参考代码的目录路径。",
@@ -304,6 +256,7 @@ export async function activate(host) {
       },
     },
     {
+      shareable: true,
       name: "list_tags",
       description:
         "列出所有本地 Git 仓库已使用的标签及其对应仓库数量，帮助先了解有哪些分类标签。",
@@ -313,6 +266,7 @@ export async function activate(host) {
       run: async (input, _ctx, signal) => store.listTags(input, signal),
     },
     {
+      shareable: true,
       name: "get_repo",
       description:
         "按 id、name、ownerRepo（如 owner/repo）或绝对路径获取单个本地 Git 仓库的完整详情与实时可用状态。",
@@ -331,6 +285,7 @@ export async function activate(host) {
       },
     },
     {
+      shareable: true,
       name: "list_roots",
       description: "列出已配置的本地 Git 仓库扫描根目录及其已发现仓库数量。",
       inputSchema: object(),
@@ -344,6 +299,7 @@ export async function activate(host) {
       },
     },
     {
+      shareable: true,
       name: "scan_repos",
       description:
         "重新扫描全部或指定根目录下的本地 Git 仓库，增量更新路径、分支与远程信息，保留已有标签和备注。",
@@ -358,6 +314,7 @@ export async function activate(host) {
       },
     },
     {
+      shareable: true,
       name: "set_repo_tags",
       description:
         "为指定的本地 Git 仓库设置、追加或移除标签，并可选更新备注说明。",
@@ -404,6 +361,7 @@ export async function activate(host) {
       },
     },
     {
+      shareable: true,
       name: "add_root",
       description: "添加一个新的本地扫描根目录并立即扫描其中的 Git 仓库。",
       inputSchema: object(
@@ -427,6 +385,7 @@ export async function activate(host) {
       },
     },
     {
+      shareable: true,
       name: "add_repo",
       description: "手动登记单个本地 Git 仓库，并可选附加初始标签和备注。",
       inputSchema: object(
@@ -449,6 +408,7 @@ export async function activate(host) {
       },
     },
     {
+      shareable: true,
       name: "clone_repo",
       description:
         "委托本机 GitHub CLI（gh repo clone）将仓库克隆到指定本地父目录并自动登记到索引（不覆盖已存在目录）。",
@@ -483,57 +443,67 @@ export async function activate(host) {
     },
   ]
 
-  const sharedTools = toolSpecs.map((spec) => {
-    const readOnly = READ_ONLY_TOOLS.has(spec.name)
-    return {
-      name: spec.name,
-      description: spec.description,
-      inputSchema: spec.inputSchema,
-      shareable: true,
-      annotations: {
-        readOnlyHint: readOnly,
-        destructiveHint: false,
-        idempotentHint: readOnly || spec.name === "scan_repos",
-        openWorldHint: Boolean(spec.openWorld),
-      },
-      summarize: ({ phase, input, result }) => {
-        if (phase === "input") {
-          const keys =
-            input && typeof input === "object" ? Object.keys(input) : []
-          return `${spec.name}(${keys.join(",")})`
-        }
-        return result?.isError ? `${spec.name}:error` : `${spec.name}:ok`
-      },
-      execute: async (input, ctx, signal) => {
-        try {
-          ensureAvailable()
-          if (!readOnly && config.readOnly) {
-            throw new Error(
-              "本地 Git 仓库插件当前处于只读模式，已拒绝写入操作。"
-            )
+  const { tools, sharedTools } = createToolRegistry(
+    toolSpecs.map((spec) => {
+      const readOnly = READ_ONLY_TOOLS.has(spec.name)
+      return {
+        name: spec.name,
+        description: spec.description,
+        inputSchema: spec.inputSchema,
+        shareable: spec.shareable === true,
+        annotations: {
+          readOnlyHint: readOnly,
+          destructiveHint: false,
+          idempotentHint: readOnly || spec.name === "scan_repos",
+          openWorldHint: Boolean(spec.openWorld),
+        },
+        summarize: ({ phase, input, result }) => {
+          if (phase === "input") {
+            const keys =
+              input && typeof input === "object" ? Object.keys(input) : []
+            return `${spec.name}(${keys.join(",")})`
           }
-          const combined = signal
-            ? AbortSignal.any([lifecycle.signal, signal])
-            : lifecycle.signal
-          combined.throwIfAborted()
-          const payload = await spec.run(input || {}, ctx || {}, combined)
-          return formatToolResult(payload)
-        } catch (error) {
-          return formatToolError(error)
-        }
-      },
-    }
-  })
+          return result?.isError ? `${spec.name}:error` : `${spec.name}:ok`
+        },
+        execute: async (input, ctx, signal) => {
+          try {
+            ensureAvailable()
+            if (!readOnly && config.readOnly) {
+              throw new Error(
+                "本地 Git 仓库插件当前处于只读模式，已拒绝写入操作。"
+              )
+            }
+            const combined = signal
+              ? AbortSignal.any([lifecycle.signal, signal])
+              : lifecycle.signal
+            combined.throwIfAborted()
+            const payload = await spec.run(input || {}, ctx || {}, combined)
+            return formatToolResult(payload)
+          } catch (error) {
+            return formatToolError(error)
+          }
+        },
+      }
+    })
+  )
 
   let cliProbe
+  let probeExpiresAt = 0
+  function probeCli() {
+    if (!cliProbe || Date.now() >= probeExpiresAt) {
+      probeExpiresAt = Infinity
+      cliProbe = detectGhCli(host.processes.exec, lifecycle.signal).finally(
+        () => {
+          probeExpiresAt = Date.now() + 30000
+        }
+      )
+    }
+    return cliProbe
+  }
   const buildStatus = async (signal) => {
     const [snapshot, gh] = await Promise.all([
       store.readSnapshot(signal),
-      (cliProbe ??= detectGhCli(lifecycle.signal).finally(() => {
-        setTimeout(() => {
-          cliProbe = undefined
-        }, 30000).unref()
-      })),
+      probeCli(),
     ])
     cachedSummary = {
       rootCount: snapshot.roots.length,
@@ -584,6 +554,7 @@ export async function activate(host) {
   })
 
   return {
+    tools,
     sharedTools,
     operations: {
       status: operation("status", (_input, signal) => buildStatus(signal)),
@@ -636,7 +607,7 @@ export async function activate(host) {
         const key = pathKey(res.removed.path)
         const task = tasks.get(key)
         if (task?.view.repoId === input.id) {
-          task.controller.abort()
+          task.handle.cancel()
           tasks.delete(key)
         }
         await notifyChanged("repo-removed", signal)
@@ -689,11 +660,16 @@ export async function activate(host) {
             async (taskSignal) => {
               await previous
               taskSignal.throwIfAborted()
-              return compareUpstream(repo, null, taskSignal)
+              return compareUpstream(
+                host.processes.exec,
+                repo,
+                null,
+                taskSignal
+              )
             },
             false
           )
-          tail = tasks.get(key).promise
+          tail = tasks.get(key).handle.done
           accepted++
         }
         if (accepted)
@@ -710,7 +686,7 @@ export async function activate(host) {
         const entry = Array.from(tasks.values()).find(
           (item) => item.view.id === id
         )
-        if (entry?.view.running) entry.controller.abort()
+        if (entry?.view.running) entry.handle.cancel()
         return { accepted: Boolean(entry?.view.running) }
       }),
       cloneRepo: operation("cloneRepo", (input, signal) =>
@@ -718,12 +694,8 @@ export async function activate(host) {
       ),
     },
     status: businessState,
-    async quiesce() {
+    quiesce() {
       frozen = true
-      for (const entry of tasks.values()) {
-        if (entry.view.running) entry.controller.abort()
-      }
-      await Promise.all(Array.from(tasks.values(), (entry) => entry.promise))
     },
     resume() {
       frozen = false
@@ -732,7 +704,9 @@ export async function activate(host) {
       closed = true
       frozen = true
       lifecycle.abort()
-      await Promise.all(Array.from(tasks.values(), (entry) => entry.promise))
+      await Promise.all(
+        Array.from(tasks.values(), (entry) => entry.handle.done)
+      )
     },
   }
 }

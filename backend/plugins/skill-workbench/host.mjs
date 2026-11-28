@@ -9,6 +9,7 @@ import { skillTools } from "./tool-catalog.mjs"
 
 export async function activate(host) {
   const supervisor = host.workbench(skillWorkbenchOperations)
+  host.scope.onDispose(() => supervisor.close())
 
   const projects = createProjectSkills(host, supervisor)
   const projectOperation = (name, fn) => ({

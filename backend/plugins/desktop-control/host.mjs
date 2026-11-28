@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process"
 import { mkdir, readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
@@ -12,96 +11,6 @@ import {
   validateCommandPolicy,
 } from "./tool-result.mjs"
 
-const MAX_OUTPUT_BYTES = 16 * 1024 * 1024
-
-function runChildProcess(binary, args, options = {}) {
-  const {
-    cwd,
-    env = process.env,
-    signal,
-    timeoutMs = 30000,
-    stdinText,
-    label = "agent-desktop",
-  } = options
-
-  signal?.throwIfAborted()
-
-  const child = spawn(binary, args, {
-    cwd,
-    env,
-    windowsHide: true,
-    stdio: ["pipe", "pipe", "pipe"],
-  })
-
-  return new Promise((resolve, reject) => {
-    let stdout = ""
-    let stderr = ""
-    let settled = false
-    let timedOut = false
-
-    const finish = (fn, value) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      signal?.removeEventListener("abort", onAbort)
-      fn(value)
-    }
-
-    const onAbort = () => {
-      try {
-        child.kill()
-      } catch {
-        /* ignore */
-      }
-      finish(reject, signal.reason || new Error(`${label} 已取消。`))
-    }
-
-    const timer = setTimeout(() => {
-      timedOut = true
-      try {
-        child.kill()
-      } catch {
-        /* ignore */
-      }
-      finish(reject, new Error(`${label} 执行超时（${timeoutMs}ms）。`))
-    }, timeoutMs)
-
-    signal?.addEventListener("abort", onAbort, { once: true })
-
-    child.stdout.setEncoding("utf8")
-    child.stderr.setEncoding("utf8")
-
-    child.stdout.on("data", (chunk) => {
-      if (stdout.length < MAX_OUTPUT_BYTES) {
-        stdout += chunk
-        if (stdout.length > MAX_OUTPUT_BYTES) {
-          stdout = stdout.slice(0, MAX_OUTPUT_BYTES)
-        }
-      }
-    })
-
-    child.stderr.on("data", (chunk) => {
-      stderr = (stderr + chunk).slice(-32768)
-    })
-
-    child.once("error", (error) => {
-      finish(reject, new Error(`${label} 启动失败：${error.message}`))
-    })
-
-    child.once("close", (code) => {
-      if (!timedOut) {
-        finish(resolve, { code: code ?? 1, stdout, stderr })
-      }
-    })
-
-    child.stdin.on("error", (error) => {
-      // A CLI that rejects argv can exit without reading its input.
-      if (error.code !== "EPIPE") finish(reject, error)
-    })
-    child.stdin.end(stdinText, "utf8")
-  })
-}
-
 function parseJsonEnvelope(stdout) {
   const text = (stdout || "").trim()
   if (!text) return null
@@ -113,6 +22,12 @@ function parseJsonEnvelope(stdout) {
 }
 
 export async function activate(host) {
+  const runChildProcess = (binary, args, options = {}) =>
+    host.processes.exec({
+      binary,
+      args,
+      ...options,
+    })
   let closed = false
   let frozen = false
   let management = null
@@ -122,6 +37,7 @@ export async function activate(host) {
   // The CLI creates stateRoot with its required private ACL on first use.
   const exportsRoot = join(stateRoot, "exports")
 
+  const sessionBinaries = new Map()
   const sessionsByChat = new Map()
   const sessionCreation = new Map()
   const overlays = new Map()
@@ -277,6 +193,7 @@ export async function activate(host) {
         throw new Error(envelope?.error?.message || "创建托管桌面会话失败。")
       }
       const sessionId = envelope.data.session_id
+      sessionBinaries.set(sessionId, info.cliPath)
       sessionsByChat.set(key, sessionId)
       return sessionId
     })().finally(() => {
@@ -583,6 +500,7 @@ export async function activate(host) {
       const info = await software.detect()
       if (closed || !info.usable) return
       await endSession(info, sessionId)
+      sessionBinaries.delete(sessionId)
       sessionsByChat.delete(key)
       overlays.delete(sessionId)
       host.emit?.("status-changed", { reason: "session-ended" })
@@ -753,16 +671,20 @@ export async function activate(host) {
       closed = true
       frozen = true
       await Promise.allSettled(sessionCreation.values())
-      const info = sessionsByChat.size
-        ? await software.detect().catch(() => null)
-        : null
       lifecycle.abort()
       await Promise.allSettled(overlays.values())
-      if (info?.usable) {
-        await Promise.allSettled(
-          [...sessionsByChat.values()].map((id) => endSession(info, id))
+      const ended = await Promise.allSettled(
+        [...sessionBinaries].map(async ([id, cliPath]) => {
+          await endSession({ cliPath }, id)
+          sessionBinaries.delete(id)
+        })
+      )
+      const failures = ended.filter((item) => item.status === "rejected")
+      if (failures.length)
+        throw new AggregateError(
+          failures.map((item) => item.reason),
+          "桌面会话释放未确认。"
         )
-      }
       sessionsByChat.clear()
       overlays.clear()
     },

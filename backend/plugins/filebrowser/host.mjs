@@ -1,34 +1,15 @@
-import { rm } from "node:fs/promises"
-import { isAbsolute, join, resolve } from "node:path"
-import { replaceJson } from "../../atomic-file.mjs"
-import { readSavedJson } from "../../loopback-host.mjs"
+import {
+  createToolRegistry,
+  schema,
+  resolveLocalFilePath,
+  formatToolResult,
+  formatToolError,
+} from "../../plugin-sdk/tools.mjs"
 import { redactSensitive } from "../../redact.mjs"
 import { createFileBrowserClient, normalizeRootPrefix } from "./client.mjs"
 import { filebrowserOperations } from "./contract.mjs"
 
-const MAX_TEXT_CHARS = 128 * 1024
-
-const object = (properties = {}, required = []) => ({
-  type: "object",
-  properties,
-  required,
-  additionalProperties: false,
-})
-
-const str = (description, extra = {}) => ({
-  type: "string",
-  description,
-  ...extra,
-})
-
-const bool = (description) => ({ type: "boolean", description })
-
-const int = (description, minimum, maximum) => ({
-  type: "integer",
-  description,
-  minimum,
-  ...(maximum !== undefined ? { maximum } : {}),
-})
+const { object, string: str, integer: int, boolean: bool } = schema
 
 export const READ_ONLY_TOOLS = new Set([
   "list_dir",
@@ -41,49 +22,7 @@ export const READ_ONLY_TOOLS = new Set([
 
 const DESTRUCTIVE_TOOLS = new Set(["delete_path", "delete_share"])
 
-function resolveLocalFilePath(rawPath, context) {
-  const input = String(rawPath || "").trim()
-  if (!input) throw new Error("localPath 不能为空。")
-  if (isAbsolute(input)) return resolve(input)
-  const baseDir = context?.workspace || context?.cwd
-  if (baseDir && typeof baseDir === "string") return resolve(baseDir, input)
-  throw new Error("外部调用请提供本机文件的绝对路径。")
-}
-
-function formatToolResult(payload) {
-  const raw = JSON.stringify(payload, null, 2)
-  const sanitized = redactSensitive(raw)
-  const truncated = sanitized.length > MAX_TEXT_CHARS
-  const text = truncated
-    ? `${sanitized.slice(0, MAX_TEXT_CHARS)}\n\n[结果超过 128 KiB 已截断，请缩小目录深度或分页范围]`
-    : sanitized
-  return {
-    content: [{ type: "text", text }],
-    ...(truncated
-      ? {}
-      : {
-          structuredContent:
-            payload && typeof payload === "object" && !Array.isArray(payload)
-              ? payload
-              : { value: payload },
-        }),
-  }
-}
-
-function formatToolError(error) {
-  const message = redactSensitive(
-    error instanceof Error
-      ? error.message
-      : String(error || "FileBrowser 调用失败。")
-  )
-  return {
-    isError: true,
-    content: [{ type: "text", text: message }],
-  }
-}
-
 export async function activate(host) {
-  const credentialsFile = join(host.directory, "credentials.json")
   const config = {
     instanceUrl: String(host.configuration?.instanceUrl || "").trim(),
     rootPrefix: normalizeRootPrefix(host.configuration?.rootPrefix || "/"),
@@ -93,11 +32,15 @@ export async function activate(host) {
     readOnly: Boolean(host.configuration?.readOnly),
   }
 
-  const saved = await readSavedJson(
-    credentialsFile,
-    { username: "", password: "" },
-    "FileBrowser 凭据"
-  )
+  const { group: saved } = await host.secrets.migrateGroupOnce({
+    groupId: "default",
+    legacyFile: "credentials.json",
+    label: "FileBrowser 凭据",
+    transform: (old) =>
+      typeof old.username === "string" && typeof old.password === "string"
+        ? { username: old.username, password: old.password }
+        : null,
+  })
   let credentials = {
     username: typeof saved?.username === "string" ? saved.username.trim() : "",
     password: typeof saved?.password === "string" ? saved.password : "",
@@ -121,6 +64,7 @@ export async function activate(host) {
   })
 
   const ensureAvailable = () => {
+    host.scope.guard()
     if (closed) throw new Error("FileBrowser 插件已停用。")
     if (frozen)
       throw new Error("Moon 正在维护，FileBrowser 插件暂不接受新请求。")
@@ -128,6 +72,7 @@ export async function activate(host) {
 
   const toolSpecs = [
     {
+      shareable: true,
       name: "list_dir",
       description: "列出 FileBrowser 远程目录中的文件与子目录。",
       inputSchema: object({
@@ -136,6 +81,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.listDir(input.path || "/", signal),
     },
     {
+      shareable: true,
       name: "get_info",
       description: "获取 FileBrowser 远程文件或目录的元数据与 SHA-256 校验值。",
       inputSchema: object(
@@ -147,6 +93,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.getInfo(input.path, signal),
     },
     {
+      shareable: true,
       name: "tree",
       description: "递归列出 FileBrowser 远程目录树结构（带深度与条目上限）。",
       inputSchema: object({
@@ -157,6 +104,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.tree(input, signal),
     },
     {
+      shareable: true,
       name: "read_text_file",
       description:
         "直接读取 FileBrowser 上不超过 256 KiB 的远程纯文本文件内容，免去先下载到本地。",
@@ -169,6 +117,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.readTextFile(input.path, signal),
     },
     {
+      shareable: true,
       name: "search_files",
       description: "在指定远程目录下按关键词搜索文件与目录。",
       inputSchema: object(
@@ -182,6 +131,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.searchFiles(input, signal),
     },
     {
+      shareable: true,
       name: "list_shares",
       description: "列出 FileBrowser 当前所有分享链接，或指定路径的分享记录。",
       inputSchema: object({
@@ -190,6 +140,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.listShares(input.path, signal),
     },
     {
+      shareable: true,
       name: "mkdir",
       description: "在 FileBrowser 上创建新的远程目录。",
       inputSchema: object(
@@ -201,6 +152,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.mkdir(input.path, signal),
     },
     {
+      shareable: true,
       name: "upload_file",
       description: "将本机文件上传到 FileBrowser 指定远程路径。",
       inputSchema: object(
@@ -227,6 +179,7 @@ export async function activate(host) {
         ),
     },
     {
+      shareable: true,
       name: "download_file",
       description:
         "将 FileBrowser 远程文件下载到本机指定路径，传输完成后才覆盖可写的常规文件。",
@@ -252,6 +205,7 @@ export async function activate(host) {
         ),
     },
     {
+      shareable: true,
       name: "move_path",
       description: "移动或重命名 FileBrowser 远程文件/目录。",
       inputSchema: object(
@@ -264,6 +218,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.movePath(input, signal),
     },
     {
+      shareable: true,
       name: "copy_path",
       description: "复制 FileBrowser 远程文件/目录到新路径。",
       inputSchema: object(
@@ -276,6 +231,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.copyPath(input, signal),
     },
     {
+      shareable: true,
       name: "delete_path",
       description:
         "永久删除 FileBrowser 远程文件或目录（不可恢复，禁止删除根目录）。",
@@ -288,6 +244,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.deletePath(input.path, signal),
     },
     {
+      shareable: true,
       name: "create_share",
       description: "为 FileBrowser 远程文件或目录创建外链分享。",
       inputSchema: object(
@@ -304,6 +261,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.createShare(input, signal),
     },
     {
+      shareable: true,
       name: "delete_share",
       description: "撤销并删除指定的 FileBrowser 分享链接。",
       inputSchema: object(
@@ -316,39 +274,41 @@ export async function activate(host) {
     },
   ]
 
-  const sharedTools = toolSpecs.map((spec) => {
-    const readOnly = READ_ONLY_TOOLS.has(spec.name)
-    const destructive = DESTRUCTIVE_TOOLS.has(spec.name)
-    return {
-      name: spec.name,
-      description: spec.description,
-      inputSchema: spec.inputSchema,
-      shareable: true,
-      annotations: {
-        readOnlyHint: readOnly,
-        destructiveHint: destructive,
-        idempotentHint: readOnly,
-        openWorldHint: true,
-      },
-      async execute(input, context, signal) {
-        try {
-          ensureAvailable()
-          if (!readOnly && config.readOnly) {
-            return formatToolError(
-              new Error("FileBrowser 插件当前处于只读模式，已拒绝写入操作。")
-            )
+  const { tools, sharedTools } = createToolRegistry(
+    toolSpecs.map((spec) => {
+      const readOnly = READ_ONLY_TOOLS.has(spec.name)
+      const destructive = DESTRUCTIVE_TOOLS.has(spec.name)
+      return {
+        name: spec.name,
+        description: spec.description,
+        inputSchema: spec.inputSchema,
+        shareable: spec.shareable === true,
+        annotations: {
+          readOnlyHint: readOnly,
+          destructiveHint: destructive,
+          idempotentHint: readOnly,
+          openWorldHint: true,
+        },
+        async execute(input, context, signal) {
+          try {
+            ensureAvailable()
+            if (!readOnly && config.readOnly) {
+              return formatToolError(
+                new Error("FileBrowser 插件当前处于只读模式，已拒绝写入操作。")
+              )
+            }
+            const combined = signal
+              ? AbortSignal.any([lifecycle.signal, signal])
+              : lifecycle.signal
+            const data = await spec.run(input || {}, context || {}, combined)
+            return formatToolResult(data)
+          } catch (error) {
+            return formatToolError(error)
           }
-          const combined = signal
-            ? AbortSignal.any([lifecycle.signal, signal])
-            : lifecycle.signal
-          const data = await spec.run(input || {}, context || {}, combined)
-          return formatToolResult(data)
-        } catch (error) {
-          return formatToolError(error)
-        }
-      },
-    }
-  })
+        },
+      }
+    })
+  )
 
   const buildStatus = () => ({
     configured: Boolean(config.instanceUrl && hasCredentials()),
@@ -398,6 +358,7 @@ export async function activate(host) {
   })
 
   return {
+    tools,
     sharedTools,
     operations: {
       status: operation("status", () => buildStatus()),
@@ -405,7 +366,11 @@ export async function activate(host) {
         const username = String(input.username || "").trim()
         const password = String(input.password || "")
         if (!username || !password) throw new Error("用户名和密码均不能为空。")
-        await replaceJson(credentialsFile, { username, password }, { signal })
+        await host.secrets.setGroup(
+          "default",
+          { username, password },
+          { signal }
+        )
         credentials = { username, password }
         client.clearToken()
         connection = {
@@ -418,7 +383,7 @@ export async function activate(host) {
         return buildStatus()
       }),
       clearCredentials: operation("clearCredentials", async () => {
-        await rm(credentialsFile, { force: true })
+        await host.secrets.deleteGroup("default", "credentials.json")
         credentials = { username: "", password: "" }
         client.clearToken()
         connection = {

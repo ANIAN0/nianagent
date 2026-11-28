@@ -9,6 +9,7 @@ import { noteOperations, noteTools } from "./tool-catalog.mjs"
 
 export async function activate(host) {
   const supervisor = host.workbench(notesWorkbenchOperations)
+  host.scope.onDispose(() => supervisor.close())
 
   const forwardV2 = async (opName, input, context, signal) => {
     if (!(await supervisor.isRunning())) {

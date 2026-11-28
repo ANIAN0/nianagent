@@ -2,7 +2,6 @@ import { WebSocket } from "ws"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
-import { replaceJson } from "../../atomic-file.mjs"
 import { withRequestContext } from "../../request-context.mjs"
 import { operations, validateRequest } from "../../contract.mjs"
 import { publicFailure } from "../../operation-issue.mjs"
@@ -80,46 +79,66 @@ for (const name of safeOperations)
 
 export async function activate(host) {
   const origin = remoteOrigin(host.configuration.origin)
-  const identityFile = join(host.directory, "connection.json")
-  let identity
-  try {
-    identity = JSON.parse(await readFile(identityFile, "utf8"))
-  } catch (error) {
-    if (error.code !== "ENOENT")
-      throw new Error("远程连接记录无法读取；原文件保留。", { cause: error })
-  }
+  const clientsFile = "clients.json"
+  const saved = await host.storage.readJson(
+    clientsFile,
+    { clients: [] },
+    "受信任设备"
+  )
+  const valid = (id) => typeof id === "string" && /^[A-Za-z0-9_-]{43}$/.test(id)
+  let { group: identity } = await host.secrets.migrateGroupOnce({
+    groupId: "identity",
+    legacyFile: "connection.json",
+    label: "远程连接",
+    async transform(old) {
+      if (
+        typeof old.serverId !== "string" ||
+        !old.serverId ||
+        typeof old.secret !== "string" ||
+        Buffer.from(old.secret, "base64").length !== 32
+      )
+        throw new Error("远程连接身份无效，旧文件已保留。")
+      if (saved.serverId === undefined) {
+        const clients = saved.clients.map((item) => item?.id).filter(valid)
+        await host.storage.writeJson(clientsFile, {
+          serverId: old.serverId,
+          clients,
+        })
+        const bound = await host.storage.readJson(
+          clientsFile,
+          null,
+          "受信任设备"
+        )
+        if (
+          bound?.serverId !== old.serverId ||
+          !Array.isArray(bound.clients) ||
+          bound.clients.length !== clients.length ||
+          !clients.every((id, index) => bound.clients[index] === id)
+        ) {
+          throw new Error("旧设备绑定写入未确认，远程身份记录已保留。")
+        }
+        Object.assign(saved, { serverId: old.serverId, clients })
+      }
+      return { serverId: old.serverId, secret: old.secret }
+    },
+  })
   if (!identity) {
-    const keys = generateNoiseKeyPair()
     identity = {
       serverId: randomUUID(),
-      secret: Buffer.from(keys.secretKey).toString("base64"),
+      secret: Buffer.from(generateNoiseKeyPair().secretKey).toString("base64"),
     }
-    await replaceJson(identityFile, identity)
+    await host.secrets.setGroup("identity", identity)
   }
   let keys = noiseKeyPairFromSecret(
     Uint8Array.from(Buffer.from(identity.secret, "base64"))
   )
-  // 设备允许表：持久化的已信任客户端公钥；重置连接时一并清空。
-  const clientsFile = join(host.directory, "clients.json")
-  let trustedClients = new Set()
-  try {
-    const value = JSON.parse(await readFile(clientsFile, "utf8"))
-    if (value && Array.isArray(value.clients))
-      trustedClients = new Set(
-        value.clients
-          .map((item) => String(item.id))
-          .filter((id) => /^[A-Za-z0-9_-]{43}$/.test(id))
-      )
-  } catch (error) {
-    if (error.code !== "ENOENT")
-      throw new Error("受信任设备记录无法读取；原文件保留。", { cause: error })
-  }
+  let trustedClients = new Set(
+    saved.serverId === identity.serverId ? saved.clients.filter(valid) : []
+  )
   const saveClients = async (ids) => {
-    await replaceJson(clientsFile, {
-      version: 1,
-      clients: [...ids].map((id) => ({ id })),
-    })
-    trustedClients = ids
+    const serverId = identity.serverId
+    await host.storage.writeJson(clientsFile, { serverId, clients: [...ids] })
+    if (serverId === identity.serverId) trustedClients = ids
   }
   // 待确认设备仅在内存中：完成握手但未获信任的客户端，供本机页面确认。
   const pendingClients = new Set()
@@ -130,7 +149,7 @@ export async function activate(host) {
     selected = new Map()
   let control,
     heartbeat,
-    retry,
+    retryAt = Infinity,
     closed = false,
     online = false,
     attempt = 0,
@@ -426,7 +445,8 @@ export async function activate(host) {
     })
   }
   const connect = () => {
-    if (closed) return
+    retryAt = Infinity
+    if (closed || host.scope.isClosed()) return
     const socket = new WebSocket(
       relayUrl(origin, "server", identity.serverId),
       { followRedirects: false, maxPayload: 2048 }
@@ -486,12 +506,29 @@ export async function activate(host) {
       online = false
       issue = "连接已中断；正在重新连接，主机已接受的任务继续。"
       host.emit?.("state-changed", {})
-      retry = setTimeout(
-        connect,
-        Math.min(30000, 500 * 2 ** Math.min(attempt++, 6))
-      )
+      retryAt = Date.now() + Math.min(30000, 500 * 2 ** Math.min(attempt++, 6))
     })
   }
+  function close() {
+    if (closed) return
+
+    closed = true
+    online = false
+    retryAt = Infinity
+    clearInterval(heartbeat)
+    closePeers()
+    control?.terminate()
+    keys.secretKey.fill(0)
+  }
+  // Scope timers only run while active. A disconnect during resume keeps
+  // its deadline and is picked up once the host accepts work again.
+  host.scope.setInterval(() => {
+    if (Date.now() >= retryAt) connect()
+  }, 500)
+  host.scope.onDispose(close)
+  host.scope.onResume(() => {
+    if (!control || control.readyState === WebSocket.CLOSED) connect()
+  })
   connect()
   const devicesSnapshot = () => {
     const onlineClients = new Set()
@@ -513,6 +550,17 @@ export async function activate(host) {
       ],
     }
   }
+  let changes = Promise.resolve()
+  const serialize =
+    (action) =>
+    (...args) => {
+      const pending = changes.then(() => {
+        host.scope.guard()
+        return action(...args)
+      })
+      changes = pending.catch(() => {})
+      return pending
+    }
   return {
     operations: {
       ...uploadOperations(host),
@@ -526,7 +574,7 @@ export async function activate(host) {
       },
       trust: {
         ...remoteOperations.trust,
-        execute: async (input) => {
+        execute: serialize(async (input) => {
           const id = String(input?.id || "")
           if (!/^[A-Za-z0-9_-]{43}$/.test(id)) throw new Error("设备标识无效。")
           if (!pendingClients.has(id))
@@ -537,11 +585,11 @@ export async function activate(host) {
           pendingClients.delete(id)
           host.emit?.("state-changed", {})
           return { value: devicesSnapshot() }
-        },
+        }),
       },
       forget: {
         ...remoteOperations.forget,
-        execute: async (input) => {
+        execute: serialize(async (input) => {
           const id = String(input?.id || "")
           if (!/^[A-Za-z0-9_-]{43}$/.test(id)) throw new Error("设备标识无效。")
           if (!trustedClients.has(id) && !pendingClients.has(id))
@@ -555,7 +603,7 @@ export async function activate(host) {
             if (peer.ready && peer.clientId === id) peer.close()
           host.emit?.("state-changed", {})
           return { value: devicesSnapshot() }
-        },
+        }),
       },
       directories: {
         ...remoteOperations.directories,
@@ -565,17 +613,17 @@ export async function activate(host) {
       },
       reset: {
         ...remoteOperations.reset,
-        execute: async () => {
+        execute: serialize(async () => {
           const nextKeys = generateNoiseKeyPair()
           const nextIdentity = {
             serverId: randomUUID(),
             secret: Buffer.from(nextKeys.secretKey).toString("base64"),
           }
-          await replaceJson(identityFile, nextIdentity)
+          await host.secrets.setGroup("identity", nextIdentity)
           // 重置身份即清空允许表：所有设备需凭新链接重新本机确认。
-          await saveClients(new Set())
+          trustedClients.clear()
           pendingClients.clear()
-          clearTimeout(retry)
+          retryAt = Infinity
           clearInterval(heartbeat)
           closePeers()
           const previous = control
@@ -584,25 +632,18 @@ export async function activate(host) {
           keys.secretKey.fill(0)
           keys = nextKeys
           identity = nextIdentity
+          await saveClients(new Set())
           selected.clear()
           online = false
           issue = "原连接已重置，正在建立新连接。"
           host.emit?.("state-changed", {})
           connect()
           return { value: status() }
-        },
+        }),
       },
     },
     status: () =>
       issue + (lastCloseReason ? `；最近关闭原因：${lastCloseReason}` : ""),
-    close() {
-      closed = true
-      online = false
-      clearTimeout(retry)
-      clearInterval(heartbeat)
-      closePeers()
-      control?.terminate()
-      keys.secretKey.fill(0)
-    },
+    close,
   }
 }

@@ -1,7 +1,11 @@
 import { join } from "node:path"
 import { board } from "@vercel/board"
 import { local } from "@vercel/board/backend-local"
-import { redactSensitive } from "../../redact.mjs"
+import {
+  createToolRegistry,
+  formatToolResult,
+  formatToolError,
+} from "../../plugin-sdk/tools.mjs"
 import {
   boardOperations,
   DESTRUCTIVE_TOOLS,
@@ -10,8 +14,6 @@ import {
   READ_ONLY_TOOLS,
   str,
 } from "./contract.mjs"
-
-const MAX_TEXT_CHARS = 128 * 1024
 
 const object = (properties = {}, required = []) =>
   contractObject(properties, required)
@@ -101,41 +103,6 @@ function summarizeTask(item) {
   }
 }
 
-function formatToolResult(payload) {
-  const raw = JSON.stringify(payload, null, 2)
-  const sanitized = redactSensitive(raw)
-  const truncated = sanitized.length > MAX_TEXT_CHARS
-  const text = truncated
-    ? `${sanitized.slice(0, MAX_TEXT_CHARS)}\n\n[结果超过 128 KiB 已截断，请缩小分页或过滤条件]`
-    : sanitized
-  let structured
-  if (!truncated) {
-    try {
-      const parsed = JSON.parse(sanitized)
-      structured =
-        parsed && typeof parsed === "object" && !Array.isArray(parsed)
-          ? parsed
-          : { value: parsed }
-    } catch {
-      structured = undefined
-    }
-  }
-  return {
-    content: [{ type: "text", text }],
-    ...(structured ? { structuredContent: structured } : {}),
-  }
-}
-
-function formatToolError(error) {
-  const message = redactSensitive(
-    error instanceof Error ? error.message : String(error || "Board 调用失败。")
-  )
-  return {
-    isError: true,
-    content: [{ type: "text", text: message }],
-  }
-}
-
 export async function activate(host) {
   const storageDir = join(host.directory, "boards")
   const config = {
@@ -161,6 +128,7 @@ export async function activate(host) {
   }
 
   const assertActive = (signal) => {
+    host.scope.guard()
     signal?.throwIfAborted()
     if (closed) throw new Error("Board 插件已停用。")
     if (frozen) throw new Error("Board 插件正在更新配置或停用。")
@@ -260,12 +228,14 @@ export async function activate(host) {
 
   const toolDefinitions = [
     {
+      shareable: true,
       name: "list_channels",
       description: "列出本机 Board 消息板中的所有频道。",
       inputSchema: object(),
       run: async () => ({ channels: await listChannelsData() }),
     },
     {
+      shareable: true,
       name: "read_channel",
       description: "读取指定频道中的最近消息。",
       inputSchema: object({
@@ -275,6 +245,7 @@ export async function activate(host) {
       run: async (input) => readChannelData(input?.channel, input?.limit ?? 30),
     },
     {
+      shareable: true,
       name: "read_thread",
       description: "按消息/线程 ID 读取完整线程及所有回复。",
       inputSchema: object(
@@ -300,6 +271,7 @@ export async function activate(host) {
       },
     },
     {
+      shareable: true,
       name: "list_tasks",
       description: "列出本机 Board 中的异步协作任务。",
       inputSchema: object({
@@ -317,6 +289,7 @@ export async function activate(host) {
         }),
     },
     {
+      shareable: true,
       name: "post_message",
       description: "在指定频道发布一条新消息。",
       inputSchema: object(
@@ -335,6 +308,7 @@ export async function activate(host) {
       run: (input) => postMessageData(input, "post_message"),
     },
     {
+      shareable: true,
       name: "reply_thread",
       description: "在已有线程下发表回复。",
       inputSchema: object(
@@ -360,6 +334,7 @@ export async function activate(host) {
       },
     },
     {
+      shareable: true,
       name: "create_task",
       description: "在指定频道创建一条可被 Agent 租约认领的异步任务。",
       inputSchema: object(
@@ -378,6 +353,7 @@ export async function activate(host) {
       run: (input) => createTaskData(input, "create_task"),
     },
     {
+      shareable: true,
       name: "claim_task",
       description:
         "认领指定任务 ID 或频道中最老的就绪任务，返回任务详情与租约凭据（epoch/token）。",
@@ -418,6 +394,7 @@ export async function activate(host) {
       },
     },
     {
+      shareable: true,
       name: "complete_task",
       description: "凭租约凭据（id/epoch/token）将已认领任务标记为完成。",
       inputSchema: object(
@@ -447,6 +424,7 @@ export async function activate(host) {
       },
     },
     {
+      shareable: true,
       name: "fail_task",
       description: "凭租约凭据（id/epoch/token）将已认领任务标记为失败。",
       inputSchema: object(
@@ -476,6 +454,7 @@ export async function activate(host) {
       },
     },
     {
+      shareable: true,
       name: "release_task",
       description:
         "凭租约凭据（id/epoch/token）提前释放任务，使其回到就绪队列。",
@@ -535,34 +514,36 @@ export async function activate(host) {
     }
   }
 
-  const sharedTools = toolDefinitions.map((tool) => {
-    const readOnly = READ_ONLY_TOOLS.has(tool.name)
-    const destructive = DESTRUCTIVE_TOOLS.has(tool.name)
-    return {
-      name: tool.name,
-      description: tool.description,
-      inputSchema: tool.inputSchema,
-      shareable: true,
-      annotations: {
-        readOnlyHint: readOnly,
-        destructiveHint: destructive,
-        idempotentHint: readOnly,
-        openWorldHint: false,
-      },
-      async execute(input, _context, signal) {
-        try {
-          const active = AbortSignal.any(
-            signal ? [signal, lifecycle.signal] : [lifecycle.signal]
-          )
-          assertActive(active)
-          const result = await tool.run(input || {})
-          return formatToolResult(result)
-        } catch (error) {
-          return formatToolError(error)
-        }
-      },
-    }
-  })
+  const { tools, sharedTools } = createToolRegistry(
+    toolDefinitions.map((tool) => {
+      const readOnly = READ_ONLY_TOOLS.has(tool.name)
+      const destructive = DESTRUCTIVE_TOOLS.has(tool.name)
+      return {
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+        shareable: tool.shareable === true,
+        annotations: {
+          readOnlyHint: readOnly,
+          destructiveHint: destructive,
+          idempotentHint: readOnly,
+          openWorldHint: false,
+        },
+        async execute(input, _context, signal) {
+          try {
+            const active = AbortSignal.any(
+              signal ? [signal, lifecycle.signal] : [lifecycle.signal]
+            )
+            assertActive(active)
+            const result = await tool.run(input || {})
+            return formatToolResult(result)
+          } catch (error) {
+            return formatToolError(error)
+          }
+        },
+      }
+    })
+  )
 
   const operation = (name, handler) => ({
     ...boardOperations[name],
@@ -574,6 +555,7 @@ export async function activate(host) {
   })
 
   return {
+    tools,
     sharedTools,
     operations: {
       status: operation("status", buildStatus),

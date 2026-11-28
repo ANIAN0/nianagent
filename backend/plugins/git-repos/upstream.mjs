@@ -3,9 +3,9 @@ import { resolve } from "node:path"
 import { pathKey } from "./scanner.mjs"
 import { runGitProgram } from "./git-process.mjs"
 
-export async function compareUpstream(repo, expected, signal) {
+export async function compareUpstream(exec, repo, expected, signal) {
   const git = (...args) =>
-    runGitProgram("git", args, { cwd: repo.path, signal })
+    runGitProgram(exec, "git", args, { cwd: repo.path, signal })
   const top = await git("rev-parse", "--show-toplevel")
   if (pathKey(await realpath(top)) !== pathKey(repo.path))
     throw new Error("原路径已不再是该仓库。")
@@ -108,6 +108,7 @@ export async function compareUpstream(repo, expected, signal) {
     // Once Git starts updating the worktree, let its transaction finish.
     signal.throwIfAborted()
     await runGitProgram(
+      exec,
       "git",
       [
         "-c",
@@ -118,7 +119,7 @@ export async function compareUpstream(repo, expected, signal) {
         "--no-overwrite-ignore",
         tip,
       ],
-      { cwd: repo.path }
+      { cwd: repo.path, onQuiesce: "keep" }
     )
     ;({ ahead, behind } = await counts())
     canPull = false

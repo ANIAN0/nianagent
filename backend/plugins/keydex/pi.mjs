@@ -12,7 +12,7 @@ export const toolPolicy = (name) => {
 }
 
 export default function extension(pi, { application, context }) {
-  for (const tool of application?.sharedTools || []) {
+  for (const tool of application?.tools || []) {
     pi.registerTool({
       name: prefix + tool.name,
       label: `Keydex · ${tool.name}`,

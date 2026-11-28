@@ -7,7 +7,10 @@ const REPO_ROOT = path.resolve(import.meta.dirname, "..").replaceAll("\\", "/")
 const BOUNDARY_PORTS = new Set([
   "atomic-file.mjs",
   "download-file.mjs",
-  "loopback-host.mjs",
+  "plugin-sdk/tools.mjs",
+  "plugin-sdk/software.mjs",
+  "plugin-sdk/json-file.mjs",
+  "plugin-sdk/index.mjs",
   "local-path.mjs",
   "request-context.mjs",
   "logger.mjs",
@@ -239,8 +242,7 @@ export const moonBoundary = {
                 }
                 if (
                   rel.startsWith("backend/") &&
-                  !rel.slice("backend/".length).includes("/") &&
-                  BOUNDARY_PORTS.has(path.basename(rel))
+                  BOUNDARY_PORTS.has(rel.slice("backend/".length))
                 )
                   return
               }

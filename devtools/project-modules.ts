@@ -94,6 +94,8 @@ export const codeModules = [
       "src/features/extensions/",
       "backend/plugins/",
       "backend/plugin",
+      "backend/loopback-host.mjs",
+      "backend/workbench-settings.mjs",
       "backend/activity-log",
       "backend/extension",
       "backend/extensions",

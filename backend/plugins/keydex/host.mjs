@@ -1,30 +1,14 @@
+import {
+  createToolRegistry,
+  schema,
+  formatToolResult,
+  formatToolError,
+} from "../../plugin-sdk/tools.mjs"
 import { redactSensitive } from "../../redact.mjs"
 import { createKeydexClient, normalizeBaseUrl } from "./client.mjs"
 import { keydexOperations } from "./contract.mjs"
 
-const MAX_TEXT_CHARS = 128 * 1024
-
-const object = (properties = {}, required = []) => ({
-  type: "object",
-  properties,
-  required,
-  additionalProperties: false,
-})
-
-const str = (description, extra = {}) => ({
-  type: "string",
-  description,
-  ...extra,
-})
-
-const int = (description, minimum, maximum) => ({
-  type: "integer",
-  description,
-  minimum,
-  ...(maximum !== undefined ? { maximum } : {}),
-})
-
-const bool = (description) => ({ type: "boolean", description })
+const { object, string: str, integer: int, boolean: bool } = schema
 
 export const READ_ONLY_TOOLS = new Set([
   "get_status",
@@ -47,38 +31,6 @@ export const READ_ONLY_TOOLS = new Set([
 ])
 
 const DESTRUCTIVE_TOOLS = new Set(["api_write"])
-
-function formatToolResult(payload) {
-  const raw = JSON.stringify(payload, null, 2)
-  const sanitized = redactSensitive(raw)
-  const truncated = sanitized.length > MAX_TEXT_CHARS
-  const text = truncated
-    ? `${sanitized.slice(0, MAX_TEXT_CHARS)}\n\n[结果超过 128 KiB 已截断，请缩小分页或过滤条件]`
-    : sanitized
-  return {
-    content: [{ type: "text", text }],
-    ...(truncated
-      ? {}
-      : {
-          structuredContent:
-            payload && typeof payload === "object" && !Array.isArray(payload)
-              ? payload
-              : { value: payload },
-        }),
-  }
-}
-
-function formatToolError(error) {
-  const message = redactSensitive(
-    error instanceof Error
-      ? error.message
-      : String(error || "Keydex 调用失败。")
-  )
-  return {
-    isError: true,
-    content: [{ type: "text", text: message }],
-  }
-}
 
 function summarizeProjects(pmAuth) {
   const raw = Array.isArray(pmAuth?.projects) ? pmAuth.projects : []
@@ -116,7 +68,7 @@ export async function activate(host) {
     error: "",
   }
 
-  const client = createKeydexClient({ config })
+  const client = createKeydexClient({ config, exec: host.processes.exec })
 
   const ensureAvailable = () => {
     if (closed) throw new Error("Keydex 插件已停用。")
@@ -125,6 +77,7 @@ export async function activate(host) {
 
   const toolSpecs = [
     {
+      shareable: true,
       name: "get_status",
       description:
         "检查本机 Keydex 服务连通性、当前登录身份、PM 平台登录状态及已加入的项目列表。",
@@ -144,6 +97,7 @@ export async function activate(host) {
       },
     },
     {
+      shareable: true,
       name: "pm_list_projects",
       description:
         "列出当前用户在 Keydex PM 平台已加入的所有项目（含 projectKey 与名称）。",
@@ -151,6 +105,7 @@ export async function activate(host) {
       run: (_input, _ctx, signal) => client.pmListProjects(signal),
     },
     {
+      shareable: true,
       name: "pm_query_workbench",
       description:
         "跨项目查询个人工作台中的事项、待办或风险（按 start/doing/done 状态分组）。",
@@ -193,6 +148,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.pmQueryWorkbench(input, signal),
     },
     {
+      shareable: true,
       name: "pm_get_project_metadata",
       description:
         "获取指定 PM 项目的状态字典、标签、迭代候选、项目成员与可选字段元数据，用于准确构造筛选或写入参数。",
@@ -209,6 +165,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.pmGetProjectMetadata(input, signal),
     },
     {
+      shareable: true,
       name: "pm_query_issues",
       description:
         "查询指定 PM 项目下的需求、任务、缺陷列表，支持关键词、筛选条件、排序与分页。",
@@ -238,6 +195,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.pmQueryIssues(input, signal),
     },
     {
+      shareable: true,
       name: "pm_get_issue",
       description: "读取指定 PM 事项的完整详情，可选附带评论与活动记录。",
       inputSchema: object(
@@ -252,6 +210,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.pmGetIssue(input, signal),
     },
     {
+      shareable: true,
       name: "pm_query_iterations",
       description: "查询指定 PM 项目的迭代列表与进度。",
       inputSchema: object(
@@ -267,6 +226,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.pmQueryIterations(input, signal),
     },
     {
+      shareable: true,
       name: "pm_query_docs",
       description: "查询指定 PM 项目的项目文档列表。",
       inputSchema: object(
@@ -284,6 +244,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.pmQueryDocs(input, signal),
     },
     {
+      shareable: true,
       name: "pm_get_doc",
       description: "读取指定 PM 项目文档的详细内容。",
       inputSchema: object(
@@ -296,6 +257,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.pmGetDoc(input, signal),
     },
     {
+      shareable: true,
       name: "pm_query_affairs",
       description:
         "查询指定 PM 项目的待办（todos）、风险（risks）、会议（meetings）或发布单（releases）。",
@@ -334,6 +296,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.pmQueryAffairs(input, signal),
     },
     {
+      shareable: true,
       name: "pm_create_issue",
       description:
         "在指定 PM 项目中创建新事项（需求、任务或缺陷），属于写入操作。",
@@ -364,6 +327,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.pmCreateIssue(input, signal),
     },
     {
+      shareable: true,
       name: "pm_update_issue",
       description:
         "更新指定 PM 事项的标题、优先级、负责人、日期或工时等字段，属于写入操作。",
@@ -400,6 +364,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.pmUpdateIssue(input, signal),
     },
     {
+      shareable: true,
       name: "pm_transition_issue",
       description: "流转指定 PM 事项的状态，属于写入操作。",
       inputSchema: object(
@@ -416,6 +381,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.pmTransitionIssue(input, signal),
     },
     {
+      shareable: true,
       name: "pm_add_issue_comment",
       description: "在指定 PM 事项下发表评论，属于写入操作。",
       inputSchema: object(
@@ -436,12 +402,14 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.pmAddIssueComment(input, signal),
     },
     {
+      shareable: true,
       name: "kb_list_spaces",
       description: "列出当前用户在 Keydex 知识库/资料库中可见的所有空间。",
       inputSchema: object(),
       run: (_input, _ctx, signal) => client.kbListSpaces(signal),
     },
     {
+      shareable: true,
       name: "kb_search",
       description: "按关键词搜索 Keydex 知识库/资料库中的文档与文件。",
       inputSchema: object(
@@ -454,6 +422,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.kbSearch(input, signal),
     },
     {
+      shareable: true,
       name: "kb_get_tree",
       description: "获取指定 Keydex 知识库空间的目录与文件树结构。",
       inputSchema: object(
@@ -465,6 +434,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.kbGetTree(input, signal),
     },
     {
+      shareable: true,
       name: "kb_read_file",
       description: "分页读取 Keydex 知识库中指定文档节点的文本内容。",
       inputSchema: object(
@@ -478,6 +448,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.kbReadFile(input, signal),
     },
     {
+      shareable: true,
       name: "collaboration_query_items",
       description: "查询 Keydex 协作空间中的协作事项列表。",
       inputSchema: object({
@@ -491,6 +462,7 @@ export async function activate(host) {
         client.collaborationQueryItems(input, signal),
     },
     {
+      shareable: true,
       name: "notice_list",
       description: "读取 Keydex 站内消息通知列表与未读计数。",
       inputSchema: object({
@@ -501,6 +473,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.noticeList(input, signal),
     },
     {
+      shareable: true,
       name: "api_read",
       description:
         "调用 Keydex 本地只读 HTTP 接口（用于专用工具未覆盖的只读查询，仅允许 /api/... 的 GET 或查询型 POST）。",
@@ -527,6 +500,7 @@ export async function activate(host) {
       run: (input, _ctx, signal) => client.apiRead(input, signal),
     },
     {
+      shareable: true,
       name: "api_write",
       description:
         "调用 Keydex 本地写入 HTTP 接口（用于专用工具未覆盖的写入/变更操作，允许 /api/... 的 POST/PUT/PATCH/DELETE，受只读模式限制）。",
@@ -551,39 +525,41 @@ export async function activate(host) {
     },
   ]
 
-  const sharedTools = toolSpecs.map((spec) => {
-    const readOnly = READ_ONLY_TOOLS.has(spec.name)
-    const destructive = DESTRUCTIVE_TOOLS.has(spec.name)
-    return {
-      name: spec.name,
-      description: spec.description,
-      inputSchema: spec.inputSchema,
-      shareable: true,
-      annotations: {
-        readOnlyHint: readOnly,
-        destructiveHint: destructive,
-        idempotentHint: readOnly,
-        openWorldHint: true,
-      },
-      async execute(input, context, signal) {
-        try {
-          ensureAvailable()
-          if (!readOnly && config.readOnly) {
-            return formatToolError(
-              new Error("Keydex 插件当前处于只读模式，已拒绝写入操作。")
-            )
+  const { tools, sharedTools } = createToolRegistry(
+    toolSpecs.map((spec) => {
+      const readOnly = READ_ONLY_TOOLS.has(spec.name)
+      const destructive = DESTRUCTIVE_TOOLS.has(spec.name)
+      return {
+        name: spec.name,
+        description: spec.description,
+        inputSchema: spec.inputSchema,
+        shareable: spec.shareable === true,
+        annotations: {
+          readOnlyHint: readOnly,
+          destructiveHint: destructive,
+          idempotentHint: readOnly,
+          openWorldHint: true,
+        },
+        async execute(input, context, signal) {
+          try {
+            ensureAvailable()
+            if (!readOnly && config.readOnly) {
+              return formatToolError(
+                new Error("Keydex 插件当前处于只读模式，已拒绝写入操作。")
+              )
+            }
+            const combined = signal
+              ? AbortSignal.any([lifecycle.signal, signal])
+              : lifecycle.signal
+            const data = await spec.run(input || {}, context || {}, combined)
+            return formatToolResult(data)
+          } catch (error) {
+            return formatToolError(error)
           }
-          const combined = signal
-            ? AbortSignal.any([lifecycle.signal, signal])
-            : lifecycle.signal
-          const data = await spec.run(input || {}, context || {}, combined)
-          return formatToolResult(data)
-        } catch (error) {
-          return formatToolError(error)
-        }
-      },
-    }
-  })
+        },
+      }
+    })
+  )
 
   const buildStatus = () => ({
     installDir: config.installDir,
@@ -633,6 +609,7 @@ export async function activate(host) {
   })
 
   return {
+    tools,
     sharedTools,
     operations: {
       status: operation("status", () => buildStatus()),

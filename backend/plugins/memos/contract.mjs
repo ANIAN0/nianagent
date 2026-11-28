@@ -70,7 +70,7 @@ const operation = (title, input, value, effect, example = {}) => ({
 
 export const memosModule = {
   source: "backend/plugins/memos/host.mjs",
-  storage: "plugins/memos/credentials.json（仅本机私有目录）",
+  storage: "plugins/memos/.secrets.json（仅本机私有目录）",
   responsibility:
     "直连自托管 Memos HTTP API，提供读写分离的备忘录、评论、附件工具并支持对外 MCP 共享。",
 }

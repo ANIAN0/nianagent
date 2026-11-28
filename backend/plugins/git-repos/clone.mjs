@@ -1,22 +1,18 @@
-import { execFile } from "node:child_process"
 import { lstat, realpath, stat, mkdtemp, rename, rm } from "node:fs/promises"
 import { dirname, isAbsolute, join, resolve } from "node:path"
-import { promisify } from "node:util"
 import { inspectGitRepo } from "./scanner.mjs"
 
-const execFileAsync = promisify(execFile)
 import { runGitProgram } from "./git-process.mjs"
 const INVALID_FOLDER_CHARS = /[<>:"/\\|?*]/
 
 /**
  * 检测本机是否安装 GitHub CLI (`gh`) 以及是否已登录。
  */
-export async function detectGhCli(signal) {
+export async function detectGhCli(exec, signal) {
   try {
-    const { stdout } = await execFileAsync("gh", ["--version"], {
+    const stdout = await runGitProgram(exec, "gh", ["--version"], {
       signal,
-      timeout: 5000,
-      windowsHide: true,
+      timeoutMs: 5000,
     })
     const version =
       String(stdout || "")
@@ -25,10 +21,9 @@ export async function detectGhCli(signal) {
         ?.trim() || "gh"
     let authenticated = false
     try {
-      await execFileAsync("gh", ["auth", "status"], {
+      await runGitProgram(exec, "gh", ["auth", "status"], {
         signal,
-        timeout: 5000,
-        windowsHide: true,
+        timeoutMs: 5000,
       })
       authenticated = true
     } catch {
@@ -147,9 +142,9 @@ function formatCloneError(error, usedGh) {
 /**
  * 优先委托本机已登录的 `gh repo clone`；若 `gh` 未安装或未登录，则回退 `git clone` 支持公开仓库。
  */
-export async function runClone(repoSpec, targetPath, signal) {
+export async function runClone(exec, repoSpec, targetPath, signal) {
   signal?.throwIfAborted()
-  const gh = await detectGhCli(signal)
+  const gh = await detectGhCli(exec, signal)
   const useGh = gh.available && gh.authenticated
   const gitTarget = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?$/.test(
     repoSpec
@@ -165,7 +160,7 @@ export async function runClone(repoSpec, targetPath, signal) {
     : ["clone", "--", gitTarget, destination]
 
   try {
-    await runGitProgram(command, args, { signal })
+    await runGitProgram(exec, command, args, { signal })
     signal?.throwIfAborted()
     if (
       await lstat(targetPath).catch((error) => {
