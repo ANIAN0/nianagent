@@ -43,6 +43,15 @@ mod platform {
         }
     }
     pub fn run(args: Vec<std::ffi::OsString>) -> Result<i32, String> {
+        let (pipe, args) = match args.first().and_then(|arg| arg.to_str()) {
+            Some(mode @ ("--stdin-mode=null" | "--stdin-mode=pipe")) => {
+                if args.get(1).map(|arg| arg.as_os_str()) != Some(std::ffi::OsStr::new("--")) {
+                    return Err("受管启动参数缺少分隔符。".into());
+                }
+                (mode == "--stdin-mode=pipe", &args[2..])
+            }
+            _ => (false, &args[..]),
+        };
         let binary = args.first().ok_or("受管程序缺失。")?;
         let parent_id: u32 = std::env::var("MOON_DESKTOP_PID")
             .ok()
@@ -57,6 +66,24 @@ mod platform {
         if unsafe { WaitForSingleObject(parent.0, 0) } == WAIT_OBJECT_0 {
             return Err("Moon主机已经退出。".into());
         }
+        let backend = std::env::var_os("MOON_BACKEND_PID")
+            .map(|value| {
+                let pid: u32 = value
+                    .to_str()
+                    .and_then(|s| s.parse().ok())
+                    .filter(|id| *id > 0)
+                    .ok_or("无效的后端身份。")?;
+                let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+                if handle.is_null() {
+                    return Err("后端已退出。");
+                }
+                let backend = Handle(handle);
+                if unsafe { WaitForSingleObject(backend.0, 0) } == WAIT_OBJECT_0 {
+                    return Err("后端已退出。");
+                }
+                Ok(backend)
+            })
+            .transpose()?;
         let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if job.is_null() {
             return Err("插件进程回收保护无法建立。".into());
@@ -79,7 +106,11 @@ mod platform {
         // then resume the actual initial thread. The job handle is not inherited.
         let mut child = Command::new(binary)
             .args(&args[1..])
-            .stdin(Stdio::null())
+            .stdin(if pipe {
+                Stdio::inherit()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
@@ -90,27 +121,33 @@ mod platform {
             let _ = child.wait();
             return Err("插件程序未能纳入回收保护，已终止。".into());
         }
+        writeln!(std::io::stdout(), "MOON_MANAGED_PID={}", child.id())
+            .map_err(|_| "受管程序身份未能传回。")?;
+        std::io::stdout()
+            .flush()
+            .map_err(|_| "受管程序身份未能传回。")?;
         if let Err(error) = resume(child.id()) {
             let _ = child.kill();
             let _ = child.wait();
             return Err(error);
         }
-        println!("MOON_MANAGED_PID={}", child.id());
-        std::io::stdout()
-            .flush()
-            .map_err(|_| "受管程序身份未能传回。")?;
         let (sender, receiver) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut byte = [0];
-            let _ = std::io::stdin().read(&mut byte);
-            let _ = sender.send(());
-        });
+        if !pipe {
+            std::thread::spawn(move || {
+                let mut byte = [0];
+                while matches!(std::io::stdin().read(&mut byte), Ok(1)) {}
+                let _ = sender.send(());
+            });
+        }
         loop {
             if let Some(status) = child.try_wait().map_err(|_| "插件退出状态无法读取。")?
             {
                 return Ok(status.code().unwrap_or(1));
             }
             if unsafe { WaitForSingleObject(parent.0, 0) } == WAIT_OBJECT_0
+                || backend
+                    .as_ref()
+                    .is_some_and(|p| unsafe { WaitForSingleObject(p.0, 0) } == WAIT_OBJECT_0)
                 || receiver.try_recv().is_ok()
             {
                 // Drop closes the last job handle, including all descendants.
@@ -150,6 +187,6 @@ mod platform {
 #[cfg(not(windows))]
 mod platform {
     pub fn run(_: Vec<std::ffi::OsString>) -> Result<i32, String> {
-        Err("当前平台尚未提供插件进程树回收，未启动OpenCLI。".into())
+        Err("当前平台尚未提供插件进程树回收，未启动插件程序。".into())
     }
 }

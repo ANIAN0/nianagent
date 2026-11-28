@@ -29,9 +29,12 @@ export async function backendSourceFiles(directory) {
     } else if (
       entry.isFile() &&
       (path.endsWith(".mjs") ||
+        path === join(root, "plugin-app.d.mts") ||
+        (kind === "plugin-sdk" && path.endsWith(".d.mts")) ||
         (kind === "plugins" && basename(path) === "manifest.json") ||
         path === join(root, "plugins", "screen-pin", "ScreenPin.cs") ||
-        path === join(root, "plugins", "resource-monitor", "ResourceMonitor.cs")) &&
+        path ===
+          join(root, "plugins", "resource-monitor", "ResourceMonitor.cs")) &&
       !basename(path).endsWith(".test.mjs")
     )
       files.push(local.replaceAll("\\", "/"))
@@ -39,8 +42,9 @@ export async function backendSourceFiles(directory) {
       throw new Error("扩展正式目录仅支持mjs源码与说明文档。")
   }
   for (const name of (await readdir(root)).sort()) {
-    if (name.endsWith(".mjs")) await visit(join(root, name), "root")
-    else if (["extensions", "plugins"].includes(name))
+    if (name.endsWith(".mjs") || name === "plugin-app.d.mts")
+      await visit(join(root, name), "root")
+    else if (["extensions", "plugins", "plugin-sdk"].includes(name))
       await visit(join(root, name), name)
   }
   return files.sort()

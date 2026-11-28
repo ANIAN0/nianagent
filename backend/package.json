@@ -5,6 +5,9 @@
   "files": [
     "*.mjs",
     "!*.test.mjs",
+    "plugin-sdk/*.mjs",
+    "plugin-sdk/*.d.mts",
+    "plugin-app.d.mts",
     "extensions/**/*.mjs",
     "!extensions/**/*.test.mjs",
     "plugins/**/*.mjs",
@@ -22,6 +25,7 @@
     "@modelcontextprotocol/node": "2.1.1",
     "@modelcontextprotocol/server": "2.3.1",
     "@vercel/board": "^0.54.1",
+    "cross-spawn": "7.0.6",
     "noise-handshake": "4.2.0",
     "proper-lockfile": "4.1.2",
     "smol-toml": "1.9.1",

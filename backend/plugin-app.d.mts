@@ -34,9 +34,311 @@ export type SharedTool = {
     result?: SharedToolResult
   }): string
 }
+export type PluginOperation = {
+  input: Record<string, unknown>
+  output: Record<string, unknown>
+  scope?: "session" | "global"
+  remote?: boolean
+  execute(
+    input: Record<string, unknown>,
+    context: Record<string, unknown>,
+    signal: AbortSignal
+  ): Promise<unknown> | unknown
+}
 export type PluginApplication = {
+  operations?: Record<string, PluginOperation>
+  status?(): string
   sharedTools?: SharedTool[]
   close(): Promise<void> | void
   quiesce?(): Promise<void> | void
   resume?(): Promise<void> | void
 }
+
+export interface ExecSpec {
+  binary: string
+  args?: string[]
+  cwd?: string
+  env?: Record<string, string | undefined>
+  stdinText?: string
+  /** 文本或原始二进制输出（支持 adb screencap PNG、file-workbench 严格 UTF-8 解码） */
+  encoding?: "utf8" | "buffer" // 默认 "utf8"
+  /** 是否尝试走受管进程树回收（Windows --moon-managed-child），默认 false */
+  managed?: boolean
+  /** 为 true 时，若当前环境无受管启动器则直接抛错拒绝启动（如 opencli） */
+  requireManaged?: boolean
+  /** 冻结时的行为：独立调用默认 "cancel"；由 onQuiesce="keep" 的任务派生时可设为 "keep" */
+  onQuiesce?: "cancel" | "keep"
+  timeoutMs?: number // 默认 30_000
+  graceMs?: number // 取消/超时后宽限期，默认 2_000
+  maxStdoutBytes?: number // 默认 16 MiB
+  maxStderrBytes?: number // 默认 32 KiB
+  outputMode?: "complete" | "tail" // complete 超限中止并报错；tail 保留尾部（仅 utf8）
+  signal?: AbortSignal // 自动与 host.scope.signal 合并
+  label?: string // 中文可读名称（用于报错与诊断）
+}
+
+export interface ExecResult<TOut extends string | Buffer = string> {
+  code: number
+  stdout: TOut
+  stderr: string
+  durationMs: number
+}
+
+export interface SuperviseSpec {
+  name: string // 插件内唯一名称，如 "overlay"、"hotkey"、"daemon"
+  binary: string
+  args?: string[]
+  cwd?: string
+  env?: Record<string, string | undefined>
+  stdinMode?: "null" | "pipe" // 默认 "null"
+  managed?: boolean // 默认 true（Windows 可用时自动启用）
+  /** 为 true 时强制使用受管启动器；若当前环境无受管启动器则直接抛错拒绝启动（绝不降级裸跑） */
+  requireManaged?: boolean // 默认 false
+  /** 插件自定义业务就绪判据（如等待 READY、将 HOTKEY_BUSY 解释为快捷键冲突） */
+  ready?: (proc: SupervisedProcess, signal: AbortSignal) => Promise<void> | void
+  startupTimeoutMs?: number // 默认 15_000
+  /** 插件自定义优雅退出动作（如 () => proc.stdin?.end()） */
+  gracefulStop?: (proc: SupervisedProcess) => Promise<void> | void
+  graceMs?: number // 宽限期，默认 2_000
+  onQuiesce: "keep" | "stop" // 必须显式声明
+  onResume?: "none" | "restart" // 仅 onQuiesce="stop" 时生效，默认 "none"
+  maxStderrBytes?: number // 默认 4 KiB 尾部缓冲
+}
+
+export interface SupervisedProcess {
+  readonly id: string
+  readonly name: string
+  readonly pid: number | undefined
+  readonly state: "starting" | "running" | "stopping" | "stopped" | "crashed"
+  readonly stdin: import("node:stream").Writable | null
+  readonly stdout: import("node:stream").Readable
+  readonly stderr: import("node:stream").Readable
+  readonly done: Promise<{ code: number | null; signal: string | null }>
+  readonly stderrTail: string
+  onLine(listener: (line: string) => void): () => void
+  stop(): Promise<void>
+  restart(): Promise<void>
+}
+
+export type ScopePhase =
+  | "active"
+  | "freezing"
+  | "frozen"
+  | "resuming"
+  | "closing"
+  | "closed"
+
+export interface PluginScope {
+  readonly phase: ScopePhase
+  readonly signal: AbortSignal
+  isFrozen(): boolean // phase === "freezing" || phase === "frozen" || phase === "resuming"
+  isClosed(): boolean // phase === "closing" || phase === "closed"
+  guard(actionLabel?: string): void // 仅 phase === "active" 时放行
+  onQuiesce(fn: () => Promise<void> | void): () => void
+  onResume(fn: () => Promise<void> | void): () => void
+  onDispose(fn: () => Promise<void> | void): () => void
+  setInterval(fn: () => void, ms: number): () => void
+  setTimeout(fn: () => void, ms: number): () => void
+}
+
+export type TaskPhase =
+  | "running"
+  | "cancelling"
+  | "done"
+  | "failed"
+  | "cancelled"
+
+export interface TaskSnapshot<
+  TMeta = Record<string, unknown>,
+  TResult = unknown,
+> {
+  id: string
+  pluginId: string
+  key: string
+  kind: string
+  phase: TaskPhase
+  terminal: boolean
+  message: string
+  /** 仅限明确无敏感数据的简短状态摘要（如 "克隆仓库"、"检查上游"），供全局诊断展示 */
+  safeSummary: string
+  progress?: number
+  meta: TMeta
+  result?: TResult
+  error?: string
+  startedAt: string
+  finishedAt?: string
+}
+
+export interface TaskHandle<
+  TMeta = Record<string, unknown>,
+  TResult = unknown,
+> {
+  readonly id: string
+  readonly key: string
+  readonly snapshot: TaskSnapshot<TMeta, TResult>
+  /** 无论成功、失败还是取消均在任务终结时 resolve 最终快照，绝不产生未捕获 rejection */
+  readonly done: Promise<TaskSnapshot<TMeta, TResult>>
+  cancel(): boolean
+}
+
+export interface PluginTasks {
+  run<TResult = unknown, TMeta = Record<string, unknown>>(spec: {
+    key: string
+    kind: string
+    initialMessage: string
+    safeSummary: string
+    meta?: TMeta
+    onQuiesce?: "cancel" | "keep" // 默认 "cancel"
+    execute: (ctx: {
+      signal: AbortSignal
+      /** 派生与本任务同 onQuiesce 策略的短命子进程执行器，防止 keep 任务与 exec 冲突 */
+      exec: (execSpec: Omit<ExecSpec, "onQuiesce">) => Promise<ExecResult<any>>
+      report: (patch: {
+        message?: string
+        safeSummary?: string
+        progress?: number
+        meta?: Partial<TMeta>
+      }) => void
+    }) => Promise<TResult>
+  }): TaskHandle<TMeta, TResult>
+
+  cancel(idOrKey: string): boolean
+  get(idOrKey: string): TaskHandle | undefined
+  list(filter?: { kind?: string; activeOnly?: boolean }): TaskSnapshot[]
+}
+
+export interface PluginStorage {
+  readJson<T>(relativeFile: string, fallback: T, label?: string): Promise<T>
+  writeJson(
+    relativeFile: string,
+    value: unknown,
+    options?: { signal?: AbortSignal }
+  ): Promise<void>
+  updateJson<T extends { revision: number }>(
+    relativeFile: string,
+    fallback: T,
+    expectedRevision: number,
+    updater: (current: T) => Promise<T> | T,
+    options?: { label?: string; signal?: AbortSignal }
+  ): Promise<T>
+}
+
+export interface PluginSecrets {
+  /** 读取整个凭据组（缺失返回 null） */
+  getGroup<T extends Record<string, string>>(groupId: string): Promise<T | null>
+  /** 整组原子写入（加文件锁 + replaceJson 原子替换，绝不出现半写状态） */
+  setGroup<T extends Record<string, string>>(
+    groupId: string,
+    value: T,
+    options?: { signal?: AbortSignal }
+  ): Promise<void>
+  /** 整组原子清除 */
+  deleteGroup(groupId: string, legacyFile?: string): Promise<void>
+  /** 纯函数脱敏展示（如 "abcd…wxyz"），绝不返回明文 */
+  mask(raw: string): string
+  /**
+   * 幂等、可重试的旧文件整组迁移：
+   * 1. 若 groupId 已存在，直接返回 { migrated: false } 并补清理残留旧文件（若有）；
+   * 2. 若旧文件不存在，返回 { migrated: false }；
+   * 3. 读取旧 JSON -> 调用 transform(legacy) 产出完整绑定组（返回 null 表示跳过）-> 原子写入 .secrets.json 并校验；
+   * 4. 仅在步骤 3 落盘确认成功后，才删除旧文件；任一步骤中断均可安全重试。
+   */
+  migrateGroupOnce<TLegacy, TGroup extends Record<string, string>>(spec: {
+    groupId: string
+    legacyFile: string
+    label: string
+    transform: (legacy: TLegacy) => TGroup | null | Promise<TGroup | null>
+  }): Promise<{ migrated: boolean; group: TGroup | null }>
+}
+
+export type RuntimeErrorCategory =
+  | "none"
+  | "port_in_use"
+  | "start_failed"
+  | "startup_timeout"
+  | "exited"
+  | "disconnected"
+  | "config_error"
+  | "unknown"
+
+export interface RuntimeProcessSummary {
+  id: string
+  pluginId: string
+  name: string
+  kind: "exec" | "supervised"
+  pid?: number
+  state: "starting" | "running" | "stopping" | "stopped" | "crashed"
+  managed: boolean
+  onQuiesce: "keep" | "stop" | "cancel"
+  startedAt: string
+  errorCategory: RuntimeErrorCategory // 固定枚举类别，绝不透传原始 stderr
+}
+
+export interface RuntimeTaskSummary {
+  id: string
+  pluginId: string
+  kind: string
+  phase: "running" | "cancelling" | "done" | "failed" | "cancelled"
+  terminal: boolean
+  safeSummary: string // 仅作者声明的无敏感信息摘要（<=120字）
+  progress?: number
+  startedAt: string
+  finishedAt?: string
+}
+
+export interface RuntimeSharedServiceSummary {
+  name: string
+  running: boolean
+  external: boolean
+  port?: number
+  pid?: number
+  activeModules: string[]
+  errorCategory: RuntimeErrorCategory // 固定枚举，原始 stderr 仅留内部日志，不进入全局诊断快照
+  statusLabel: string // 由 errorCategory 映射的固定安全中文文案
+}
+
+export interface PluginRuntimeSnapshot {
+  capturedAt: string
+  processes: RuntimeProcessSummary[]
+  tasks: RuntimeTaskSummary[]
+  sharedServices: RuntimeSharedServiceSummary[]
+}
+
+export interface PluginProcesses {
+  exec(spec: ExecSpec & { encoding: "buffer" }): Promise<ExecResult<Buffer>>
+  exec(spec: ExecSpec & { encoding?: "utf8" }): Promise<ExecResult<string>>
+  exec(spec: ExecSpec): Promise<ExecResult<string | Buffer>>
+  supervise(spec: SuperviseSpec): Promise<SupervisedProcess>
+}
+
+export interface PluginHostContext<TConfig = Record<string, unknown>> {
+  directory: string
+  configuration: TConfig
+  generation: number
+  isActive(): boolean
+  lease<T>(action: () => T | Promise<T>): Promise<T>
+  emit(event: string, payload: unknown): void
+  logs: import("./activity-log.mjs").ActivityLog
+  scope: PluginScope
+  processes: PluginProcesses
+  tasks: PluginTasks
+  storage: PluginStorage
+  secrets: PluginSecrets
+  dispatch(
+    operation: string,
+    input: Record<string, unknown>,
+    signal?: AbortSignal
+  ): Promise<unknown>
+  dataRoot(): string
+  materials: Pick<
+    import("./materials.mjs").MaterialService,
+    "directory" | "selection" | "upload" | "prepare" | "uploadAdoption"
+  >
+  sessions: Pick<import("./sessions.mjs").SessionService, "identity" | "cwd">
+  workspaces: Pick<import("./workspaces.mjs").WorkspaceService, "list"> & {
+    pickDirectory(signal?: AbortSignal): Promise<string | null>
+  }
+}
+export type ActivatePlugin<TConfig = Record<string, unknown>> = (
+  host: PluginHostContext<TConfig>
+) => PluginApplication | Promise<PluginApplication>
