@@ -20,17 +20,17 @@ function SingleFactSpecimen({ mode }: { mode: SpecimenMode }) {
   const isBad = mode === "bad"
   const models = ["Claude Sonnet", "GPT-5", "Gemini Pro"]
   return (
-    <div className="vocab-demo-card w-full max-w-[316px] p-4">
+    <div className="vocab-demo-card w-full max-w-[336px] p-4">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2">
           <span className="text-[13px] font-medium text-foreground">
             已启用模型
           </span>
           <span
             className={cn(
-              "inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium tabular-nums transition-all duration-250",
+              "inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums transition-all duration-250",
               isBad
-                ? "vocab-measure-pill opacity-100 scale-100"
+                ? "opacity-100 scale-100"
                 : "pointer-events-none w-0 scale-75 overflow-hidden px-0 opacity-0"
             )}
           >
@@ -39,10 +39,8 @@ function SingleFactSpecimen({ mode }: { mode: SpecimenMode }) {
         </div>
         <span
           className={cn(
-            "text-[11px] tabular-nums transition-all duration-250",
-            isBad
-              ? "vocab-measure-text opacity-100"
-              : "pointer-events-none opacity-0"
+            "text-[12px] text-muted-foreground tabular-nums transition-all duration-250",
+            isBad ? "opacity-100" : "pointer-events-none opacity-0"
           )}
         >
           共 3 个
@@ -54,15 +52,15 @@ function SingleFactSpecimen({ mode }: { mode: SpecimenMode }) {
           isBad ? "mt-1 max-h-10 opacity-100" : "mt-0 max-h-0 opacity-0"
         )}
       >
-        <p className="vocab-measure-box rounded px-1.5 py-0.5 text-[11px] leading-4">
+        <p className="text-[12px] leading-4 text-muted-foreground">
           当前已配置 3 个可用模型，共 3 条记录。
         </p>
       </div>
-      <ul className="mt-2.5 divide-y divide-border/70 border-t border-border/70">
+      <ul className="mt-3 divide-y divide-border/70 border-t border-border/70">
         {models.map((name) => (
           <li
             key={name}
-            className="flex items-center justify-between py-2 text-[12px] text-foreground last:pb-0"
+            className="flex items-center justify-between py-2 text-[13px] text-foreground last:pb-0"
           >
             <span>{name}</span>
             <span className="size-1.5 rounded-full bg-emerald-500/85" />
@@ -76,7 +74,7 @@ function SingleFactSpecimen({ mode }: { mode: SpecimenMode }) {
 function LayoutOverCopySpecimen({ mode }: { mode: SpecimenMode }) {
   const isBad = mode === "bad"
   return (
-    <div className="vocab-demo-card w-full max-w-[316px] p-4">
+    <div className="vocab-demo-card w-full max-w-[336px] p-4">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
           <div className="text-[13px] font-medium leading-5 text-foreground">
@@ -85,10 +83,10 @@ function LayoutOverCopySpecimen({ mode }: { mode: SpecimenMode }) {
           <div
             className={cn(
               "overflow-hidden transition-all duration-250",
-              isBad ? "mt-1.5 max-h-16 opacity-100" : "mt-0 max-h-0 opacity-0"
+              isBad ? "mt-1 max-h-16 opacity-100" : "mt-0 max-h-0 opacity-0"
             )}
           >
-            <p className="vocab-measure-box rounded px-1.5 py-1 text-[11px] leading-4">
+            <p className="text-[12px] leading-[18px] text-muted-foreground">
               开启后，系统将在输入时自动保存草稿内容；关闭后需手动保留。
             </p>
           </div>
@@ -108,10 +106,10 @@ function LayoutOverCopySpecimen({ mode }: { mode: SpecimenMode }) {
           <div
             className={cn(
               "overflow-hidden transition-all duration-250",
-              isBad ? "mt-1.5 max-h-16 opacity-100" : "mt-0 max-h-0 opacity-0"
+              isBad ? "mt-1 max-h-16 opacity-100" : "mt-0 max-h-0 opacity-0"
             )}
           >
-            <p className="vocab-measure-box rounded px-1.5 py-1 text-[11px] leading-4">
+            <p className="text-[12px] leading-[18px] text-muted-foreground">
               启用此开关可让界面外观随操作系统浅色与深色模式自动切换。
             </p>
           </div>
@@ -127,10 +125,62 @@ function LayoutOverCopySpecimen({ mode }: { mode: SpecimenMode }) {
   )
 }
 
+function EarnItsKeepSpecimen({ mode }: { mode: SpecimenMode }) {
+  const isBad = mode === "bad"
+  const pills = ["单一事实", "语义同形", "对齐平衡"]
+  const items = ["同一事实只呈现一次", "外观即语义", "像素取整", "视觉平衡"]
+  return (
+    <div className="vocab-demo-card w-full max-w-[336px] p-4">
+      <div className="text-[13px] font-medium text-foreground">规范清单</div>
+      <div
+        className={cn(
+          "overflow-hidden transition-all duration-250",
+          isBad ? "mt-2.5 max-h-12 opacity-100" : "mt-0 max-h-0 opacity-0"
+        )}
+      >
+        <div className="flex items-center gap-1.5">
+          <span className="text-[11px] text-muted-foreground">跳转到</span>
+          {pills.map((label, index) => (
+            <span
+              key={label}
+              className={cn(
+                "rounded-full border px-2 py-0.5 text-[11px]",
+                index === 0
+                  ? "border-border bg-muted font-medium text-foreground"
+                  : "border-border/70 bg-background text-muted-foreground"
+              )}
+            >
+              {label}
+            </span>
+          ))}
+        </div>
+      </div>
+      <ul className="mt-3 divide-y divide-border/70 border-t border-border/70">
+        {items.map((name, index) => (
+          <li
+            key={name}
+            className={cn(
+              "flex items-center justify-between py-2 text-[13px] last:pb-0",
+              index === 0
+                ? "font-medium text-foreground"
+                : "text-muted-foreground"
+            )}
+          >
+            <span>{name}</span>
+            {index === 0 && (
+              <span className="size-1.5 rounded-full bg-foreground/70" />
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 function AppearanceSemanticsSpecimen({ mode }: { mode: SpecimenMode }) {
   const isBad = mode === "bad"
   return (
-    <div className="vocab-demo-card w-full max-w-[316px] p-4">
+    <div className="vocab-demo-card w-full max-w-[336px] p-4">
       <div className="flex items-center justify-between gap-3">
         <div>
           <div className="text-[13px] font-medium text-foreground">
@@ -140,40 +190,30 @@ function AppearanceSemanticsSpecimen({ mode }: { mode: SpecimenMode }) {
             127.0.0.1:4310
           </div>
         </div>
-        <div className="relative flex flex-col items-end">
-          <span
-            className={cn(
-              "inline-flex items-center gap-1.5 text-[12px] transition-all duration-250",
-              isBad
-                ? "vocab-measure-box rounded-lg px-2.5 py-1 font-medium shadow-xs"
-                : "px-0 py-0 text-muted-foreground"
-            )}
-          >
-            <span className="size-1.5 rounded-full bg-emerald-500" />
-            运行中
-          </span>
-          {isBad && (
-            <span className="vocab-measure-tag mt-1">像按钮但不可点</span>
+        <span
+          className={cn(
+            "inline-flex items-center gap-1.5 text-[12px] transition-all duration-250",
+            isBad
+              ? "h-7 rounded-md border border-border bg-background px-2.5 font-medium text-foreground shadow-2xs"
+              : "px-0 py-0 text-muted-foreground"
           )}
-        </div>
+        >
+          <span className="size-1.5 rounded-full bg-emerald-500" />
+          运行中
+        </span>
       </div>
       <div className="mt-4 flex items-center justify-between border-t border-border/70 pt-3">
-        <span className="text-[11px] text-muted-foreground">上次检查 刚刚</span>
-        <div className="flex flex-col items-end">
-          <span
-            className={cn(
-              "inline-flex items-center gap-1 text-[12px] transition-all duration-250",
-              isBad
-                ? "vocab-measure-text px-1 py-0.5 font-normal"
-                : "h-7 rounded-md border border-border bg-background px-2.5 font-medium text-foreground shadow-2xs"
-            )}
-          >
-            重启服务
-          </span>
-          {isBad && (
-            <span className="vocab-measure-tag mt-1">可点却像纯文本</span>
+        <span className="text-[12px] text-muted-foreground">上次检查 刚刚</span>
+        <span
+          className={cn(
+            "inline-flex items-center gap-1 text-[12px] transition-all duration-250",
+            isBad
+              ? "px-1 py-0.5 font-normal text-muted-foreground"
+              : "h-7 rounded-md border border-border bg-background px-2.5 font-medium text-foreground shadow-2xs"
           )}
-        </div>
+        >
+          重启服务
+        </span>
       </div>
     </div>
   )
@@ -182,15 +222,15 @@ function AppearanceSemanticsSpecimen({ mode }: { mode: SpecimenMode }) {
 function SameLevelFormSpecimen({ mode }: { mode: SpecimenMode }) {
   const isBad = mode === "bad"
   return (
-    <div className="vocab-demo-card w-full max-w-[316px] p-4">
-      <div className="text-[11px] text-muted-foreground">记录操作</div>
+    <div className="vocab-demo-card w-full max-w-[336px] p-4">
+      <div className="text-[12px] text-muted-foreground">记录操作</div>
       <div className="mt-3 flex items-center gap-2">
         <span
           className={cn(
             "inline-flex items-center justify-center gap-1.5 text-[12px] font-medium transition-all duration-250",
             isBad
-              ? "vocab-measure-box h-8 rounded-full px-3.5"
-              : "h-8 flex-1 rounded-md border border-border bg-background px-2.5 text-foreground"
+              ? "h-8 rounded-full bg-primary px-3.5 text-primary-foreground"
+              : "h-8 flex-1 rounded-md border border-border bg-background px-2.5 text-foreground shadow-2xs"
           )}
         >
           <Download className="size-3.5" />
@@ -200,8 +240,8 @@ function SameLevelFormSpecimen({ mode }: { mode: SpecimenMode }) {
           className={cn(
             "inline-flex items-center justify-center gap-1.5 text-[12px] font-medium transition-all duration-250",
             isBad
-              ? "vocab-measure-box h-7 rounded-none px-2"
-              : "h-8 flex-1 rounded-md border border-border bg-background px-2.5 text-foreground"
+              ? "h-7 rounded-none border border-border bg-muted px-2.5 text-foreground"
+              : "h-8 flex-1 rounded-md border border-border bg-background px-2.5 text-foreground shadow-2xs"
           )}
         >
           <Copy className="size-3.5" />
@@ -211,20 +251,15 @@ function SameLevelFormSpecimen({ mode }: { mode: SpecimenMode }) {
           className={cn(
             "inline-flex items-center justify-center gap-1.5 text-[12px] font-medium transition-all duration-250",
             isBad
-              ? "vocab-measure-text h-6 underline underline-offset-4 px-1"
-              : "h-8 flex-1 rounded-md border border-border bg-background px-2.5 text-foreground"
+              ? "h-6 px-1.5 text-muted-foreground underline underline-offset-4"
+              : "h-8 flex-1 rounded-md border border-border bg-background px-2.5 text-foreground shadow-2xs"
           )}
         >
           <RotateCcw className="size-3.5" />
           重置
         </span>
       </div>
-      <div
-        className={cn(
-          "mt-2.5 flex items-center justify-between font-mono text-[10px] tabular-nums transition-opacity duration-250",
-          isBad ? "vocab-measure-text opacity-100" : "text-muted-foreground/75"
-        )}
-      >
+      <div className="mt-3 flex items-center justify-between font-mono text-[11px] text-muted-foreground/80 tabular-nums">
         <span>{isBad ? "胶囊 32px" : "统一 32px"}</span>
         <span>{isBad ? "直角 28px" : "圆角 6px"}</span>
         <span>{isBad ? "文本链 24px" : "同级描边"}</span>
@@ -236,42 +271,41 @@ function SameLevelFormSpecimen({ mode }: { mode: SpecimenMode }) {
 function PixelRoundingSpecimen({ mode }: { mode: SpecimenMode }) {
   const isBad = mode === "bad"
   return (
-    <div className="vocab-demo-card flex w-full max-w-[316px] flex-col items-center gap-3.5 px-5 py-6">
-      <div className="relative flex items-center">
-        <div
-          className={cn(
-            "inline-flex items-center rounded-md border border-border bg-background text-[12px] font-medium text-foreground transition-all duration-250",
-            isBad
-              ? "h-[27.5px] gap-[5.5px] px-[11.3px]"
-              : "h-[28px] gap-[8px] px-[12px]"
-          )}
-        >
-          <Sparkles
-            className={cn(
-              "shrink-0 text-primary transition-all duration-250",
-              isBad ? "size-[13.5px] translate-y-[0.5px]" : "size-[14px]"
-            )}
-          />
-          <span>快速整理</span>
-        </div>
-        {isBad && (
-          <span className="vocab-measure-tag ml-2 font-mono tabular-nums">
-            27.5px
-          </span>
+    <div className="vocab-demo-card flex w-full max-w-[336px] flex-col items-center gap-4 px-5 py-6">
+      <div
+        className={cn(
+          "inline-flex items-center rounded-md border border-border bg-background text-[13px] font-medium text-foreground shadow-2xs transition-all duration-250",
+          isBad
+            ? "h-[27.5px] gap-[5.5px] px-[11.3px]"
+            : "h-[28px] gap-[8px] px-[12px]"
         )}
+      >
+        <Sparkles
+          className={cn(
+            "shrink-0 text-primary transition-all duration-250",
+            isBad ? "size-[13.5px] translate-y-[0.5px]" : "size-[14px]"
+          )}
+        />
+        <span>快速整理</span>
       </div>
-      <div className="grid w-full grid-cols-3 gap-2 border-t border-border/70 pt-3 text-center font-mono text-[11px] tabular-nums">
-        <div className={cn("rounded py-1", isBad && "vocab-measure-box")}>
+      <div className="grid w-full grid-cols-3 gap-2 border-t border-border/70 pt-3 text-center font-mono text-[11px] text-muted-foreground tabular-nums">
+        <div className="rounded-md bg-muted/45 py-1.5">
           <div className="text-[10px] opacity-70">高</div>
-          <div>{isBad ? "27.5px" : "28px"}</div>
+          <div className="mt-0.5 text-foreground">
+            {isBad ? "27.5px" : "28px"}
+          </div>
         </div>
-        <div className={cn("rounded py-1", isBad && "vocab-measure-box")}>
+        <div className="rounded-md bg-muted/45 py-1.5">
           <div className="text-[10px] opacity-70">间距</div>
-          <div>{isBad ? "5.5px" : "8px"}</div>
+          <div className="mt-0.5 text-foreground">
+            {isBad ? "5.5px" : "8px"}
+          </div>
         </div>
-        <div className={cn("rounded py-1", isBad && "vocab-measure-box")}>
+        <div className="rounded-md bg-muted/45 py-1.5">
           <div className="text-[10px] opacity-70">边距</div>
-          <div>{isBad ? "11.3px" : "12px"}</div>
+          <div className="mt-0.5 text-foreground">
+            {isBad ? "11.3px" : "12px"}
+          </div>
         </div>
       </div>
     </div>
@@ -281,27 +315,21 @@ function PixelRoundingSpecimen({ mode }: { mode: SpecimenMode }) {
 function SameRowHeightSpecimen({ mode }: { mode: SpecimenMode }) {
   const isBad = mode === "bad"
   return (
-    <div className="vocab-demo-card w-full max-w-[324px] p-4">
+    <div className="vocab-demo-card w-full max-w-[344px] p-4">
       <div className="relative py-2">
         <div
           aria-hidden="true"
-          className={cn(
-            "pointer-events-none absolute inset-x-0 top-2 border-t border-dashed transition-opacity duration-250",
-            isBad ? "vocab-measure-border opacity-100" : "border-primary/35 opacity-60"
-          )}
+          className="pointer-events-none absolute inset-x-0 top-2 border-t border-dashed border-border"
         />
         <div
           aria-hidden="true"
-          className={cn(
-            "pointer-events-none absolute inset-x-0 bottom-2 border-b border-dashed transition-opacity duration-250",
-            isBad ? "vocab-measure-border opacity-100" : "border-primary/35 opacity-60"
-          )}
+          className="pointer-events-none absolute inset-x-0 bottom-2 border-b border-dashed border-border"
         />
         <div className="flex items-center gap-2">
           <div
             className={cn(
               "flex min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-[12px] text-muted-foreground transition-all duration-250",
-              isBad ? "vocab-measure-box h-[36px]" : "h-[32px]"
+              isBad ? "h-[36px]" : "h-[32px]"
             )}
           >
             <Search className="size-3.5 shrink-0" />
@@ -310,7 +338,7 @@ function SameRowHeightSpecimen({ mode }: { mode: SpecimenMode }) {
           <div
             className={cn(
               "flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-[12px] text-foreground transition-all duration-250",
-              isBad ? "vocab-measure-box h-[30px]" : "h-[32px]"
+              isBad ? "h-[30px]" : "h-[32px]"
             )}
           >
             <span>全部</span>
@@ -318,7 +346,7 @@ function SameRowHeightSpecimen({ mode }: { mode: SpecimenMode }) {
           </div>
           <div
             className={cn(
-              "flex shrink-0 items-center rounded-md bg-primary px-2.5 text-[12px] font-medium text-primary-foreground transition-all duration-250",
+              "flex shrink-0 items-center rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground transition-all duration-250",
               isBad ? "h-[26px]" : "h-[32px]"
             )}
           >
@@ -326,15 +354,10 @@ function SameRowHeightSpecimen({ mode }: { mode: SpecimenMode }) {
           </div>
         </div>
       </div>
-      <div
-        className={cn(
-          "mt-2 grid grid-cols-[1fr_auto_auto] gap-2 font-mono text-[10px] tabular-nums",
-          isBad ? "vocab-measure-text" : "text-muted-foreground/75"
-        )}
-      >
+      <div className="mt-2 grid grid-cols-[1fr_auto_auto] gap-2 font-mono text-[11px] text-muted-foreground/80 tabular-nums">
         <span className="text-center">{isBad ? "36px" : "32px"}</span>
         <span className="w-[58px] text-center">{isBad ? "30px" : "32px"}</span>
-        <span className="w-[44px] text-center">{isBad ? "26px" : "32px"}</span>
+        <span className="w-[48px] text-center">{isBad ? "26px" : "32px"}</span>
       </div>
     </div>
   )
@@ -343,20 +366,14 @@ function SameRowHeightSpecimen({ mode }: { mode: SpecimenMode }) {
 function EdgeAlignmentSpecimen({ mode }: { mode: SpecimenMode }) {
   const isBad = mode === "bad"
   return (
-    <div className="vocab-demo-card relative w-full max-w-[316px] px-5 py-4">
+    <div className="vocab-demo-card relative w-full max-w-[336px] px-5 py-4">
       <div
         aria-hidden="true"
-        className={cn(
-          "pointer-events-none absolute inset-y-2 left-5 border-l border-dashed transition-colors duration-250",
-          isBad ? "vocab-measure-border" : "border-primary/35"
-        )}
+        className="pointer-events-none absolute inset-y-2 left-5 border-l border-dashed border-border"
       />
       <div
         aria-hidden="true"
-        className={cn(
-          "pointer-events-none absolute inset-y-2 right-5 border-r border-dashed transition-colors duration-250",
-          isBad ? "vocab-measure-border" : "border-primary/35"
-        )}
+        className="pointer-events-none absolute inset-y-2 right-5 border-r border-dashed border-border"
       />
       <div
         className={cn(
@@ -374,18 +391,11 @@ function EdgeAlignmentSpecimen({ mode }: { mode: SpecimenMode }) {
       </div>
       <div
         className={cn(
-          "mt-2.5 flex justify-end transition-transform duration-250",
+          "mt-3 flex justify-end transition-transform duration-250",
           isBad ? "translate-x-[8px]" : "translate-x-0"
         )}
       >
-        <span
-          className={cn(
-            "inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-[12px] font-medium",
-            isBad
-              ? "vocab-measure-box"
-              : "bg-primary text-primary-foreground"
-          )}
-        >
+        <span className="inline-flex h-7 items-center gap-1 rounded-md bg-primary px-2.5 text-[12px] font-medium text-primary-foreground">
           <Check className="size-3.5" />
           保存
         </span>
@@ -397,20 +407,11 @@ function EdgeAlignmentSpecimen({ mode }: { mode: SpecimenMode }) {
 function VisualBalanceSpecimen({ mode }: { mode: SpecimenMode }) {
   const isBad = mode === "bad"
   return (
-    <div className="vocab-demo-card flex w-full max-w-[316px] items-center justify-center gap-7 px-6 py-7">
+    <div className="vocab-demo-card flex w-full max-w-[336px] items-center justify-center gap-7 px-6 py-7">
       <div className="relative flex size-16 items-center justify-center rounded-full border border-border bg-background shadow-2xs">
-        {isBad && (
-          <span
-            aria-hidden="true"
-            className="vocab-measure-box pointer-events-none absolute size-6"
-          />
-        )}
         <span
           aria-hidden="true"
-          className={cn(
-            "pointer-events-none absolute inset-y-2 left-1/2 border-l border-dashed transition-opacity duration-250",
-            isBad ? "vocab-measure-border opacity-90" : "border-primary/30 opacity-60"
-          )}
+          className="pointer-events-none absolute inset-y-2 left-1/2 border-l border-dashed border-border"
         />
         <Play
           className={cn(
@@ -426,10 +427,8 @@ function VisualBalanceSpecimen({ mode }: { mode: SpecimenMode }) {
         <div className="font-mono text-[11px] text-muted-foreground tabular-nums">
           {isBad ? "translateX(0px)" : "translateX(+1.5px)"}
         </div>
-        <div className="text-[11px] leading-4 text-muted-foreground">
-          {isBad
-            ? "三角形左侧面积更重，视觉偏左"
-            : "向右轻移补偿重心，肉眼更稳"}
+        <div className="text-[12px] leading-4 text-muted-foreground">
+          {isBad ? "三角形左侧更重，视觉偏左" : "向右轻移补偿重心，肉眼更稳"}
         </div>
       </div>
     </div>
@@ -442,6 +441,8 @@ export function GuidelineSpecimenCanvas({ id, mode }: SpecimenProps) {
       return <SingleFactSpecimen mode={mode} />
     case "layout-over-copy":
       return <LayoutOverCopySpecimen mode={mode} />
+    case "earn-its-keep":
+      return <EarnItsKeepSpecimen mode={mode} />
     case "appearance-is-semantics":
       return <AppearanceSemanticsSpecimen mode={mode} />
     case "same-level-same-form":

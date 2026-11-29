@@ -1,23 +1,21 @@
 .vocab-page {
   --vocab-paper: var(--card);
-  --vocab-stage: color-mix(in srgb, var(--muted) 42%, var(--card));
-  --vocab-line: rgb(0 0 0 / 10%);
-  --vocab-line-strong: rgb(0 0 0 / 18%);
+  --vocab-stage: color-mix(in srgb, var(--muted) 36%, var(--card));
+  --vocab-line: rgb(0 0 0 / 8%);
+  --vocab-line-strong: rgb(0 0 0 / 16%);
   --vocab-hover: rgb(21 22 24 / 4%);
-  --vocab-selected: rgb(21 22 24 / 7%);
-  --vocab-track: rgb(0 0 0 / 5%);
-  --vocab-track-border: rgb(0 0 0 / 8%);
+  --vocab-selected: rgb(21 22 24 / 6.5%);
+  --vocab-track: rgb(0 0 0 / 4.5%);
+  --vocab-track-border: rgb(0 0 0 / 7%);
   --vocab-thumb: #ffffff;
   --vocab-thumb-shadow: 0 1px 2px rgb(0 0 0 / 8%);
-  --vocab-dimmed: color-mix(in srgb, var(--muted-foreground) 34%, transparent);
-  --vocab-measure-fill: rgb(239 68 68 / 10%);
-  --vocab-measure-line: rgb(239 68 68 / 48%);
-  --vocab-measure-ink: #dc2626;
+  --vocab-card-shadow:
+    0 1px 2px rgb(0 0 0 / 3%),
+    0 4px 16px -4px rgb(0 0 0 / 3%);
   --vocab-demo-shadow:
-    0 0 0 0.5px rgb(0 0 0 / 8%),
-    0 1px 1px -0.5px rgb(24 24 27 / 5%),
-    0 3px 3px -1.5px rgb(24 24 27 / 4%),
-    0 6px 15px -3px rgb(24 24 27 / 5%);
+    0 0 0 1px rgb(0 0 0 / 6%),
+    0 2px 4px -1px rgb(24 24 27 / 4%),
+    0 8px 24px -6px rgb(24 24 27 / 7%);
 
   container: vocab / inline-size;
   display: flex;
@@ -29,33 +27,30 @@
 }
 
 .dark .vocab-page {
-  --vocab-stage: color-mix(in srgb, var(--background) 55%, var(--card));
-  --vocab-line: rgb(255 255 255 / 10%);
-  --vocab-line-strong: rgb(255 255 255 / 18%);
+  --vocab-stage: color-mix(in srgb, var(--background) 52%, var(--card));
+  --vocab-line: rgb(255 255 255 / 9%);
+  --vocab-line-strong: rgb(255 255 255 / 17%);
   --vocab-hover: rgb(255 255 255 / 5%);
   --vocab-selected: rgb(255 255 255 / 9%);
   --vocab-track: rgb(255 255 255 / 6%);
   --vocab-track-border: rgb(255 255 255 / 10%);
   --vocab-thumb: var(--card);
   --vocab-thumb-shadow: 0 1px 3px rgb(0 0 0 / 35%);
-  --vocab-dimmed: color-mix(in srgb, var(--muted-foreground) 32%, transparent);
-  --vocab-measure-fill: rgb(248 113 113 / 14%);
-  --vocab-measure-line: rgb(248 113 113 / 52%);
-  --vocab-measure-ink: #f87171;
+  --vocab-card-shadow:
+    0 1px 2px rgb(0 0 0 / 24%),
+    0 6px 20px -6px rgb(0 0 0 / 28%);
   --vocab-demo-shadow:
-    0 0 0 0.5px rgb(255 255 255 / 10%),
-    0 4px 14px -2px rgb(0 0 0 / 32%);
+    0 0 0 1px rgb(255 255 255 / 9%),
+    0 6px 20px -4px rgb(0 0 0 / 38%);
 }
 
 .vocab-inner {
   box-sizing: border-box;
-  padding: 32px 32px 24px;
+  padding: 36px 32px 48px;
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
   width: 100%;
-  max-width: 1024px;
+  max-width: 864px;
   margin-inline: auto;
 }
 
@@ -63,6 +58,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px 16px;
   min-height: 32px;
   flex: 0 0 auto;
 }
@@ -74,100 +70,18 @@
   letter-spacing: -0.015em;
 }
 
-.vocab-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 16px;
-  margin-top: 22px;
-  flex: 0 0 auto;
-}
-
-.vocab-jump {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-
-.vocab-jump-label {
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--caption);
-  margin-right: 4px;
-  white-space: nowrap;
-}
-
-.vocab-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 11px;
-  border-radius: 999px;
-  border: 0.5px solid var(--vocab-line);
-  background: var(--vocab-paper);
-  color: var(--muted-foreground);
-  font-size: 13px;
-  line-height: 18px;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color 150ms ease,
-    border-color 150ms ease,
-    color 150ms ease,
-    transform 120ms ease;
-}
-
-.vocab-pill:hover {
-  background: var(--vocab-hover);
-  color: var(--foreground);
-}
-
-.vocab-pill:active {
-  transform: scale(0.97);
-}
-
-.vocab-pill[aria-pressed="true"] {
-  border-color: var(--vocab-line-strong);
-  background: var(--vocab-selected);
-  color: var(--foreground);
-  font-weight: 500;
-}
-
-.vocab-pill-clear {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 0;
-  opacity: 0;
-  overflow: hidden;
-  transform: scale(0.65);
-  transition:
-    width 160ms ease,
-    opacity 160ms ease,
-    transform 160ms ease;
-}
-
-.vocab-pill[aria-pressed="true"] .vocab-pill-clear {
-  width: 12px;
-  opacity: 1;
-  transform: scale(1);
-}
-
 .vocab-search {
   position: relative;
   display: flex;
   align-items: center;
-  width: 168px;
-  height: 28px;
+  width: 184px;
+  height: 32px;
   flex: 0 0 auto;
   border-radius: 999px;
-  border: 0.5px solid var(--vocab-line);
+  border: 1px solid var(--vocab-line);
   background: var(--vocab-paper);
-  padding: 0 10px;
-  gap: 6px;
+  padding: 0 12px;
+  gap: 8px;
   transition:
     width 180ms ease,
     border-color 150ms ease,
@@ -175,7 +89,7 @@
 }
 
 .vocab-search:focus-within {
-  width: 196px;
+  width: 216px;
   border-color: var(--vocab-line-strong);
 }
 
@@ -185,7 +99,7 @@
   border: 0;
   background: transparent;
   color: var(--foreground);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 18px;
   outline: none;
 }
@@ -198,11 +112,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 16px;
-  height: 16px;
+  min-width: 18px;
+  height: 18px;
   padding: 0 4px;
   border-radius: 4px;
-  border: 0.5px solid var(--vocab-line);
+  border: 1px solid var(--vocab-line);
   color: var(--caption);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 10px;
@@ -213,26 +127,18 @@
 .vocab-workspace {
   display: grid;
   grid-template-columns: 204px minmax(0, 1fr);
-  gap: 0;
-  margin-top: 20px;
-  flex: 1 1 auto;
-  min-height: 0;
+  gap: 32px;
+  align-items: start;
+  margin-top: 28px;
 }
 
 .vocab-index-wrap {
-  position: relative;
   min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
 }
 
 .vocab-index-scroll {
-  flex: 1 1 auto;
-  min-height: 0;
   overflow-y: auto;
   scrollbar-width: none;
-  padding: 20px 0;
 }
 
 .vocab-index-scroll::-webkit-scrollbar {
@@ -242,9 +148,7 @@
 .vocab-index-list {
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 2px;
-  min-height: 100%;
+  gap: 4px;
 }
 
 .vocab-term-btn {
@@ -257,8 +161,8 @@
   border: 0;
   background: transparent;
   color: var(--muted-foreground);
-  font-size: 13.5px;
-  line-height: 18px;
+  font-size: 14px;
+  line-height: 20px;
   text-align: left;
   cursor: pointer;
   transition:
@@ -277,59 +181,16 @@
   font-weight: 500;
 }
 
-.vocab-term-btn[data-dimmed="true"] {
-  color: var(--vocab-dimmed);
-}
-
-.vocab-term-btn[data-dimmed="true"]:hover {
-  color: var(--muted-foreground);
-}
-
-.vocab-fade {
-  pointer-events: none;
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 44px;
-  z-index: 2;
-}
-
-.vocab-fade--top {
-  top: 0;
-  background: linear-gradient(
-    to bottom,
-    var(--vocab-paper) 0%,
-    color-mix(in srgb, var(--vocab-paper) 75%, transparent) 42%,
-    transparent 100%
-  );
-}
-
-.vocab-fade--bottom {
-  bottom: 0;
-  background: linear-gradient(
-    to top,
-    var(--vocab-paper) 0%,
-    color-mix(in srgb, var(--vocab-paper) 75%, transparent) 42%,
-    transparent 100%
-  );
-}
-
 .vocab-detail {
-  display: flex;
-  flex-direction: column;
   min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 8px 0 8px 28px;
 }
 
 .vocab-card {
   width: 100%;
-  max-width: 576px;
-  margin: auto;
-  border-radius: 10px;
-  border: 0.5px solid var(--vocab-line);
+  border-radius: 14px;
+  border: 1px solid var(--vocab-line);
   background: var(--vocab-paper);
+  box-shadow: var(--vocab-card-shadow);
   overflow: hidden;
 }
 
@@ -337,10 +198,10 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  min-height: clamp(296px, 38dvh, 344px);
-  padding: 14px 16px;
+  min-height: 364px;
+  padding: 16px 20px 18px;
   background: var(--vocab-stage);
-  border-bottom: 0.5px solid var(--vocab-line);
+  border-bottom: 1px solid var(--vocab-line);
 }
 
 .vocab-canvas-bar {
@@ -354,7 +215,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   padding: 2px;
   border-radius: 999px;
-  border: 0.5px solid var(--vocab-track-border);
+  border: 1px solid var(--vocab-track-border);
   background: var(--vocab-track);
 }
 
@@ -378,8 +239,8 @@
   position: relative;
   z-index: 1;
   height: 24px;
-  min-width: 72px;
-  padding: 0 11px;
+  min-width: 76px;
+  padding: 0 12px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -401,7 +262,7 @@
   align-items: center;
   justify-content: center;
   flex: 1 1 auto;
-  padding: 18px 8px;
+  padding: 24px 8px;
 }
 
 .vocab-specimen-enter {
@@ -423,7 +284,7 @@
 }
 
 .vocab-demo-card {
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--vocab-paper);
   box-shadow: var(--vocab-demo-shadow);
 }
@@ -437,41 +298,21 @@
   font-variant-numeric: tabular-nums;
 }
 
-.vocab-measure-box {
-  background: var(--vocab-measure-fill);
-  color: var(--vocab-measure-ink);
-  box-shadow: inset 0 0 0 1px var(--vocab-measure-line);
-}
-
-.vocab-measure-pill {
-  background: var(--vocab-measure-fill);
-  color: var(--vocab-measure-ink);
-  box-shadow: inset 0 0 0 0.5px var(--vocab-measure-line);
-}
-
-.vocab-measure-text {
-  color: var(--vocab-measure-ink);
-}
-
-.vocab-measure-border {
-  border-color: var(--vocab-measure-line);
-}
-
-.vocab-measure-tag {
-  font-size: 10px;
-  line-height: 14px;
-  color: var(--vocab-measure-ink);
-}
-
 .vocab-copy {
   display: flex;
   flex-direction: column;
-  min-height: 196px;
-  padding: 20px 22px 22px;
+  padding: 20px 24px 24px;
+}
+
+.vocab-copy-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .vocab-detail-title {
-  font-size: 17px;
+  font-size: 16px;
   line-height: 24px;
   font-weight: 600;
   letter-spacing: -0.015em;
@@ -479,34 +320,10 @@
 }
 
 .vocab-detail-summary {
-  margin-top: 6px;
+  margin-top: 8px;
   font-size: 14px;
   line-height: 22px;
   color: var(--muted-foreground);
-  text-wrap: pretty;
-}
-
-.vocab-prompt-row {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
-  margin-top: auto;
-  padding-top: 15px;
-  border-top: 0.5px solid var(--vocab-line);
-}
-
-.vocab-prompt-label {
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--caption);
-}
-
-.vocab-prompt-text {
-  margin-top: 4px;
-  font-size: 14px;
-  line-height: 22px;
-  color: var(--foreground);
   text-wrap: pretty;
 }
 
@@ -514,11 +331,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   flex: 0 0 auto;
   border-radius: 999px;
-  border: 0.5px solid var(--vocab-line-strong);
+  border: 1px solid var(--vocab-line-strong);
   background: var(--vocab-paper);
   color: var(--muted-foreground);
   cursor: pointer;
@@ -545,40 +362,28 @@
   justify-content: center;
   gap: 10px;
   min-height: 240px;
-  margin: auto;
+  border-radius: 14px;
+  border: 1px solid var(--vocab-line);
+  background: var(--vocab-paper);
   text-align: center;
   color: var(--muted-foreground);
 }
 
 @container vocab (max-width: 820px) {
   .vocab-workspace {
-    grid-template-columns: 176px minmax(0, 1fr);
-  }
-  .vocab-detail {
-    padding-left: 20px;
+    grid-template-columns: 180px minmax(0, 1fr);
+    gap: 24px;
   }
 }
 
 @container vocab (max-width: 720px) {
   .vocab-inner {
-    padding: 24px 16px 20px;
-    flex: 0 0 auto;
-    min-height: auto;
+    padding: 24px 16px 32px;
   }
-  .vocab-toolbar {
+  .vocab-header {
     flex-direction: column;
     align-items: stretch;
-    gap: 10px;
-    margin-top: 16px;
-  }
-  .vocab-jump {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-    padding-bottom: 2px;
-  }
-  .vocab-jump::-webkit-scrollbar {
-    display: none;
+    gap: 12px;
   }
   .vocab-search,
   .vocab-search:focus-within {
@@ -590,19 +395,16 @@
   }
   .vocab-workspace {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-    gap: 12px;
-    margin-top: 14px;
+    gap: 16px;
+    margin-top: 16px;
   }
   .vocab-index-scroll {
     overflow-x: auto;
     overflow-y: hidden;
-    padding: 4px 12px;
+    padding-bottom: 2px;
   }
   .vocab-index-list {
     flex-direction: row;
-    justify-content: flex-start;
-    min-height: auto;
     gap: 4px;
   }
   .vocab-term-btn {
@@ -612,39 +414,14 @@
     padding: 6px 12px;
     white-space: nowrap;
   }
-  .vocab-fade {
-    top: 0;
-    bottom: 0;
-    width: 28px;
-    height: auto;
-  }
-  .vocab-fade--top {
-    left: 0;
-    right: auto;
-    background: linear-gradient(
-      to right,
-      var(--vocab-paper) 0%,
-      transparent 100%
-    );
-  }
-  .vocab-fade--bottom {
-    right: 0;
-    left: auto;
-    background: linear-gradient(
-      to left,
-      var(--vocab-paper) 0%,
-      transparent 100%
-    );
-  }
-  .vocab-detail {
-    padding: 4px 0 12px;
-    overflow-y: visible;
+  .vocab-canvas {
+    min-height: 312px;
   }
 }
 
 @container vocab (max-width: 440px) {
   .vocab-specimen-enter {
-    transform: scale(0.9);
+    transform: scale(0.92);
     transform-origin: center;
   }
 }

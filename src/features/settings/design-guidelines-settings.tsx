@@ -2,9 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { Check, Copy, Search, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
-  GUIDELINE_GROUPS,
   GUIDELINE_SPECIMENS,
-  type GuidelineGroupId,
   type GuidelineSpecimen,
   type SpecimenMode,
 } from "./design-guidelines-data"
@@ -17,13 +15,11 @@ function matchesQuery(item: GuidelineSpecimen, rawQuery: string) {
   return (
     item.title.toLowerCase().includes(query) ||
     item.summary.toLowerCase().includes(query) ||
-    item.prompt.toLowerCase().includes(query) ||
     item.keywords.some((keyword) => keyword.toLowerCase().includes(query))
   )
 }
 
 export function DesignGuidelinesSettings() {
-  const [activeGroup, setActiveGroup] = useState<GuidelineGroupId | null>(null)
   const [query, setQuery] = useState("")
   const [activeId, setActiveId] = useState<GuidelineSpecimen["id"]>(
     GUIDELINE_SPECIMENS[0].id
@@ -31,27 +27,17 @@ export function DesignGuidelinesSettings() {
   const [mode, setMode] = useState<SpecimenMode>("good")
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
-  const indexScrollRef = useRef<HTMLDivElement | null>(null)
   const copyTimerRef = useRef<number | null>(null)
 
-  const orderedItems = useMemo(() => {
-    const filtered = GUIDELINE_SPECIMENS.filter((item) =>
-      matchesQuery(item, query)
-    )
-    if (!activeGroup) return filtered
-    const primary: GuidelineSpecimen[] = []
-    const secondary: GuidelineSpecimen[] = []
-    for (const item of filtered) {
-      if (item.group === activeGroup) primary.push(item)
-      else secondary.push(item)
-    }
-    return [...primary, ...secondary]
-  }, [activeGroup, query])
+  const filteredItems = useMemo(
+    () => GUIDELINE_SPECIMENS.filter((item) => matchesQuery(item, query)),
+    [query]
+  )
 
   const activeItem = useMemo(() => {
-    if (orderedItems.length === 0) return null
-    return orderedItems.find((item) => item.id === activeId) ?? orderedItems[0]
-  }, [activeId, orderedItems])
+    if (filteredItems.length === 0) return null
+    return filteredItems.find((item) => item.id === activeId) ?? filteredItems[0]
+  }, [activeId, filteredItems])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -82,29 +68,14 @@ export function DesignGuidelinesSettings() {
     }
   }, [])
 
-  const handleToggleGroup = (groupId: GuidelineGroupId) => {
-    const nextGroup = activeGroup === groupId ? null : groupId
-    setActiveGroup(nextGroup)
-    if (nextGroup) {
-      const firstMatch = GUIDELINE_SPECIMENS.find(
-        (item) => item.group === nextGroup && matchesQuery(item, query)
-      )
-      if (firstMatch) {
-        setActiveId(firstMatch.id)
-        setMode("good")
-      }
-      indexScrollRef.current?.scrollTo({ top: 0, left: 0, behavior: "smooth" })
-    }
-  }
-
   const handleSelectItem = (id: GuidelineSpecimen["id"]) => {
     setActiveId(id)
     setMode("good")
   }
 
-  const handleCopyPrompt = async (item: GuidelineSpecimen) => {
+  const handleCopyGuideline = async (item: GuidelineSpecimen) => {
     try {
-      await navigator.clipboard.writeText(item.prompt)
+      await navigator.clipboard.writeText(`${item.title}：${item.summary}`)
       setCopiedId(item.id)
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current)
@@ -122,29 +93,6 @@ export function DesignGuidelinesSettings() {
       <div className="vocab-inner">
         <header className="vocab-header">
           <h2>应用开发规范</h2>
-        </header>
-
-        <div className="vocab-toolbar">
-          <div className="vocab-jump" role="group" aria-label="按原则跳转">
-            <span className="vocab-jump-label">跳转到</span>
-            {GUIDELINE_GROUPS.map((group) => {
-              const pressed = activeGroup === group.id
-              return (
-                <button
-                  key={group.id}
-                  type="button"
-                  className="vocab-pill"
-                  aria-pressed={pressed}
-                  onClick={() => handleToggleGroup(group.id)}
-                >
-                  <span>{group.label}</span>
-                  <span className="vocab-pill-clear" aria-hidden="true">
-                    <X className="size-3" />
-                  </span>
-                </button>
-              )
-            })}
-          </div>
 
           <label className="vocab-search" aria-label="筛选规范">
             <Search
@@ -182,28 +130,24 @@ export function DesignGuidelinesSettings() {
               </span>
             )}
           </label>
-        </div>
+        </header>
 
         <div className="vocab-workspace">
           <div className="vocab-index-wrap">
-            <div className="vocab-fade vocab-fade--top" aria-hidden="true" />
-            <div ref={indexScrollRef} className="vocab-index-scroll">
+            <div className="vocab-index-scroll">
               <div
                 className="vocab-index-list"
                 role="navigation"
                 aria-label="规范词条"
               >
-                {orderedItems.map((item) => {
+                {filteredItems.map((item) => {
                   const isActive = activeItem?.id === item.id
-                  const isDimmed =
-                    activeGroup !== null && item.group !== activeGroup
                   return (
                     <button
                       key={item.id}
                       type="button"
                       className="vocab-term-btn"
                       aria-current={isActive ? "true" : undefined}
-                      data-dimmed={isDimmed ? "true" : undefined}
                       onClick={() => handleSelectItem(item.id)}
                     >
                       {item.title}
@@ -212,7 +156,6 @@ export function DesignGuidelinesSettings() {
                 })}
               </div>
             </div>
-            <div className="vocab-fade vocab-fade--bottom" aria-hidden="true" />
           </div>
 
           <div className="vocab-detail">
@@ -263,24 +206,18 @@ export function DesignGuidelinesSettings() {
                 </div>
 
                 <div className="vocab-copy">
-                  <h3 className="vocab-detail-title">{activeItem.title}</h3>
-                  <p className="vocab-detail-summary">{activeItem.summary}</p>
-
-                  <div className="vocab-prompt-row">
-                    <div className="min-w-0 flex-1">
-                      <div className="vocab-prompt-label">对 AI 说</div>
-                      <p className="vocab-prompt-text">{activeItem.prompt}</p>
-                    </div>
+                  <div className="vocab-copy-header">
+                    <h3 className="vocab-detail-title">{activeItem.title}</h3>
                     <button
                       type="button"
                       className="vocab-copy-btn"
                       aria-label={
-                        copiedId === activeItem.id ? "已复制" : "复制提示词"
+                        copiedId === activeItem.id ? "已复制" : "复制规范"
                       }
                       title={
-                        copiedId === activeItem.id ? "已复制" : "复制提示词"
+                        copiedId === activeItem.id ? "已复制" : "复制规范"
                       }
-                      onClick={() => void handleCopyPrompt(activeItem)}
+                      onClick={() => void handleCopyGuideline(activeItem)}
                     >
                       {copiedId === activeItem.id ? (
                         <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
@@ -289,6 +226,7 @@ export function DesignGuidelinesSettings() {
                       )}
                     </button>
                   </div>
+                  <p className="vocab-detail-summary">{activeItem.summary}</p>
                 </div>
               </article>
             ) : (
@@ -297,10 +235,7 @@ export function DesignGuidelinesSettings() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => {
-                    setQuery("")
-                    setActiveGroup(null)
-                  }}
+                  onClick={() => setQuery("")}
                 >
                   清空筛选
                 </Button>

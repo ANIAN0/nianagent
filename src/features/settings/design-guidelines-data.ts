@@ -12,6 +12,7 @@ export type GuidelineSpecimen = {
   id:
     | "single-fact"
     | "layout-over-copy"
+    | "earn-its-keep"
     | "appearance-is-semantics"
     | "same-level-same-form"
     | "pixel-rounding"
@@ -21,7 +22,6 @@ export type GuidelineSpecimen = {
   title: string
   group: GuidelineGroupId
   summary: string
-  prompt: string
   compare: {
     badLabel: string
     goodLabel: string
@@ -56,8 +56,6 @@ export const GUIDELINE_SPECIMENS: readonly GuidelineSpecimen[] = [
     group: "single-fact",
     summary:
       "同一状态或数量不要在标题、徽章与副文案中反复复述，直接呈现内容本身。",
-    prompt:
-      "同一事实只呈现一次，删掉标题旁的重复计数徽章和复述数量的副文案，让列表本身表达当前状态。",
     compare: {
       badLabel: "重复计数",
       goodLabel: "单一呈现",
@@ -72,8 +70,6 @@ export const GUIDELINE_SPECIMENS: readonly GuidelineSpecimen[] = [
     group: "single-fact",
     summary:
       "用分组、间距与层级表达控件用途，移除显而易见的二级解释文案。",
-    prompt:
-      "去掉设置项下方显而易见的二级说明文案，用清晰的标题命名与留白层级让布局自行解释。",
     compare: {
       badLabel: "堆砌说明",
       goodLabel: "布局自解释",
@@ -83,13 +79,25 @@ export const GUIDELINE_SPECIMENS: readonly GuidelineSpecimen[] = [
     keywords: ["副文案", "说明", "描述", "留白", "层级"],
   },
   {
+    id: "earn-its-keep",
+    title: "不留无用组件",
+    group: "single-fact",
+    summary:
+      "页面上的每个组件都必须对用户使用有实际帮助；如果一个组件既不提升理解也不辅助操作，它就不应该存在。",
+    compare: {
+      badLabel: "保留无用组件",
+      goodLabel: "只留有用组件",
+      badCaption: "跳转栏对当前使用没有任何帮助",
+      goodCaption: "移除无助益组件 · 只留有用部分",
+    },
+    keywords: ["无用", "多余", "助益", "帮助", "精简", "克制", "移除", "组件"],
+  },
+  {
     id: "appearance-is-semantics",
     title: "外观即语义",
     group: "semantic-form",
     summary:
       "控件长什么样，就必须是什么；静态状态不套按钮壳，可点操作不伪装成纯文本。",
-    prompt:
-      "保持外观即语义：把不可点击的状态徽章改回静态指示，把可点击操作改成明确的按钮控件。",
     compare: {
       badLabel: "外观错配",
       goodLabel: "语义一致",
@@ -104,8 +112,6 @@ export const GUIDELINE_SPECIMENS: readonly GuidelineSpecimen[] = [
     group: "semantic-form",
     summary:
       "同一层级、同等权重的操作保持一致的尺寸、圆角与视觉变体，不混用多种形态。",
-    prompt:
-      "统一这组同级操作的控件形态、高度、圆角和视觉权重，避免把主按钮、描边和文本链接混排在同一层级。",
     compare: {
       badLabel: "形态混用",
       goodLabel: "同级统一",
@@ -120,8 +126,6 @@ export const GUIDELINE_SPECIMENS: readonly GuidelineSpecimen[] = [
     group: "optical-align",
     summary:
       "高度、内边距与间距落到整数像素节奏，避免小数像素导致的边缘发虚与隐性错位。",
-    prompt:
-      "把控件高度、图标尺寸和间距统一取整到清晰的像素节奏（如 28px / 8px / 16px），消除零散小数。",
     compare: {
       badLabel: "零散小数",
       goodLabel: "整数节奏",
@@ -136,8 +140,6 @@ export const GUIDELINE_SPECIMENS: readonly GuidelineSpecimen[] = [
     group: "optical-align",
     summary:
       "并排出现的输入框、选择器与按钮保持同一高度，让整行上下边界干净利落。",
-    prompt:
-      "把同一行的输入框、下拉选择器和操作按钮统一到相同高度（如 32px），消除横向参差。",
     compare: {
       badLabel: "高低参差",
       goodLabel: "同行等高",
@@ -152,8 +154,6 @@ export const GUIDELINE_SPECIMENS: readonly GuidelineSpecimen[] = [
     group: "optical-align",
     summary:
       "页头标题、卡片外缘与底部操作共享同一组左右基准线，消除多余缩进与探出。",
-    prompt:
-      "让标题、正文容器与操作区严格对齐到同一组左右基准线，消除多余的内缩或探出。",
     compare: {
       badLabel: "边界错位",
       goodLabel: "基准齐平",
@@ -168,8 +168,6 @@ export const GUIDELINE_SPECIMENS: readonly GuidelineSpecimen[] = [
     group: "optical-align",
     summary:
       "几何对齐是起点而非终点，针对不对称图形做光学微调，最终以视觉重心平衡为准。",
-    prompt:
-      "不要只按外框几何居中，针对三角形、圆角等不对称图形做 1–2px 的光学微调，以人眼视觉平衡为准。",
     compare: {
       badLabel: "几何居中",
       goodLabel: "光学居中",
