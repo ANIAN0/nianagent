@@ -40,6 +40,11 @@ export function getSharedCore() {
   }
 }
 
+// A desktop link is bound to the process whose data directories the host verified.
+export function matchesWorkbenchProcess(expected?: string | string[] | null) {
+  return expected == null || expected === String(process.pid)
+}
+
 export function newTraceId(): string {
   return randomUUID()
 }

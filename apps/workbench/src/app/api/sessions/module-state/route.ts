@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server"
-import { getSessionsRuntime } from "@/server/sessions-runtime"
+import { getSessionsRuntime, sessionErrorResponse } from "@/server/sessions-runtime"
 
 export const dynamic = "force-dynamic"
 
 export async function POST(request: Request) {
-  const runtime = await getSessionsRuntime()
   try {
+    const runtime = await getSessionsRuntime(request)
     const body = (await request.json().catch(() => ({}))) as {
       enabled?: boolean
     }
@@ -24,6 +24,6 @@ export async function POST(request: Request) {
       moduleEnabled: runtime.gate.isModuleEnabled(),
     })
   } catch (error) {
-    return runtime.toErrorResponse(error)
+    return sessionErrorResponse(error)
   }
 }

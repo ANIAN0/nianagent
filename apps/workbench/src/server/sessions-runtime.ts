@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 import { NextResponse } from "next/server"
-import { getSharedCore } from "./core"
+import { getSharedCore, matchesWorkbenchProcess } from "./core"
 import { SessionPolicyGate } from "./sessions/gate"
 import { SessionIndexer } from "./sessions/indexer"
 import { LayeredSessionReader } from "./sessions/layered-reader"
@@ -20,7 +20,6 @@ export type SessionsRuntime = {
   indexer: SessionIndexer
   reader: LayeredSessionReader
   toolsByName: Map<string, (input: Record<string, unknown>) => Promise<unknown>>
-  toErrorResponse: (error: unknown) => NextResponse
 }
 
 const globalForSessions = globalThis as unknown as {
@@ -124,26 +123,6 @@ async function createSessionsRuntime(): Promise<SessionsRuntime> {
     ],
   ])
 
-  const toErrorResponse = (error: unknown) => {
-    if (error instanceof SessionServiceError) {
-      return NextResponse.json(
-        {
-          error: error.message,
-          code: error.code,
-          ...(error.details ?? {}),
-        },
-        { status: error.status }
-      )
-    }
-    return NextResponse.json(
-      {
-        error: error instanceof Error ? error.message : String(error),
-        code: "internal_error",
-      },
-      { status: 500 }
-    )
-  }
-
   return {
     port: core.port,
     gate,
@@ -151,11 +130,33 @@ async function createSessionsRuntime(): Promise<SessionsRuntime> {
     indexer,
     reader,
     toolsByName,
-    toErrorResponse,
   }
 }
 
-export function getSessionsRuntime(): Promise<SessionsRuntime> {
+export function sessionErrorResponse(error: unknown) {
+  if (error instanceof SessionServiceError) {
+    return NextResponse.json(
+      {
+        error: error.message,
+        code: error.code,
+        ...(error.details ?? {}),
+      },
+      { status: error.status }
+    )
+  }
+  return NextResponse.json(
+    {
+      error: error instanceof Error ? error.message : String(error),
+      code: "internal_error",
+    },
+    { status: 500 }
+  )
+}
+
+export function getSessionsRuntime(request: Request): Promise<SessionsRuntime> {
+  if (!matchesWorkbenchProcess(new URL(request.url).searchParams.get("workbenchPid"))) {
+    throw new SessionServiceError("workbench_unavailable", "工作台实例已切换，请重新打开。", 409)
+  }
   globalForSessions.__moonSessionsWorkbenchRuntime ??=
     createSessionsRuntime().catch((error) => {
       globalForSessions.__moonSessionsWorkbenchRuntime = undefined

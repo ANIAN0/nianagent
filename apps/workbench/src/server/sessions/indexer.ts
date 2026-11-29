@@ -56,6 +56,8 @@ export class SessionIndexer {
     this.moonConversationsDir = options.moonConversationsDir
   }
 
+  get scanning() { return this.fullScanPromise !== null }
+
   async start(): Promise<void> {
     if (this.started) return
     this.started = true

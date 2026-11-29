@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { getSessionsRuntime } from "@/server/sessions-runtime"
+import { getSessionsRuntime, sessionErrorResponse } from "@/server/sessions-runtime"
 
 export const dynamic = "force-dynamic"
 
@@ -7,8 +7,8 @@ export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const runtime = await getSessionsRuntime()
   try {
+    const runtime = await getSessionsRuntime(request)
     const { id } = await context.params
     const url = new URL(request.url)
     const targetType = url.searchParams.get("target_type") as
@@ -28,6 +28,6 @@ export async function GET(
     })
     return NextResponse.json(result)
   } catch (error) {
-    return runtime.toErrorResponse(error)
+    return sessionErrorResponse(error)
   }
 }

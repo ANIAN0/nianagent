@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server"
-import { getSessionsRuntime } from "@/server/sessions-runtime"
+import { getSessionsRuntime, sessionErrorResponse } from "@/server/sessions-runtime"
 
 export const dynamic = "force-dynamic"
 
-export async function GET() {
-  const runtime = await getSessionsRuntime()
+export async function GET(request: Request) {
   try {
+    const runtime = await getSessionsRuntime(request)
     runtime.gate.assertModuleEnabled()
     const snapshot = runtime.gate.getSnapshot()
     const syncMeta = runtime.store.getSyncMeta()
@@ -16,13 +16,13 @@ export async function GET() {
       syncMeta,
     })
   } catch (error) {
-    return runtime.toErrorResponse(error)
+    return sessionErrorResponse(error)
   }
 }
 
 export async function POST(request: Request) {
-  const runtime = await getSessionsRuntime()
   try {
+    const runtime = await getSessionsRuntime(request)
     runtime.gate.assertModuleEnabled()
     const body = (await request.json()) as Record<string, unknown>
     const updated = await runtime.gate.updateConfig(body)
@@ -35,6 +35,6 @@ export async function POST(request: Request) {
       purged,
     })
   } catch (error) {
-    return runtime.toErrorResponse(error)
+    return sessionErrorResponse(error)
   }
 }

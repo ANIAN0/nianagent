@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server"
-import { getSessionsRuntime } from "@/server/sessions-runtime"
+import { getSessionsRuntime, sessionErrorResponse } from "@/server/sessions-runtime"
 import { SessionSource } from "@/server/sessions/types"
 
 export const dynamic = "force-dynamic"
 
 export async function GET(request: Request) {
-  const runtime = await getSessionsRuntime()
   try {
+    const runtime = await getSessionsRuntime(request)
     const url = new URL(request.url)
     const sourceParam = url.searchParams.get("source") || undefined
     const source =
@@ -27,6 +27,6 @@ export async function GET(request: Request) {
     })
     return NextResponse.json(result)
   } catch (error) {
-    return runtime.toErrorResponse(error)
+    return sessionErrorResponse(error)
   }
 }

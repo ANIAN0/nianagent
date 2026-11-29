@@ -2,6 +2,7 @@ declare module "node:sqlite" {
   export interface StatementSync {
     run(...params: unknown[]): { changes: number | bigint; lastInsertRowid: number | bigint }
     get(...params: unknown[]): Record<string, unknown> | undefined
+    iterate(...params: unknown[]): IterableIterator<Record<string, unknown>>
     all(...params: unknown[]): Array<Record<string, unknown>>
   }
 

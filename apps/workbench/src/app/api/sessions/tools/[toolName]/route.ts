@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { getSessionsRuntime } from "@/server/sessions-runtime"
+import { getSessionsRuntime, sessionErrorResponse } from "@/server/sessions-runtime"
 
 export const dynamic = "force-dynamic"
 
@@ -7,8 +7,8 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ toolName: string }> }
 ) {
-  const runtime = await getSessionsRuntime()
   try {
+    const runtime = await getSessionsRuntime(request)
     runtime.gate.assertModuleEnabled()
     const { toolName } = await context.params
     const handler = runtime.toolsByName.get(toolName)
@@ -27,6 +27,6 @@ export async function POST(
       content: [{ type: "text", text: JSON.stringify(data) }],
     })
   } catch (error) {
-    return runtime.toErrorResponse(error)
+    return sessionErrorResponse(error)
   }
 }

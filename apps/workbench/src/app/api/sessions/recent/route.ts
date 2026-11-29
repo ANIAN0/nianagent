@@ -1,19 +1,20 @@
 import { NextResponse } from "next/server"
-import { getSessionsRuntime } from "@/server/sessions-runtime"
+import { getSessionsRuntime, sessionErrorResponse } from "@/server/sessions-runtime"
 import { SessionSource } from "@/server/sessions/types"
 
 export const dynamic = "force-dynamic"
 
 export async function GET(request: Request) {
-  const runtime = await getSessionsRuntime()
   try {
+    const runtime = await getSessionsRuntime(request)
     const url = new URL(request.url)
     const after = url.searchParams.get("afterPolicyVersion")
     if (after !== null) {
       const changed = await runtime.gate.waitForPolicyChange(Number(after), request.signal)
       return NextResponse.json({ changed })
     }
-    await runtime.indexer.ensureRecentFresh()
+    // The indexer already watches each source and polls for missed events.
+    // Overlay polling must not enqueue another directory walk on every read.
     runtime.gate.assertModuleEnabled()
     const limitParam = Number(url.searchParams.get("limit") || "8")
     const limit = Number.isFinite(limitParam)
@@ -41,6 +42,6 @@ export async function GET(request: Request) {
       })),
     })
   } catch (error) {
-    return runtime.toErrorResponse(error)
+    return sessionErrorResponse(error)
   }
 }

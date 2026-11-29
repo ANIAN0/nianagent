@@ -118,10 +118,24 @@ export function createWorkbenchSupervisor(plugins, logs) {
   const baseUrl = () => `http://127.0.0.1:${settings.port}`
   const resolvedBaseUrl = async () => {
     await loadSettings()
-    return baseUrl()
+    const { port } = settings
+    if (!(await probeHealth(port))) {
+      throw new Error("当前数据实例的工作台未就绪，请在插件详情中检查服务。")
+    }
+    return `http://127.0.0.1:${port}`
   }
 
-  const probeHealth = async (port = settings.port, timeoutMs = 1500) => {
+  const verifiedSessionUrl = async (path) => {
+    await loadSettings()
+    const { port } = settings
+    const pid = await probeInstance(port)
+    if (!pid) throw new Error("当前数据实例的工作台未就绪。")
+    const url = new URL(`http://127.0.0.1:${port}${path}`)
+    url.searchParams.set("workbenchPid", String(pid))
+    return url.href
+  }
+
+  const probeInstance = async (port, timeoutMs = 1500) => {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/api/health`, {
         signal: AbortSignal.timeout(timeoutMs),
@@ -129,7 +143,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
       })
       if (!response.ok) return false
       const body = await response.json().catch(() => null)
-      return (
+      const matches =
         body?.ok === true &&
         body.app === "moon-workbench" &&
         body.port === port &&
@@ -141,11 +155,16 @@ export function createWorkbenchSupervisor(plugins, logs) {
             relative(actual, directory) === ""
           )
         })
-      )
+      return matches && Number.isSafeInteger(body.pid) && body.pid > 0
+        ? body.pid
+        : null
     } catch {
-      return false
+      return null
     }
   }
+
+  const probeHealth = async (port = settings.port, timeoutMs = 1500) =>
+    Boolean(await probeInstance(port, timeoutMs))
 
   const startChild = async (port) => {
     // 默认走版本化 standalone 产物（支持运行中构建新版后「重启服务」无缝切换，无 Windows EBUSY 锁）；
@@ -156,7 +175,9 @@ export function createWorkbenchSupervisor(plugins, logs) {
       !packaged &&
       devEnv
         .split(",")
-        .some((value) => ["1", "notes", "skills", "sessions"].includes(value.trim()))
+        .some((value) =>
+          ["1", "notes", "skills", "sessions"].includes(value.trim())
+        )
     const packagedEntry = join(sharedDir, packagedWorkbenchEntry)
     if (packaged && !(await exists(packagedEntry))) {
       throw Object.assign(
@@ -236,7 +257,10 @@ export function createWorkbenchSupervisor(plugins, logs) {
       }
     })
 
-    const deadline = Date.now() + 25_000
+    // next dev 首次访问还需编译健康路由。
+    const startupTimeoutMs = standaloneEntry ? 25_000 : 300_000
+    const probeTimeoutMs = standaloneEntry ? 1000 : 5000
+    const deadline = Date.now() + startupTimeoutMs
     while (!closed && Date.now() < deadline) {
       if (launch.error) {
         throw new Error(
@@ -250,7 +274,25 @@ export function createWorkbenchSupervisor(plugins, logs) {
           )}`
         )
       }
-      if (await probeHealth(port, 1000)) {
+      const remainingMs = Math.max(1, deadline - Date.now())
+      if (await probeHealth(port, Math.min(probeTimeoutMs, remainingMs))) {
+        // Compile the development reader while the desktop plugin is showing its controls.
+        // Readiness and the packaged server do not depend on this warm-up.
+        if (!standaloneEntry && sessionsEnabled) {
+          const origin = `http://127.0.0.1:${port}`
+          const warmup = AbortSignal.any([
+            lifecycle.signal,
+            AbortSignal.timeout(90_000),
+          ])
+          for (const path of [
+            "/sessions",
+            "/api/sessions/library?open=first",
+          ]) {
+            void fetch(origin + path, { signal: warmup, redirect: "error" })
+              .then((response) => response.body?.cancel())
+              .catch(() => {})
+          }
+        }
         return proc
       }
       await pause(300)
@@ -271,7 +313,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
   }
 
   const canReuse = async (port) => {
-    if (await probeHealth(port)) return true
+    if (await probeHealth(port, 10_000)) return true
     if (!(await portIsFree(port)))
       throw Object.assign(
         new Error(
@@ -316,8 +358,10 @@ export function createWorkbenchSupervisor(plugins, logs) {
     if (connecting) return connecting
     if (attempted) {
       const port = settings.port
-      const healthy = Boolean(child || external) && (await probeHealth(port))
+      // A live developer server can take several seconds to answer while compiling or indexing.
+      const healthy = await probeHealth(port, 10_000)
       if (closed || changing || settings.port !== port) return false
+      if (healthy && !child && !external) adopt(null)
       running = healthy
       return healthy
     }
@@ -472,6 +516,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
   return {
     forModule,
     resolvedBaseUrl,
+    verifiedSessionUrl,
     runtimeSnapshot() {
       if (!activeModules.size && !running && !issue) return []
       const errorCategory = issue
