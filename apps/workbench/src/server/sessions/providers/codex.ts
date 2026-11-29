@@ -96,7 +96,9 @@ async function walkCodexDir(
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code
     if (optionalRoot && code === "ENOENT") return
-    errors.push(`无法读取目录 ${dir}: ${err instanceof Error ? err.message : String(err)}`)
+    errors.push(
+      `无法读取目录 ${dir}: ${err instanceof Error ? err.message : String(err)}`
+    )
     return
   }
   for (const entry of entries) {
@@ -120,7 +122,9 @@ async function walkCodexDir(
       } catch (err) {
         const code = (err as NodeJS.ErrnoException)?.code
         if (code !== "ENOENT") {
-          errors.push(`无法读取文件状态 ${full}: ${err instanceof Error ? err.message : String(err)}`)
+          errors.push(
+            `无法读取文件状态 ${full}: ${err instanceof Error ? err.message : String(err)}`
+          )
         }
       }
     }
@@ -171,7 +175,7 @@ export async function discoverCodexSessions(
         id: `codex:${nativeId}`,
         nativeId,
         sourcePath: f.path,
-        sourceVersion: `p${PARSER_VERSION}:${Math.floor(f.mtimeMs)}:${f.size}:${idx?.updatedAt ?? ""}`,
+        sourceVersion: `p${PARSER_VERSION}:${Math.floor(f.mtimeMs)}:${f.size}:${idx?.updatedAt ?? ""}:chat3`,
         sizeBytes: f.size,
         isZst: f.isZst,
         titleHint: idx?.threadName,
@@ -321,8 +325,15 @@ function extractCodexContentText(content: unknown): string {
 
 function cleanUserText(raw: string): string {
   return raw
+    .replace(
+      /^# AGENTS\.md instructions for [^\n]*\r?\n\s*(?=<INSTRUCTIONS>)/i,
+      ""
+    )
     .replace(/<environment_context>[\s\S]*?<\/environment_context>/gi, "")
-    .replace(/<permissions instructions>[\s\S]*?<\/permissions instructions>/gi, "")
+    .replace(
+      /<permissions instructions>[\s\S]*?<\/permissions instructions>/gi,
+      ""
+    )
     .replace(/<INSTRUCTIONS>[\s\S]*?<\/INSTRUCTIONS>/gi, "")
     .trim()
 }
@@ -362,9 +373,10 @@ export async function parseCodexSession(
   let callIndex = 0
   let currentTurn: TurnRecord | null = null
   let pendingThinking = ""
-  // Explicit deduplication between response_item and event_msg in the same turn
-  let seenUserInTurn = new Set<string>()
-  let seenAssistantInTurn = new Set<string>()
+  // A turn can contain both wire representations of the same chat message.
+  // Pair adjacent representations once; repeated messages in one stream are real.
+  let previous:
+    { role: string; text: string; representation: string } | undefined
   const callByNativeId = new Map<
     string,
     { call: ToolCallRecord; argsObj: Record<string, unknown> | null }
@@ -375,8 +387,6 @@ export async function parseCodexSession(
       turns.push(currentTurn)
       currentTurn = null
     }
-    seenUserInTurn = new Set()
-    seenAssistantInTurn = new Set()
   }
 
   const ensureTurn = (ts: string) => {
@@ -399,7 +409,60 @@ export async function parseCodexSession(
     return currentTurn
   }
 
-  const recordEditedFile = (turn: TurnRecord, edited: EditedFileEntry | null) => {
+  const appendChat = (
+    role: "user" | "assistant",
+    raw: string,
+    representation: string,
+    ts: string
+  ) => {
+    const plain = (role === "user" ? cleanUserText(raw) : raw).trim()
+    if (!plain) return
+    const thinking = role === "assistant" ? redactText(pendingThinking) : ""
+    pendingThinking = ""
+    if (
+      previous?.role === role &&
+      previous.text === plain &&
+      previous.representation !== representation
+    ) {
+      previous = undefined
+      const last = messages.at(-1)
+      if (thinking && last) {
+        last.thinkingRef = `ordinal:${last.ordinal}`
+        last.thinkingText = thinking.slice(0, thinkingCapFor(last.ordinal))
+      }
+      return
+    }
+    previous = { role, text: plain, representation }
+    if (role === "user") flushTurn()
+    const turn = ensureTurn(ts)
+    const text = redactText(plain)
+    ordinal += 1
+    turn.endOrdinal = ordinal
+    turn.endedAt = ts
+    if (role === "user") {
+      turn.startOrdinal = ordinal
+      turn.userSummary = redactAndClip(text, 240)
+    } else turn.assistantSummary = redactAndClip(text, 320)
+    messages.push({
+      sessionId: item.id,
+      ordinal,
+      turnIndex: turn.turnIndex,
+      role,
+      text,
+      contentDigest: sha256Short(text),
+      thinkingRef: thinking ? `ordinal:${ordinal}` : "",
+      thinkingText: thinking.slice(0, thinkingCapFor(ordinal)),
+      model: currentModel,
+      timestamp: ts,
+      hasToolCalls: false,
+      charLength: text.length,
+    })
+  }
+
+  const recordEditedFile = (
+    turn: TurnRecord,
+    edited: EditedFileEntry | null
+  ) => {
     if (!edited) return
     const rank = { confirmed: 3, failed: 2, attempted: 1 }
     const existing = turn.editedFiles.find((f) => f.path === edited.path)
@@ -453,59 +516,8 @@ export async function parseCodexSession(
         const role = payload.role
         if (role === "developer" || role === "system") continue
         const rawText = extractCodexContentText(payload.content)
-        if (role === "user") {
-          const cleaned = cleanUserText(rawText)
-          if (!cleaned) continue
-          flushTurn()
-          const redacted = redactText(cleaned)
-          const norm = redacted.trim()
-          seenUserInTurn.add(norm)
-          ordinal += 1
-          const turn = ensureTurn(ts)
-          turn.startOrdinal = ordinal
-          turn.endOrdinal = ordinal
-          turn.userSummary = redactAndClip(redacted, 240)
-          messages.push({
-            sessionId: item.id,
-            ordinal,
-            turnIndex: turn.turnIndex,
-            role: "user",
-            text: redacted,
-            contentDigest: sha256Short(redacted),
-            thinkingRef: "",
-            thinkingText: "",
-            model: currentModel,
-            timestamp: ts,
-            hasToolCalls: false,
-            charLength: redacted.length,
-          })
-        } else if (role === "assistant") {
-          const redacted = redactText(rawText)
-          if (!redacted.trim()) continue
-          const norm = redacted.trim()
-          seenAssistantInTurn.add(norm)
-          const turn = ensureTurn(ts)
-          ordinal += 1
-          turn.endOrdinal = ordinal
-          turn.endedAt = ts
-          turn.assistantSummary = redactAndClip(redacted, 320)
-          const thinking = redactText(pendingThinking)
-          pendingThinking = ""
-          messages.push({
-            sessionId: item.id,
-            ordinal,
-            turnIndex: turn.turnIndex,
-            role: "assistant",
-            text: redacted,
-            contentDigest: sha256Short(redacted),
-            thinkingRef: thinking ? `ordinal:${ordinal}` : "",
-            thinkingText: thinking.slice(0, thinkingCapFor(ordinal)),
-            model: currentModel,
-            timestamp: ts,
-            hasToolCalls: false,
-            charLength: redacted.length,
-          })
-        }
+        if (role === "user" || role === "assistant")
+          appendChat(role, rawText, "response", ts)
       } else if (pType === "reasoning") {
         const summary = extractCodexContentText(payload.summary)
         const content = extractCodexContentText(payload.content)
@@ -583,7 +595,10 @@ export async function parseCodexSession(
           const status = isErr ? "error" : "ok"
           matched.call.status = status
           matched.call.resultBytes = Buffer.byteLength(redactedOut, "utf8")
-          matched.call.resultFull = redactedOut.slice(0, detailCapFor(matched.call.callId))
+          matched.call.resultFull = redactedOut.slice(
+            0,
+            detailCapFor(matched.call.callId)
+          )
           matched.call.detailDigest = sha256Short(
             `${matched.call.inputFull}\n---\n${matched.call.resultFull}`
           )
@@ -603,60 +618,13 @@ export async function parseCodexSession(
 
     if (entry.type === "event_msg") {
       const pType = payload.type
-      if (pType === "user_message" && typeof payload.message === "string") {
-        const redacted = redactText(cleanUserText(payload.message))
-        const norm = redacted.trim()
-        if (norm && !seenUserInTurn.has(norm)) {
-          flushTurn()
-          seenUserInTurn.add(norm)
-          ordinal += 1
-          const turn = ensureTurn(ts)
-          turn.startOrdinal = ordinal
-          turn.endOrdinal = ordinal
-          turn.userSummary = redactAndClip(redacted, 240)
-          messages.push({
-            sessionId: item.id,
-            ordinal,
-            turnIndex: turn.turnIndex,
-            role: "user",
-            text: redacted,
-            contentDigest: sha256Short(redacted),
-            thinkingRef: "",
-            thinkingText: "",
-            model: currentModel,
-            timestamp: ts,
-            hasToolCalls: false,
-            charLength: redacted.length,
-          })
-        }
-      } else if (
-        pType === "agent_message" &&
-        typeof payload.message === "string"
-      ) {
-        const redacted = redactText(payload.message)
-        const norm = redacted.trim()
-        if (norm && !seenAssistantInTurn.has(norm)) {
-          seenAssistantInTurn.add(norm)
-          const turn = ensureTurn(ts)
-          ordinal += 1
-          turn.endOrdinal = ordinal
-          turn.endedAt = ts
-          turn.assistantSummary = redactAndClip(redacted, 320)
-          messages.push({
-            sessionId: item.id,
-            ordinal,
-            turnIndex: turn.turnIndex,
-            role: "assistant",
-            text: redacted,
-            contentDigest: sha256Short(redacted),
-            thinkingRef: "",
-            thinkingText: "",
-            model: currentModel,
-            timestamp: ts,
-            hasToolCalls: false,
-            charLength: redacted.length,
-          })
-        }
+      if (pType === "task_started" || pType === "task_complete")
+        previous = undefined
+      if (typeof payload.message === "string") {
+        if (pType === "user_message")
+          appendChat("user", payload.message, "event", ts)
+        if (pType === "agent_message")
+          appendChat("assistant", payload.message, "event", ts)
       }
     }
   }
