@@ -3,6 +3,14 @@
 @import "tailwindcss" source("./");
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+
+/* @ui-sdk emits boolean data-selected="" while shadcn/tailwind.css only matches data-selected="true". */
+@custom-variant data-selected {
+  &:where([data-selected="true"]),
+  &:where([data-selected]:not([data-selected="false"])) {
+    @slot;
+  }
+}
 /* The app and plugin views supply utilities for the shared stylesheet. */
 @source "../backend/plugins";
 @source "../index.html";
