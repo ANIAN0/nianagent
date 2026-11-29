@@ -1,8 +1,8 @@
 {
   "id": "project-manager",
   "name": "项目管理",
-  "description": "查看已登记项目的 Skills、MCP 与项目指令。",
-  "version": "0.1.0",
+  "description": "统一管理项目目录登记，查看并配置项目的 Skills、MCP 与 AGENTS.md。",
+  "version": "0.2.0",
   "apiVersion": 1,
   "defaultEnabled": true,
   "entries": {
@@ -25,5 +25,9 @@
       "remote": false
     }
   ],
-  "effects": ["读取已登记项目配置", "按确认的预览更新项目文件"]
+  "effects": [
+    "登记与管理本地项目目录清单",
+    "读取已登记项目的 Skills、MCP 与 AGENTS.md 配置及绑定状态",
+    "按确认的预览更新项目文件"
+  ]
 }

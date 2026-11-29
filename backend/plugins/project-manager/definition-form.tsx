@@ -1,5 +1,15 @@
 import { useState } from "react"
+import { Plus, Trash2 } from "lucide-react"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { DialogFooter } from "@/components/ui/dialog"
+import {
+  Field,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Choice } from "./panel-controls"
 
@@ -12,13 +22,17 @@ export type Definition = {
   headerRefs: Record<string, string>
   revision?: number
 }
+
 type Row = { id: string; name: string; value: string }
+
 function row(name = "", value = ""): Row {
   return { id: crypto.randomUUID(), name, value }
 }
+
 function rows(refs: Record<string, string> = {}) {
   return Object.entries(refs).map(([name, value]) => row(name, value))
 }
+
 function Fields({
   items,
   setItems,
@@ -35,14 +49,17 @@ function Fields({
       items.map((item) => (item.id === id ? { ...item, [field]: value } : item))
     )
   }
+
   return (
-    <fieldset className="space-y-2">
-      <legend>{title}</legend>
+    <FieldSet className="gap-2">
+      <FieldLegend variant="label" className="mb-0 text-xs">
+        {title}
+      </FieldLegend>
       {items.map((item, i) => (
-        <div className="flex flex-wrap gap-2" key={item.id}>
+        <div className="flex items-center gap-2" key={item.id}>
           {paired && (
             <Input
-              className="min-w-28 flex-1"
+              className="h-8 min-w-0 flex-1 text-xs"
               aria-label={title + "名称 " + (i + 1)}
               placeholder="名称"
               value={item.name}
@@ -50,7 +67,7 @@ function Fields({
             />
           )}
           <Input
-            className="min-w-28 flex-1"
+            className="h-8 min-w-0 flex-1 text-xs"
             aria-label={title + "值 " + (i + 1)}
             placeholder={paired ? "来源环境变量" : "参数"}
             value={item.value}
@@ -58,51 +75,60 @@ function Fields({
           />
           <Button
             variant="ghost"
+            size="icon"
             type="button"
             aria-label={"移除" + title + (i + 1)}
             onClick={() => setItems(items.filter((r) => r.id !== item.id))}
           >
-            移除
+            <Trash2 className="size-3.5 text-muted-foreground" />
           </Button>
         </div>
       ))}
-      <Button
-        type="button"
-        variant="outline"
-        onClick={() => setItems([...items, row()])}
-      >
-        添加{title}
-      </Button>
-    </fieldset>
+      <div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => setItems([...items, row()])}
+        >
+          <Plus data-icon="inline-start" />
+          添加{title}
+        </Button>
+      </div>
+    </FieldSet>
   )
 }
 
 export function DefinitionForm({
   initial,
   busy,
+  onCancel,
   save,
 }: {
   initial?: Definition
   busy: boolean
+  onCancel?: () => void
   save: (definition: Definition) => void
 }) {
   const [name, setName] = useState(initial?.name ?? "")
   const [transport, setTransport] = useState(initial?.url ? "http" : "stdio")
-  const [command, setCommand] = useState(initial?.command ?? ""),
-    [url, setUrl] = useState(initial?.url ?? "")
+  const [command, setCommand] = useState(initial?.command ?? "")
+  const [url, setUrl] = useState(initial?.url ?? "")
   const [args, setArgs] = useState(
     () => initial?.args.map((value) => row("", value)) ?? []
   )
-  const [env, setEnv] = useState(() => rows(initial?.envRefs)),
-    [headers, setHeaders] = useState(() => rows(initial?.headerRefs))
-  const stdio = transport === "stdio",
-    refs = stdio ? env : headers
+  const [env, setEnv] = useState(() => rows(initial?.envRefs))
+  const [headers, setHeaders] = useState(() => rows(initial?.headerRefs))
+
+  const stdio = transport === "stdio"
+  const refs = stdio ? env : headers
   const valid =
     refs.every((r) => r.name.trim() && r.value.trim()) &&
     new Set(refs.map((r) => r.name.trim())).size === refs.length
+
   return (
     <form
-      className="space-y-3"
+      className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault()
         if (!valid || busy) return
@@ -120,55 +146,96 @@ export function DefinitionForm({
         })
       }}
     >
-      <label>
-        定义名称
-        <Input
-          required
-          disabled={!!initial}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-      </label>
-      <Choice
-        label="传输方式"
-        value={transport}
-        options={[
-          { value: "stdio", label: "本地命令（stdio）" },
-          { value: "http", label: "HTTP" },
-        ]}
-        onChange={setTransport}
-      />
-      {stdio ? (
-        <>
-          <label>
-            可执行命令
-            <Input
-              required
-              value={command}
-              onChange={(e) => setCommand(e.target.value)}
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="mcp-def-name">定义名称</FieldLabel>
+          <Input
+            id="mcp-def-name"
+            required
+            disabled={!!initial}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="h-8 text-xs"
+          />
+        </Field>
+        <Field>
+          <FieldLabel>传输方式</FieldLabel>
+          <Choice
+            label="传输方式"
+            value={transport}
+            options={[
+              { value: "stdio", label: "本地命令（stdio）" },
+              { value: "http", label: "HTTP" },
+            ]}
+            onChange={setTransport}
+          />
+        </Field>
+        {stdio ? (
+          <>
+            <Field>
+              <FieldLabel htmlFor="mcp-def-cmd">可执行命令</FieldLabel>
+              <Input
+                id="mcp-def-cmd"
+                required
+                value={command}
+                onChange={(e) => setCommand(e.target.value)}
+                className="h-8 font-mono text-xs"
+              />
+            </Field>
+            <Fields title="参数" items={args} setItems={setArgs} />
+            <Fields paired title="环境变量" items={env} setItems={setEnv} />
+          </>
+        ) : (
+          <>
+            <Field>
+              <FieldLabel htmlFor="mcp-def-url">服务 URL</FieldLabel>
+              <Input
+                id="mcp-def-url"
+                required
+                type="url"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                className="h-8 font-mono text-xs"
+              />
+            </Field>
+            <Fields
+              paired
+              title="请求头"
+              items={headers}
+              setItems={setHeaders}
             />
-          </label>
-          <Fields title="参数" items={args} setItems={setArgs} />
-          <Fields paired title="环境变量" items={env} setItems={setEnv} />
-        </>
-      ) : (
-        <>
-          <label>
-            服务 URL
-            <Input
-              required
-              type="url"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-            />
-          </label>
-          <Fields paired title="请求头" items={headers} setItems={setHeaders} />
-        </>
-      )}
+          </>
+        )}
+      </FieldGroup>
+
       {!valid && (
-        <p role="alert">请填写每行的名称和来源环境变量，名称须唯一。</p>
+        <Alert className="border-destructive/50 text-destructive">
+          <AlertDescription>
+            请填写每行的名称和来源环境变量，且名称须唯一。
+          </AlertDescription>
+        </Alert>
       )}
-      <Button disabled={busy || !name.trim() || !valid}>保存到定义库</Button>
+
+      <DialogFooter>
+        {onCancel && (
+          <Button
+            type="button"
+            variant="outline"
+            className="text-xs"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            返回
+          </Button>
+        )}
+        <Button
+          type="submit"
+          className="text-xs"
+          disabled={busy || !name.trim() || !valid}
+        >
+          保存到定义库
+        </Button>
+      </DialogFooter>
     </form>
   )
 }

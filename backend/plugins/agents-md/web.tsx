@@ -1,54 +1,24 @@
 import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import { useEffect, useMemo, useRef, useState } from "react"
-import { isTauri } from "@tauri-apps/api/core"
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
   Copy,
-  Eye,
-  FilePenLine,
-  FolderPlus,
-  Pencil,
+  ExternalLink,
+  MoreHorizontal,
   Plus,
   RefreshCw,
-  Replace,
   Search,
-  Trash2,
   X,
 } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Switch } from "@/components/ui/switch"
-import { Checkbox } from "@/components/ui/checkbox"
+import ReactMarkdown from "react-markdown"
+import remarkGfm from "remark-gfm"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Skeleton } from "@/components/ui/skeleton"
-import { notifyToast } from "@/components/ui/notification-toast"
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "@/components/ui/empty"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -59,6 +29,30 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import {
+  Empty,
+  EmptyContent,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty"
+import { Input } from "@/components/ui/input"
+import { notifyToast } from "@/components/ui/notification-toast"
 import {
   Select,
   SelectContent,
@@ -66,14 +60,26 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Skeleton } from "@/components/ui/skeleton"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableCellText,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { ReadOnlyPatch } from "@/components/read-only-patch"
 import { MarkdownEditor } from "@/components/markdown-editor"
+import { ReadOnlyPatch } from "@/components/read-only-patch"
+import type {
+  PluginPageProps,
+  PluginWebModule,
+} from "@/features/plugins/plugin-api"
 import { callPlugin } from "@/features/plugins/plugin-service"
-import type { PluginWebModule } from "@/features/plugins/plugin-api"
 import { profileLocalStorage } from "@/lib/rpc/profile-storage"
 import type {
-  AgentsChooseDirectoryResult,
   AgentsMdStatus,
   AgentsProjectDetail,
   AgentsProjectStatus,
@@ -81,6 +87,7 @@ import type {
   AgentsReplacePreview,
   AgentsReplaceResult,
   AgentsSnippet,
+  AgentsTemplate,
 } from "./types"
 
 const DEFAULT_PAGE_SIZE = 10
@@ -89,12 +96,24 @@ const LAST_PUBLICATION = "agents-md:last-publication"
 const PUBLICATION_OUTCOME = {
   pending: "尚未开始",
   created: "已新建",
-  replaced: "已覆盖",
+  replaced: "已更新",
   conflict: "目标有变化",
   failed: "写入失败",
   stopped: "已停止",
   unknown: "待核对",
 } satisfies Record<AgentsReplaceResult["results"][number]["outcome"], string>
+
+const STATUS_META: Record<
+  AgentsProjectStatus,
+  { label: string; dotClass: string }
+> = {
+  synced: { label: "已同步", dotClass: "bg-emerald-500" },
+  outdated: { label: "有更新", dotClass: "bg-amber-500" },
+  drifted: { label: "已偏离", dotClass: "bg-orange-500" },
+  unbound: { label: "未绑定", dotClass: "bg-muted-foreground/60" },
+  missing: { label: "缺失", dotClass: "bg-muted-foreground/40" },
+  unavailable: { label: "不可访问", dotClass: "bg-destructive" },
+}
 
 const invoke = async <T,>(
   name: string,
@@ -107,25 +126,188 @@ const invoke = async <T,>(
 const errorMessage = (reason: unknown) =>
   reason instanceof Error ? reason.message : "操作未确认，请重新读取。"
 
-const STATUS_META: Record<
-  AgentsProjectStatus,
-  { label: string; dotClass: string }
-> = {
-  synced: { label: "一致", dotClass: "bg-emerald-500" },
-  different: { label: "不一致", dotClass: "bg-amber-500" },
-  missing: { label: "缺失", dotClass: "bg-muted-foreground/50" },
-  unavailable: { label: "不可访问", dotClass: "bg-destructive" },
-}
-
 const createId = () =>
   typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
     ? crypto.randomUUID()
-    : `snippet-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
+    : `id-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
 
-export function Page() {
+function renderTemplateText(snippets: AgentsSnippet[], snippetIds: string[]) {
+  const byId = new Map(snippets.map((item) => [item.id, item]))
+  const parts: string[] = []
+  for (const id of snippetIds) {
+    const body = byId.get(id)?.content.replace(/\r\n/g, "\n").trim()
+    if (body) parts.push(body)
+  }
+  return parts.length ? `${parts.join("\n\n")}\n` : ""
+}
+
+function snippetSummary(content: string, title: string) {
+  const normalizedTitle = title
+    .trim()
+    .replace(/(?:规范|规则)$/, "")
+    .trim()
+  const lines = content
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !/^---+$/.test(line) && !/^```/.test(line))
+
+  if (lines.length > 1 && /^#{1,6}\s+/.test(lines[0])) {
+    const heading = lines[0]
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/(?:规范|规则)$/, "")
+      .trim()
+    if (heading === normalizedTitle) lines.shift()
+  }
+
+  return lines
+    .map((line) =>
+      line
+        .replace(/^#{1,6}\s+/, "")
+        .replace(/^>\s*/, "")
+        .replace(/^[-*+]\s+/, "")
+        .replace(/^\d+\.\s+/, "")
+        .replace(/`([^`]+)`/g, "$1")
+        .replace(/\*\*([^*]+)\*\*/g, "$1")
+        .replace(/__([^_]+)__/g, "$1")
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+        .trim()
+    )
+    .filter(Boolean)
+    .join(" ")
+}
+
+function canPreviewSync(project: { status: AgentsProjectStatus }) {
+  return ["synced", "outdated", "drifted"].includes(project.status)
+}
+
+function useRetainedValue<T>(value: T | null): T | null {
+  const [retained, setRetained] = useState(() => value)
+  if (value !== null && !Object.is(value, retained)) setRetained(() => value)
+  return value ?? retained
+}
+
+function DataTablePagination({
+  summary,
+  page,
+  totalPages,
+  pageSize,
+  onPageChange,
+  onPageSizeChange,
+  label,
+}: {
+  summary: string
+  page: number
+  totalPages: number
+  pageSize: number
+  onPageChange: (next: number) => void
+  onPageSizeChange: (next: number) => void
+  label: string
+}) {
+  return (
+    <div
+      className="flex flex-wrap items-center justify-between gap-3 px-1 text-xs text-muted-foreground"
+      aria-label={label}
+    >
+      <div className="tabular-nums">{summary}</div>
+      <div className="flex flex-wrap items-center gap-4">
+        <div className="flex items-center gap-2">
+          <span>每页</span>
+          <Select
+            value={String(pageSize)}
+            onValueChange={(next) => {
+              onPageSizeChange(Number(next))
+              onPageChange(1)
+            }}
+          >
+            <SelectTrigger
+              aria-label="每页显示条数"
+              className="w-[68px] text-xs"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end">
+              <SelectItem value="10">10</SelectItem>
+              <SelectItem value="20">20</SelectItem>
+              <SelectItem value="50">50</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+
+        <span className="tabular-nums">
+          第 {page} / {totalPages} 页
+        </span>
+
+        <div className="flex items-center gap-1">
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label="第一页"
+            disabled={page <= 1}
+            onClick={() => onPageChange(1)}
+          >
+            <ChevronsLeft className="size-4" />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label="上一页"
+            disabled={page <= 1}
+            onClick={() => onPageChange(Math.max(1, page - 1))}
+          >
+            <ChevronLeft className="size-4" />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label="下一页"
+            disabled={page >= totalPages}
+            onClick={() => onPageChange(Math.min(totalPages, page + 1))}
+          >
+            <ChevronRight className="size-4" />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label="最后一页"
+            disabled={page >= totalPages}
+            onClick={() => onPageChange(totalPages)}
+          >
+            <ChevronsRight className="size-4" />
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function RuleMarkdown({ content }: { content: string }) {
+  if (!content.trim()) {
+    return <span className="text-sm text-muted-foreground">暂无正文</span>
+  }
+  return (
+    <div className="min-w-0 space-y-2 text-sm leading-5 [overflow-wrap:anywhere] select-text [&_:is(h1,h2,h3,h4,h5,h6)]:font-semibold [&_:is(td,th)]:border [&_:is(td,th)]:px-2 [&_:is(ul,ol)]:pl-5 [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_code]:font-mono [&_code]:text-xs [&_h1]:text-base [&_h2]:text-sm [&_h3]:text-sm [&_li+li]:mt-1 [&_ol]:list-decimal [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-2 [&_table]:block [&_table]:overflow-x-auto [&_ul]:list-disc">
+      <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+    </div>
+  )
+}
+
+type DeleteTarget =
+  | { kind: "template"; template: AgentsTemplate; projectCount: number }
+  | {
+      kind: "snippet"
+      snippet: AgentsSnippet
+      templateCount: number
+      projectCount: number
+    }
+
+export function Page({ openPlugin }: PluginPageProps) {
   const [value, setValue] = useState<AgentsMdStatus>()
   const [error, setError] = useState("")
   const [pending, setPending] = useState(false)
+  const [activeTab, setActiveTab] = useState<
+    "templates" | "snippets" | "projects"
+  >("templates")
 
   const [query, setQuery] = useState("")
   const [statusFilter, setStatusFilter] = useState<"all" | AgentsProjectStatus>(
@@ -133,38 +315,50 @@ export function Page() {
   )
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
+  const [snippetPage, setSnippetPage] = useState(1)
+  const [snippetPageSize, setSnippetPageSize] = useState(DEFAULT_PAGE_SIZE)
   const [selectedPaths, setSelectedPaths] = useState<string[]>([])
 
-  // 统一正文编辑弹窗
-  const [baseDialogOpen, setBaseDialogOpen] = useState(false)
-  const [baseDraft, setBaseDraft] = useState("")
-
-  // 预览合成内容弹窗
-  const [previewOpen, setPreviewOpen] = useState(false)
-  const [copiedPreview, setCopiedPreview] = useState(false)
-
-  // 附加说明新增/编辑弹窗
   const [snippetDialogOpen, setSnippetDialogOpen] = useState(false)
   const [editingSnippetId, setEditingSnippetId] = useState<string | null>(null)
   const [snippetName, setSnippetName] = useState("")
   const [snippetContent, setSnippetContent] = useState("")
-  const [snippetEnabled, setSnippetEnabled] = useState(true)
+  const [previewSnippet, setPreviewSnippet] = useState<AgentsSnippet | null>(
+    null
+  )
 
-  // 添加目录弹窗
-  const [addDirOpen, setAddDirOpen] = useState(false)
-  const [dirPathInput, setDirPathInput] = useState("")
+  const [templateDialogOpen, setTemplateDialogOpen] = useState(false)
+  const [editingTemplateId, setEditingTemplateId] = useState<string | null>(
+    null
+  )
+  const [templateName, setTemplateName] = useState("")
+  const [templateSnippetIds, setTemplateSnippetIds] = useState<string[]>([])
 
-  // 查看/对比项目弹窗
+  const [previewTemplate, setPreviewTemplate] = useState<AgentsTemplate | null>(
+    null
+  )
+  const [copiedPreview, setCopiedPreview] = useState(false)
+
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null)
+
+  const [applyTemplateTarget, setApplyTemplateTarget] =
+    useState<AgentsTemplate | null>(null)
+  const [applyProjectPaths, setApplyProjectPaths] = useState<string[]>([])
+
+  const [batchApplyDialogOpen, setBatchApplyDialogOpen] = useState(false)
+  const [batchTemplateId, setBatchTemplateId] = useState("")
+
   const [inspectProject, setInspectProject] =
     useState<AgentsProjectSummary | null>(null)
   const [inspectDetail, setInspectDetail] =
     useState<AgentsProjectDetail | null>(null)
   const [inspectLoading, setInspectLoading] = useState(false)
   const [inspectError, setInspectError] = useState("")
-  const [inspectTab, setInspectTab] = useState<"diff" | "full">("diff")
+  const [inspectTab, setInspectTab] = useState<"diff" | "full" | "source">(
+    "diff"
+  )
 
-  // 全量替换确认弹窗
-  const [replacePreview, setReplacePreview] = useState<
+  const [syncPreview, setSyncPreview] = useState<
     (AgentsReplacePreview & { revision: number }) | null
   >(null)
   const [lastPublication, setLastPublication] = useState(
@@ -223,9 +417,59 @@ export function Page() {
       const next = await invoke<AgentsMdStatus>("status", {}, signal)
       if (!signal.aborted) {
         applyStatus(next)
-        if (!silent) notifyToast("已刷新项目状态", { tone: "success" })
+        if (!silent) notifyToast("已刷新状态", { tone: "success" })
       }
     })
+
+  const snippetMap = useMemo(
+    () => new Map((value?.snippets || []).map((item) => [item.id, item])),
+    [value]
+  )
+
+  const snippetUsage = useMemo(() => {
+    const templates = new Map<string, number>()
+    const projects = new Map<string, number>()
+    for (const tpl of value?.templates || []) {
+      for (const id of tpl.snippetIds) {
+        templates.set(id, (templates.get(id) ?? 0) + 1)
+      }
+    }
+    for (const proj of value?.projects || []) {
+      for (const id of proj.snippetIds) {
+        projects.set(id, (projects.get(id) ?? 0) + 1)
+      }
+    }
+    return { templates, projects }
+  }, [value])
+
+  const templateProjectCount = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const proj of value?.projects || []) {
+      if (proj.templateId) {
+        counts.set(proj.templateId, (counts.get(proj.templateId) ?? 0) + 1)
+      }
+    }
+    return counts
+  }, [value])
+
+  const outdatedProjects = useMemo(
+    () => (value?.projects || []).filter((item) => item.status === "outdated"),
+    [value]
+  )
+
+  const attentionProjectCount = useMemo(
+    () =>
+      (value?.projects || []).filter(
+        (item) => item.status === "outdated" || item.status === "drifted"
+      ).length,
+    [value]
+  )
+
+  const availableProjects = useMemo(
+    () =>
+      (value?.projects || []).filter((item) => item.status !== "unavailable"),
+    [value]
+  )
 
   const filteredProjects = useMemo(() => {
     if (!value) return []
@@ -236,7 +480,8 @@ export function Page() {
       if (!keyword) return true
       return (
         project.name.toLowerCase().includes(keyword) ||
-        project.path.toLowerCase().includes(keyword)
+        project.path.toLowerCase().includes(keyword) ||
+        project.templateName.toLowerCase().includes(keyword)
       )
     })
   }, [value, query, statusFilter])
@@ -247,33 +492,27 @@ export function Page() {
     const start = (currentPage - 1) * pageSize
     return filteredProjects.slice(start, start + pageSize)
   }, [filteredProjects, currentPage, pageSize])
+
+  const snippetTotalPages = Math.max(
+    1,
+    Math.ceil((value?.snippets.length ?? 0) / snippetPageSize)
+  )
+  const currentSnippetPage = Math.min(snippetPage, snippetTotalPages)
+  const pagedSnippets = useMemo(() => {
+    const list = value?.snippets ?? []
+    const start = (currentSnippetPage - 1) * snippetPageSize
+    return list.slice(start, start + snippetPageSize)
+  }, [value, currentSnippetPage, snippetPageSize])
   const hasActiveFilter = query.trim().length > 0 || statusFilter !== "all"
 
   const selectedSet = useMemo(() => new Set(selectedPaths), [selectedPaths])
-
   const selectableOnPage = useMemo(
     () => pagedProjects.filter((item) => item.status !== "unavailable"),
     [pagedProjects]
   )
-
   const allOnPageSelected =
     selectableOnPage.length > 0 &&
     selectableOnPage.every((item) => selectedSet.has(item.path))
-
-  const updatableProjects = useMemo(
-    () =>
-      (value?.projects || []).filter(
-        (item) => item.status === "different" || item.status === "missing"
-      ),
-    [value]
-  )
-
-  const enabledSnippetCount = useMemo(
-    () => (value?.snippets || []).filter((item) => item.enabled).length,
-    [value]
-  )
-
-  const hasComposedContent = Boolean(value?.composedContent.trim())
 
   const toggleSelectRow = (path: string, checked: boolean) => {
     setSelectedPaths((prev) =>
@@ -294,28 +533,6 @@ export function Page() {
     })
   }
 
-  const openBaseEditor = () => {
-    if (!value) return
-    setBaseDraft(value.baseContent)
-    setBaseDialogOpen(true)
-  }
-
-  const saveBaseContent = () => {
-    if (!value) return
-    void run(async (signal) => {
-      const next = await invoke<AgentsMdStatus>(
-        "saveBase",
-        { revision: value.revision, baseContent: baseDraft },
-        signal
-      )
-      if (!signal.aborted) {
-        applyStatus(next)
-        setBaseDialogOpen(false)
-        notifyToast("统一正文已保存", { tone: "success" })
-      }
-    })
-  }
-
   const persistSnippets = (nextSnippets: AgentsSnippet[], feedback: string) => {
     if (!value) return
     void run(async (signal) => {
@@ -327,6 +544,7 @@ export function Page() {
       if (!signal.aborted) {
         applyStatus(next)
         setSnippetDialogOpen(false)
+        setDeleteTarget(null)
         notifyToast(feedback, { tone: "success" })
       }
     })
@@ -336,15 +554,14 @@ export function Page() {
     setEditingSnippetId(null)
     setSnippetName("")
     setSnippetContent("")
-    setSnippetEnabled(true)
     setSnippetDialogOpen(true)
   }
 
   const openEditSnippet = (snippet: AgentsSnippet) => {
+    setPreviewSnippet(null)
     setEditingSnippetId(snippet.id)
     setSnippetName(snippet.name)
     setSnippetContent(snippet.content)
-    setSnippetEnabled(snippet.enabled)
     setSnippetDialogOpen(true)
   }
 
@@ -355,15 +572,10 @@ export function Page() {
     if (editingSnippetId) {
       const next = value.snippets.map((item) =>
         item.id === editingSnippetId
-          ? {
-              ...item,
-              name: trimmedName,
-              content: snippetContent,
-              enabled: snippetEnabled,
-            }
+          ? { ...item, name: trimmedName, content: snippetContent }
           : item
       )
-      persistSnippets(next, "附加说明已更新")
+      persistSnippets(next, "片段已更新")
     } else {
       const next: AgentsSnippet[] = [
         ...value.snippets,
@@ -371,143 +583,110 @@ export function Page() {
           id: createId(),
           name: trimmedName,
           content: snippetContent,
-          enabled: snippetEnabled,
           source: "manual",
         },
       ]
-      persistSnippets(next, "附加说明已添加")
+      persistSnippets(next, "片段已添加")
     }
   }
 
-  const toggleSnippet = (snippet: AgentsSnippet, enabled: boolean) => {
+  const persistTemplates = (
+    nextTemplates: AgentsTemplate[],
+    feedback: string
+  ) => {
     if (!value) return
-    const next = value.snippets.map((item) =>
-      item.id === snippet.id ? { ...item, enabled } : item
-    )
-    persistSnippets(
-      next,
-      enabled ? `已开启「${snippet.name}」` : `已关闭「${snippet.name}」`
-    )
-  }
-
-  const deleteSnippet = (snippet: AgentsSnippet) => {
-    if (!value) return
-    const next = value.snippets.filter((item) => item.id !== snippet.id)
-    persistSnippets(next, `已删除「${snippet.name}」`)
-  }
-
-  const submitAddDirectory = () => {
-    const trimmed = dirPathInput.trim()
-    if (!trimmed) return
     void run(async (signal) => {
       const next = await invoke<AgentsMdStatus>(
-        "addDirectory",
-        { path: trimmed },
+        "saveTemplates",
+        { revision: value.revision, templates: nextTemplates },
         signal
       )
       if (!signal.aborted) {
         applyStatus(next)
-        setDirPathInput("")
-        setAddDirOpen(false)
-        notifyToast("项目目录已登记", { tone: "success" })
+        setTemplateDialogOpen(false)
+        setDeleteTarget(null)
+        notifyToast(feedback, { tone: "success" })
       }
     })
   }
 
-  const pickDirectory = () => {
-    void run(async (signal) => {
-      const res = await invoke<AgentsChooseDirectoryResult>(
-        "chooseDirectory",
-        {},
-        signal
-      )
-      if (!signal.aborted) {
-        applyStatus(res.status)
-        if (!res.cancelled) {
-          setAddDirOpen(false)
-          notifyToast("项目目录已登记", { tone: "success" })
-        }
-      }
-    })
+  const openAddTemplate = () => {
+    setEditingTemplateId(null)
+    setTemplateName("")
+    setTemplateSnippetIds([])
+    setTemplateDialogOpen(true)
   }
 
-  const removeCustomDirectory = (project: AgentsProjectSummary) => {
+  const openEditTemplate = (tpl: AgentsTemplate) => {
+    setEditingTemplateId(tpl.id)
+    setTemplateName(tpl.name)
+    setTemplateSnippetIds(tpl.snippetIds)
+    setTemplateDialogOpen(true)
+  }
+
+  const submitTemplate = () => {
     if (!value) return
-    void run(async (signal) => {
-      const next = await invoke<AgentsMdStatus>(
-        "removeDirectory",
-        { revision: value.revision, id: project.id },
-        signal
+    const trimmedName = templateName.trim()
+    if (!trimmedName) return
+    if (editingTemplateId) {
+      const next = value.templates.map((item) =>
+        item.id === editingTemplateId
+          ? { ...item, name: trimmedName, snippetIds: templateSnippetIds }
+          : item
       )
-      if (!signal.aborted) {
-        applyStatus(next)
-        notifyToast(`已移除「${project.name}」`, { tone: "success" })
-      }
-    })
+      persistTemplates(next, "模板已更新")
+    } else {
+      const next: AgentsTemplate[] = [
+        ...value.templates,
+        {
+          id: createId(),
+          name: trimmedName,
+          snippetIds: templateSnippetIds,
+        },
+      ]
+      persistTemplates(next, "模板已创建")
+    }
   }
 
-  const openInspect = (project: AgentsProjectSummary) => {
-    const controller = lifetime.current
-    if (!controller || controller.signal.aborted) return
-    setInspectProject(project)
-    setInspectDetail(null)
-    setInspectError("")
-    setInspectTab(project.status === "different" ? "diff" : "full")
-    setInspectLoading(true)
-    void invoke<AgentsProjectDetail>(
-      "readProject",
-      { path: project.path },
-      controller.signal
+  const confirmDelete = () => {
+    if (!value || !deleteTarget) return
+    if (deleteTarget.kind === "template") {
+      const next = value.templates.filter(
+        (item) => item.id !== deleteTarget.template.id
+      )
+      persistTemplates(next, `已删除模板「${deleteTarget.template.name}」`)
+      return
+    }
+    const next = value.snippets.filter(
+      (item) => item.id !== deleteTarget.snippet.id
     )
-      .then((detail) => {
-        if (!controller.signal.aborted) {
-          setInspectDetail(detail)
-          setInspectTab(detail.status === "different" ? "diff" : "full")
-        }
-      })
-      .catch((reason) => {
-        if (!controller.signal.aborted) setInspectError(errorMessage(reason))
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setInspectLoading(false)
-      })
+    persistSnippets(next, `已删除片段「${deleteTarget.snippet.name}」`)
   }
 
-  const adoptAsBase = (content: string) => {
-    if (!value) return
-    void run(async (signal) => {
-      const next = await invoke<AgentsMdStatus>(
-        "saveBase",
-        { revision: value.revision, baseContent: content },
-        signal
-      )
-      if (!signal.aborted) {
-        applyStatus(next)
-        setInspectProject(null)
-        notifyToast("已设为统一正文", { tone: "success" })
-      }
-    })
-  }
-
-  const openReplace = (targets: AgentsProjectSummary[]) => {
-    if (!value || targets.length === 0) return
+  const openSync = (paths: string[], templateId?: string) => {
+    if (!value || paths.length === 0) return
     const revision = value.revision
     void run(async (signal) => {
       const next = await invoke<AgentsReplacePreview>(
-        "previewReplace",
+        "previewSync",
         {
           revision,
-          paths: targets.map((item) => item.path),
+          paths,
+          ...(templateId ? { templateId } : {}),
         },
         signal
       )
-      if (!signal.aborted) setReplacePreview({ ...next, revision })
+      if (!signal.aborted) {
+        setApplyTemplateTarget(null)
+        setBatchApplyDialogOpen(false)
+        setSyncPreview({ ...next, revision })
+      }
     })
   }
 
-  const executeReplace = () => {
-    if (!replacePreview) return
-    const { publicationId, revision, targets } = replacePreview
+  const executeSync = () => {
+    if (!syncPreview) return
+    const { publicationId, revision, targets } = syncPreview
     void run(async (signal) => {
       profileLocalStorage.setItem(LAST_PUBLICATION, publicationId)
       setLastPublication(publicationId)
@@ -533,14 +712,14 @@ export function Page() {
         result = known
       }
       if (signal.aborted) return
-      setReplacePreview(null)
+      setSyncPreview(null)
       setInspectProject(null)
       setSelectedPaths([])
       const written = result.results.filter(
         ({ outcome }) => outcome === "created" || outcome === "replaced"
       ).length
       if (written === result.results.length) {
-        notifyToast(`已发布 ${written} 个项目的 AGENTS.md`, { tone: "success" })
+        notifyToast(`已更新 ${written} 个项目的 AGENTS.md`, { tone: "success" })
       } else {
         setPublicationResult(result)
       }
@@ -548,8 +727,9 @@ export function Page() {
         const next = await invoke<AgentsMdStatus>("status", {}, signal)
         if (!signal.aborted) applyStatus(next)
       } catch (reason) {
-        if (!signal.aborted)
-          setError(`发布结果已记录，项目列表刷新失败。${errorMessage(reason)}`)
+        if (!signal.aborted) {
+          setError(`发布结果已记录，列表刷新失败。${errorMessage(reason)}`)
+        }
       }
     })
   }
@@ -565,20 +745,83 @@ export function Page() {
     })
   }
 
-  const copyPreview = async () => {
-    if (!value?.composedContent) return
-    await navigator.clipboard.writeText(value.composedContent)
+  const openInspect = (project: AgentsProjectSummary) => {
+    const controller = lifetime.current
+    if (!controller || controller.signal.aborted) return
+    setInspectProject(project)
+    setInspectDetail(null)
+    setInspectError("")
+    setInspectTab(
+      project.status === "outdated" || project.status === "drifted"
+        ? "diff"
+        : "full"
+    )
+    setInspectLoading(true)
+    void invoke<AgentsProjectDetail>(
+      "readProject",
+      { path: project.path },
+      controller.signal
+    )
+      .then((detail) => {
+        if (!controller.signal.aborted) {
+          setInspectDetail(detail)
+          setInspectTab(detail.diff ? "diff" : "full")
+        }
+      })
+      .catch((reason) => {
+        if (!controller.signal.aborted) setInspectError(errorMessage(reason))
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setInspectLoading(false)
+      })
+  }
+
+  const copyText = async (text: string) => {
+    if (!text) return
+    await navigator.clipboard.writeText(text)
     setCopiedPreview(true)
     notifyToast("已复制到剪贴板", { tone: "success" })
     window.setTimeout(() => setCopiedPreview(false), 1600)
   }
 
+  const displayPreviewSnippet = useRetainedValue(previewSnippet)
+  const displayPreviewTemplate = useRetainedValue(previewTemplate)
+  const displayApplyTemplate = useRetainedValue(applyTemplateTarget)
+  const displayInspectProject = useRetainedValue(inspectProject)
+  const displaySyncPreview = useRetainedValue(syncPreview)
+  const displayDeleteTarget = useRetainedValue(deleteTarget)
+  const displayPublicationResult = useRetainedValue(publicationResult)
+
+  const previewTemplateText = useMemo(
+    () =>
+      displayPreviewTemplate && value
+        ? renderTemplateText(value.snippets, displayPreviewTemplate.snippetIds)
+        : "",
+    [displayPreviewTemplate, value]
+  )
+
   return (
-    <div className="flex min-w-0 flex-col gap-4" aria-label="AGENTS.md 管理">
-      {error && !replacePreview && (
+    <div
+      className="flex min-w-0 flex-col gap-4"
+      data-agents-md-page=""
+      aria-label="AGENTS.md 管理"
+    >
+      {error && !syncPreview && (
         <Alert>
           <AlertTitle>操作未完成</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+            <span>{error}</span>
+            {!value && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={pending}
+                onClick={() => refresh()}
+              >
+                重新读取
+              </Button>
+            )}
+          </AlertDescription>
         </Alert>
       )}
 
@@ -587,628 +830,790 @@ export function Page() {
           className="flex flex-col gap-4"
           aria-label="正在读取 AGENTS.md 状态"
         >
-          <Skeleton className="h-32 w-full rounded-xl" />
-          <Skeleton className="h-64 w-full rounded-xl" />
+          {!error && (
+            <>
+              <Skeleton className="h-8 w-56 rounded-lg" />
+              <Skeleton className="h-56 w-full rounded-xl" />
+            </>
+          )}
         </div>
       ) : (
-        <>
-          {/* 卡片一：统一 AGENTS.md */}
-          <section
-            className="flex flex-col gap-4 rounded-xl border bg-card p-4"
-            aria-label="统一 AGENTS.md"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  aria-hidden="true"
-                  className={
-                    hasComposedContent
-                      ? "size-2 rounded-full bg-emerald-500"
-                      : "size-2 rounded-full bg-muted-foreground/40"
-                  }
-                />
-                <span className="text-sm font-medium">统一 AGENTS.md</span>
-                <span className="text-xs text-muted-foreground">
-                  {hasComposedContent
-                    ? `${value.composedContent.trimEnd().split("\n").length} 行`
-                    : "未配置"}
-                  {value.snippets.length > 0
-                    ? ` · 附加说明 ${enabledSnippetCount}/${value.snippets.length} 开启`
-                    : ""}
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="outline"
-                  className="h-8 text-xs"
-                  disabled={pending}
-                  onClick={openBaseEditor}
-                >
-                  <FilePenLine className="size-3.5" />
-                  编辑正文
-                </Button>
-                <Button
-                  variant="outline"
-                  className="h-8 text-xs"
-                  disabled={pending || !hasComposedContent}
-                  onClick={() => setPreviewOpen(true)}
-                >
-                  <Eye className="size-3.5" />
-                  预览最终内容
-                </Button>
-                <Button
-                  className="h-8 text-xs"
-                  disabled={
-                    pending ||
-                    !hasComposedContent ||
-                    updatableProjects.length === 0
-                  }
-                  onClick={() => openReplace(updatableProjects)}
-                >
-                  <Replace className="size-3.5" />
-                  全部替换
-                  {updatableProjects.length > 0
-                    ? ` (${updatableProjects.length})`
-                    : ""}
-                </Button>
-                {lastPublication && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={pending}
-                    onClick={showLastPublication}
-                  >
-                    上次发布结果
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2 border-t pt-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-muted-foreground">
-                  附加说明
-                </span>
-                <Button
-                  variant="ghost"
-                  className="h-7 px-2 text-xs"
-                  disabled={pending}
-                  onClick={openAddSnippet}
-                >
-                  <Plus className="size-3.5" />
-                  添加说明
-                </Button>
-              </div>
-
-              {value.snippets.length === 0 ? (
-                <div className="flex items-center justify-between rounded-lg border border-dashed px-3 py-2.5 text-xs text-muted-foreground">
-                  <span>
-                    可添加插件或工具使用说明，开启后自动追加到基础正文末尾。
-                  </span>
-                </div>
-              ) : (
-                <ul className="divide-y rounded-lg border">
-                  {value.snippets.map((snippet) => (
-                    <li
-                      key={snippet.id}
-                      className="flex items-center justify-between gap-3 px-3 py-2"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-medium text-foreground">
-                          {snippet.name}
-                        </div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-7 text-muted-foreground hover:text-foreground"
-                          aria-label={`编辑 ${snippet.name}`}
-                          disabled={pending}
-                          onClick={() => openEditSnippet(snippet)}
-                        >
-                          <Pencil className="size-3.5" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-7 text-muted-foreground hover:text-destructive"
-                          aria-label={`删除 ${snippet.name}`}
-                          disabled={pending}
-                          onClick={() => deleteSnippet(snippet)}
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                        <Switch
-                          aria-label={`启用 ${snippet.name}`}
-                          checked={snippet.enabled}
-                          disabled={pending}
-                          onCheckedChange={(checked) =>
-                            toggleSnippet(snippet, checked)
-                          }
-                        />
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </section>
-
-          {/* 卡片二：项目列表 */}
-          <section
-            className="flex flex-col gap-3 rounded-xl border bg-card p-4"
-            aria-label="项目 AGENTS.md 列表"
-          >
-            {selectedPaths.length > 0 ? (
-              <div className="flex h-8 flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-foreground">
-                  已选 {selectedPaths.length} 个项目
-                </span>
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="outline"
-                    className="h-8 text-xs"
-                    disabled={pending}
-                    onClick={() => setSelectedPaths([])}
-                  >
-                    取消选择
-                  </Button>
-                  <Button
-                    className="h-8 text-xs"
-                    disabled={pending || !hasComposedContent}
-                    onClick={() =>
-                      openReplace(
-                        value.projects.filter((item) =>
-                          selectedSet.has(item.path)
-                        )
-                      )
-                    }
-                  >
-                    <Replace className="size-3.5" />
-                    批量替换 ({selectedPaths.length})
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative min-w-[180px] flex-1">
-                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    value={query}
-                    onChange={(event) => {
-                      setQuery(event.target.value)
-                      setPage(1)
-                    }}
-                    placeholder="搜索项目名称或路径…"
-                    className="h-8 pr-7 pl-8 text-xs"
+        <Tabs
+          value={activeTab}
+          onValueChange={(next) =>
+            setActiveTab(next as "templates" | "snippets" | "projects")
+          }
+          className="flex min-w-0 flex-col gap-4"
+        >
+          {/* 顶栏：整行 32px 等高，左右与内容容器齐平 */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <TabsList>
+              <TabsTrigger value="templates" className="px-3 text-xs">
+                模板库
+              </TabsTrigger>
+              <TabsTrigger value="snippets" className="px-3 text-xs">
+                片段库
+              </TabsTrigger>
+              <TabsTrigger value="projects" className="gap-1.5 px-3 text-xs">
+                <span>项目同步</span>
+                {attentionProjectCount > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 rounded-full bg-amber-500"
                   />
-                  {query && (
-                    <ButtonPrimitive
-                      type="button"
-                      aria-label="清空搜索"
-                      className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                      onClick={() => {
-                        setQuery("")
-                        setPage(1)
-                      }}
-                    >
-                      <X className="size-3.5" />
-                    </ButtonPrimitive>
-                  )}
-                </div>
+                )}
+              </TabsTrigger>
+            </TabsList>
 
-                <Select
-                  value={statusFilter}
-                  onValueChange={(next) => {
-                    setStatusFilter(next as "all" | AgentsProjectStatus)
-                    setPage(1)
-                  }}
-                >
-                  <SelectTrigger
-                    aria-label="按状态筛选"
-                    className="h-8 w-[112px] text-xs"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent align="start">
-                    <SelectItem value="all">全部状态</SelectItem>
-                    <SelectItem value="different">不一致</SelectItem>
-                    <SelectItem value="missing">缺失</SelectItem>
-                    <SelectItem value="synced">一致</SelectItem>
-                    <SelectItem value="unavailable">不可访问</SelectItem>
-                  </SelectContent>
-                </Select>
-
+            <div className="flex items-center gap-2">
+              {activeTab === "templates" && (
+                <Button disabled={pending} onClick={openAddTemplate}>
+                  <Plus className="size-4" />
+                  新建模板
+                </Button>
+              )}
+              {activeTab === "snippets" && (
+                <Button disabled={pending} onClick={openAddSnippet}>
+                  <Plus className="size-4" />
+                  新建片段
+                </Button>
+              )}
+              {activeTab === "projects" && lastPublication && (
                 <Button
                   variant="outline"
-                  className="h-8 text-xs"
                   disabled={pending}
-                  onClick={() => setAddDirOpen(true)}
+                  onClick={showLastPublication}
                 >
-                  <FolderPlus className="size-3.5" />
-                  添加目录
+                  发布结果
                 </Button>
+              )}
+              {activeTab === "projects" && outdatedProjects.length > 0 && (
                 <Button
-                  variant="outline"
-                  className="h-8 text-xs"
                   disabled={pending}
-                  onClick={() => refresh()}
+                  onClick={() =>
+                    openSync(outdatedProjects.map((item) => item.path))
+                  }
                 >
-                  <RefreshCw className="size-3.5" />
-                  刷新
+                  <RefreshCw className="size-4" />
+                  同步待更新
                 </Button>
-              </div>
-            )}
+              )}
+              <Button
+                variant="outline"
+                size="icon"
+                aria-label="刷新状态"
+                title="刷新状态"
+                disabled={pending}
+                onClick={() => refresh()}
+              >
+                <RefreshCw
+                  className={pending ? "size-4 animate-spin" : "size-4"}
+                />
+              </Button>
+            </div>
+          </div>
 
-            {value.projects.length === 0 ? (
-              <Empty className="border py-8">
-                <EmptyHeader>
-                  <EmptyTitle>还没有已登记的项目目录</EmptyTitle>
-                  <EmptyDescription>
-                    在 Moon
-                    中选择工作目录后会自动出现在这里，也可以手动添加本地目录。
-                  </EmptyDescription>
-                </EmptyHeader>
-                <EmptyContent>
-                  <Button
-                    variant="outline"
-                    className="h-8 text-xs"
-                    onClick={() => setAddDirOpen(true)}
-                  >
-                    <FolderPlus className="size-3.5" />
-                    添加目录
-                  </Button>
-                </EmptyContent>
-              </Empty>
-            ) : filteredProjects.length === 0 ? (
-              <Empty className="border py-8">
-                <EmptyHeader>
-                  <EmptyTitle>没有匹配的项目</EmptyTitle>
-                  <EmptyDescription>
-                    调整搜索关键词或状态筛选条件。
-                  </EmptyDescription>
-                </EmptyHeader>
-                <EmptyContent>
-                  <Button
-                    variant="outline"
-                    className="h-8 text-xs"
-                    onClick={() => {
-                      setQuery("")
-                      setStatusFilter("all")
-                      setPage(1)
-                    }}
-                  >
-                    重置筛选
-                  </Button>
-                </EmptyContent>
-              </Empty>
-            ) : (
-              <>
-                <div className="overflow-hidden rounded-lg border">
-                  <Table className="table-fixed">
-                    <TableHeader className="bg-muted/50">
-                      <TableRow className="hover:bg-transparent">
-                        <TableHead className="h-9 w-[40px] px-3 text-center">
-                          <Checkbox
-                            aria-label="全选当前页"
-                            checked={allOnPageSelected}
-                            disabled={selectableOnPage.length === 0}
-                            onCheckedChange={(checked) =>
-                              toggleSelectPage(checked === true)
-                            }
-                          />
-                        </TableHead>
-                        <TableHead className="h-9 px-3 text-left text-xs font-semibold text-muted-foreground">
-                          项目
-                        </TableHead>
-                        <TableHead className="h-9 w-[96px] px-3 text-left text-xs font-semibold text-muted-foreground">
-                          状态
-                        </TableHead>
-                        <TableHead className="h-9 w-[148px] px-3 pr-4 text-right text-xs font-semibold text-muted-foreground">
-                          操作
-                        </TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {pagedProjects.map((project) => {
-                        const meta = STATUS_META[project.status]
-                        const selectable = project.status !== "unavailable"
-                        const checked = selectedSet.has(project.path)
-                        return (
-                          <TableRow key={project.path}>
-                            <TableCell
-                              className="px-3 py-2.5 text-center"
-                              onClick={(event) => event.stopPropagation()}
+          {/* Tab 1：模板库 */}
+          <TabsContent value="templates" className="m-0">
+            <section className="@container" aria-label="模板库">
+              {value.templates.length === 0 ? (
+                <Empty className="border bg-card py-10">
+                  <EmptyHeader>
+                    <EmptyTitle>还没有模板</EmptyTitle>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    {value.snippets.length === 0 ? (
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          setActiveTab("snippets")
+                          openAddSnippet()
+                        }}
+                      >
+                        <Plus className="size-4" />
+                        先新建片段
+                      </Button>
+                    ) : (
+                      <Button onClick={openAddTemplate}>
+                        <Plus className="size-4" />
+                        新建模板
+                      </Button>
+                    )}
+                  </EmptyContent>
+                </Empty>
+              ) : (
+                <ul className="flex flex-col gap-3">
+                  {value.templates.map((tpl) => {
+                    const boundCount = templateProjectCount.get(tpl.id) ?? 0
+                    return (
+                      <li
+                        key={tpl.id}
+                        className="overflow-hidden rounded-xl border bg-card"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3">
+                          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                            <h3 className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">
+                              {tpl.name}
+                            </h3>
+                            {boundCount > 0 && (
+                              <span className="text-xs text-muted-foreground tabular-nums">
+                                {boundCount} 个项目使用
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={pending || tpl.snippetIds.length === 0}
+                              onClick={() => setPreviewTemplate(tpl)}
                             >
-                              <Checkbox
-                                aria-label={`选择 ${project.name}`}
-                                checked={checked}
-                                disabled={!selectable}
-                                onCheckedChange={(state) =>
-                                  toggleSelectRow(project.path, state === true)
-                                }
-                              />
-                            </TableCell>
-                            <TableCell className="px-3 py-2.5 text-left">
-                              <div className="min-w-0">
-                                <div
-                                  title={project.name}
-                                  className="truncate text-xs font-medium text-foreground"
-                                >
-                                  {project.name}
-                                </div>
-                                <div
-                                  title={project.path}
-                                  className="truncate font-mono text-[11px] text-muted-foreground"
-                                >
-                                  {project.path}
-                                </div>
-                              </div>
-                            </TableCell>
-                            <TableCell className="px-3 py-2.5 text-left">
-                              <div
-                                title={project.unavailableReason || undefined}
-                                className="inline-flex items-center gap-1.5 text-xs text-foreground"
-                              >
-                                <span
-                                  aria-hidden="true"
-                                  className={`size-1.5 shrink-0 rounded-full ${meta.dotClass}`}
-                                />
-                                <span>{meta.label}</span>
-                              </div>
-                            </TableCell>
-                            <TableCell className="px-3 py-2.5 pr-4 text-right">
-                              <div className="inline-flex items-center justify-end gap-1">
-                                <Button
-                                  variant="ghost"
-                                  className="h-7 px-2 text-xs"
-                                  disabled={
-                                    pending || project.status === "unavailable"
-                                  }
-                                  onClick={() => openInspect(project)}
-                                >
-                                  {project.status === "different"
-                                    ? "对比"
-                                    : "查看"}
-                                </Button>
-                                <Button
-                                  variant="outline"
-                                  className="h-7 px-2 text-xs"
-                                  disabled={
-                                    pending ||
-                                    !hasComposedContent ||
-                                    project.status === "unavailable" ||
-                                    project.status === "synced"
-                                  }
-                                  onClick={() => openReplace([project])}
-                                >
-                                  替换
-                                </Button>
-                                {project.source === "custom" && (
+                              预览
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={
+                                pending ||
+                                tpl.snippetIds.length === 0 ||
+                                availableProjects.length === 0
+                              }
+                              onClick={() => {
+                                setApplyTemplateTarget(tpl)
+                                setApplyProjectPaths([])
+                              }}
+                            >
+                              应用
+                            </Button>
+                            <DropdownMenu>
+                              <DropdownMenuTrigger
+                                render={
                                   <Button
                                     variant="ghost"
-                                    size="icon"
-                                    className="size-7 text-muted-foreground hover:text-destructive"
-                                    aria-label={`移除 ${project.name}`}
+                                    size="icon-sm"
+                                    aria-label={`${tpl.name}的更多操作`}
+                                    title="更多操作"
                                     disabled={pending}
-                                    onClick={() =>
-                                      removeCustomDirectory(project)
-                                    }
                                   >
-                                    <Trash2 className="size-3.5" />
+                                    <MoreHorizontal className="size-4" />
                                   </Button>
-                                )}
-                              </div>
-                            </TableCell>
-                          </TableRow>
-                        )
-                      })}
-                    </TableBody>
-                  </Table>
-                </div>
+                                }
+                              />
+                              <DropdownMenuContent align="end">
+                                <DropdownMenuItem
+                                  onClick={() => openEditTemplate(tpl)}
+                                >
+                                  编辑模板
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  variant="destructive"
+                                  onClick={() =>
+                                    setDeleteTarget({
+                                      kind: "template",
+                                      template: tpl,
+                                      projectCount: boundCount,
+                                    })
+                                  }
+                                >
+                                  删除模板
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </div>
+                        </div>
 
-                <div
-                  className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-muted-foreground"
-                  aria-label="项目列表分页"
-                >
-                  <span>
-                    {hasActiveFilter
-                      ? `筛选结果 ${filteredProjects.length} 项（共 ${value.projects.length} 项）`
-                      : `共 ${value.projects.length} 项`}
+                        {tpl.snippetIds.length > 0 ? (
+                          <ol className="flex flex-wrap items-center gap-2 px-5 py-3">
+                            {tpl.snippetIds.map((id, index) => {
+                              const snippet = snippetMap.get(id)
+                              if (!snippet) {
+                                return (
+                                  <li
+                                    key={id}
+                                    className="inline-flex h-7 items-center gap-1.5 rounded-md border border-dashed px-2.5 text-xs text-muted-foreground line-through"
+                                  >
+                                    <span className="tabular-nums">
+                                      {index + 1}.
+                                    </span>
+                                    <span>已删除的片段</span>
+                                  </li>
+                                )
+                              }
+                              return (
+                                <li key={id} className="max-w-full min-w-0">
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    className="max-w-full font-normal"
+                                    onClick={() => setPreviewSnippet(snippet)}
+                                  >
+                                    <span className="text-muted-foreground tabular-nums">
+                                      {index + 1}.
+                                    </span>
+                                    <span className="truncate">
+                                      {snippet.name}
+                                    </span>
+                                  </Button>
+                                </li>
+                              )
+                            })}
+                          </ol>
+                        ) : (
+                          <div className="flex items-center justify-between gap-3 px-5 py-3 text-xs text-muted-foreground">
+                            <span>尚未添加片段</span>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={pending}
+                              onClick={() => openEditTemplate(tpl)}
+                            >
+                              添加片段
+                            </Button>
+                          </div>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </section>
+          </TabsContent>
+
+          {/* Tab 2：片段库 */}
+          <TabsContent value="snippets" className="m-0">
+            <section
+              className="flex min-w-0 flex-col gap-3"
+              aria-label="片段库"
+            >
+              {value.snippets.length === 0 ? (
+                <Empty className="border bg-card py-10">
+                  <EmptyHeader>
+                    <EmptyTitle>还没有片段</EmptyTitle>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    <Button onClick={openAddSnippet}>
+                      <Plus className="size-4" />
+                      新建片段
+                    </Button>
+                  </EmptyContent>
+                </Empty>
+              ) : (
+                <>
+                  <div className="overflow-hidden rounded-xl border bg-card">
+                    <Table className="min-w-[600px] table-fixed">
+                      <TableHeader className="bg-muted/30">
+                        <TableRow className="hover:bg-transparent">
+                          <TableHead className="w-[152px] pr-3 pl-4 text-xs text-muted-foreground">
+                            名称
+                          </TableHead>
+                          <TableHead className="px-3 text-xs text-muted-foreground">
+                            摘要
+                          </TableHead>
+                          <TableHead className="w-[124px] px-3 text-xs text-muted-foreground">
+                            引用
+                          </TableHead>
+                          <TableHead className="w-12 pr-3 pl-0">
+                            <span className="sr-only">操作</span>
+                          </TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {pagedSnippets.map((snippet) => {
+                          const tplCount =
+                            snippetUsage.templates.get(snippet.id) ?? 0
+                          const projCount =
+                            snippetUsage.projects.get(snippet.id) ?? 0
+                          const usage = [
+                            tplCount > 0 ? `${tplCount} 模板` : "",
+                            projCount > 0 ? `${projCount} 项目` : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")
+                          const summary = snippetSummary(
+                            snippet.content,
+                            snippet.name
+                          )
+                          return (
+                            <TableRow key={snippet.id}>
+                              <TableCell className="h-12 pr-3 pl-4">
+                                <TableCellText
+                                  text={snippet.name}
+                                  className="font-medium text-foreground"
+                                />
+                              </TableCell>
+                              <TableCell className="h-12 px-3">
+                                <TableCellText
+                                  text={summary || "—"}
+                                  className="text-xs text-muted-foreground"
+                                />
+                              </TableCell>
+                              <TableCell className="h-12 px-3">
+                                <span className="block truncate text-xs text-muted-foreground tabular-nums">
+                                  {usage || "—"}
+                                </span>
+                              </TableCell>
+                              <TableCell className="h-12 pr-3 pl-0">
+                                <div className="flex items-center justify-end">
+                                  <DropdownMenu>
+                                    <DropdownMenuTrigger
+                                      render={
+                                        <Button
+                                          variant="ghost"
+                                          size="icon-sm"
+                                          aria-label={`${snippet.name}的操作`}
+                                          disabled={pending}
+                                        >
+                                          <MoreHorizontal className="size-4" />
+                                        </Button>
+                                      }
+                                    />
+                                    <DropdownMenuContent align="end">
+                                      <DropdownMenuItem
+                                        onClick={() =>
+                                          setPreviewSnippet(snippet)
+                                        }
+                                      >
+                                        查看
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem
+                                        onClick={() => openEditSnippet(snippet)}
+                                      >
+                                        编辑
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem
+                                        disabled={!snippet.content.trim()}
+                                        onClick={() =>
+                                          void copyText(snippet.content)
+                                        }
+                                      >
+                                        复制正文
+                                      </DropdownMenuItem>
+                                      <DropdownMenuSeparator />
+                                      <DropdownMenuItem
+                                        variant="destructive"
+                                        onClick={() =>
+                                          setDeleteTarget({
+                                            kind: "snippet",
+                                            snippet,
+                                            templateCount: tplCount,
+                                            projectCount: projCount,
+                                          })
+                                        }
+                                      >
+                                        删除片段
+                                      </DropdownMenuItem>
+                                    </DropdownMenuContent>
+                                  </DropdownMenu>
+                                </div>
+                              </TableCell>
+                            </TableRow>
+                          )
+                        })}
+                      </TableBody>
+                    </Table>
+                  </div>
+
+                  <DataTablePagination
+                    summary={`共 ${value.snippets.length} 个片段`}
+                    page={currentSnippetPage}
+                    totalPages={snippetTotalPages}
+                    pageSize={snippetPageSize}
+                    onPageChange={setSnippetPage}
+                    onPageSizeChange={setSnippetPageSize}
+                    label="片段列表分页"
+                  />
+                </>
+              )}
+            </section>
+          </TabsContent>
+
+          {/* Tab 3：项目同步 */}
+          <TabsContent value="projects" className="m-0">
+            <section
+              className="@container flex min-w-0 flex-col gap-3"
+              aria-label="项目 AGENTS.md 列表"
+            >
+              {selectedPaths.length > 0 ? (
+                <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-foreground tabular-nums">
+                    已选 {selectedPaths.length} 个项目
                   </span>
-                  <div className="flex items-center gap-3">
-                    <div className="flex items-center gap-1.5">
-                      <span>每页</span>
-                      <Select
-                        value={String(pageSize)}
-                        onValueChange={(next) => {
-                          setPageSize(Number(next))
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="ghost"
+                      disabled={pending}
+                      onClick={() => setSelectedPaths([])}
+                    >
+                      取消选择
+                    </Button>
+                    <Button
+                      variant="outline"
+                      disabled={pending || value.templates.length === 0}
+                      onClick={() => {
+                        setBatchTemplateId(value.templates[0]?.id ?? "")
+                        setBatchApplyDialogOpen(true)
+                      }}
+                    >
+                      应用模板
+                    </Button>
+                    <Button
+                      disabled={
+                        pending ||
+                        !value.projects.some(
+                          (item) =>
+                            selectedSet.has(item.path) && canPreviewSync(item)
+                        )
+                      }
+                      onClick={() =>
+                        openSync(
+                          value.projects
+                            .filter(
+                              (item) =>
+                                selectedSet.has(item.path) &&
+                                canPreviewSync(item)
+                            )
+                            .map((item) => item.path)
+                        )
+                      }
+                    >
+                      同步所选
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative min-w-[180px] flex-1">
+                    <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={query}
+                      onChange={(event) => {
+                        setQuery(event.target.value)
+                        setPage(1)
+                      }}
+                      placeholder="搜索项目名称、路径或模板"
+                      variant="compact"
+                      className="pr-8 pl-8"
+                    />
+                    {query && (
+                      <ButtonPrimitive
+                        type="button"
+                        aria-label="清空搜索"
+                        className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                        onClick={() => {
+                          setQuery("")
                           setPage(1)
                         }}
                       >
-                        <SelectTrigger
-                          aria-label="每页显示条数"
-                          className="h-7 w-[68px] text-xs"
-                        >
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent align="end">
-                          <SelectItem value="10" className="text-xs">
-                            10
-                          </SelectItem>
-                          <SelectItem value="20" className="text-xs">
-                            20
-                          </SelectItem>
-                          <SelectItem value="50" className="text-xs">
-                            50
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <span className="tabular-nums">
-                      第 {currentPage} / {totalPages} 页
-                    </span>
-                    <div className="flex items-center gap-1">
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        className="size-7"
-                        aria-label="第一页"
-                        disabled={currentPage <= 1}
-                        onClick={() => setPage(1)}
-                      >
-                        <ChevronsLeft className="size-3.5" />
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        className="size-7"
-                        aria-label="上一页"
-                        disabled={currentPage <= 1}
-                        onClick={() => setPage((p) => Math.max(1, p - 1))}
-                      >
-                        <ChevronLeft className="size-3.5" />
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        className="size-7"
-                        aria-label="下一页"
-                        disabled={currentPage >= totalPages}
-                        onClick={() =>
-                          setPage((p) => Math.min(totalPages, p + 1))
-                        }
-                      >
-                        <ChevronRight className="size-3.5" />
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        className="size-7"
-                        aria-label="最后一页"
-                        disabled={currentPage >= totalPages}
-                        onClick={() => setPage(totalPages)}
-                      >
-                        <ChevronsRight className="size-3.5" />
-                      </Button>
-                    </div>
+                        <X className="size-3.5" />
+                      </ButtonPrimitive>
+                    )}
                   </div>
+
+                  <Select
+                    value={statusFilter}
+                    onValueChange={(next) => {
+                      setStatusFilter(next as "all" | AgentsProjectStatus)
+                      setPage(1)
+                    }}
+                  >
+                    <SelectTrigger
+                      aria-label="按状态筛选"
+                      className="w-[116px]"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent align="start">
+                      <SelectItem value="all">全部状态</SelectItem>
+                      <SelectItem value="outdated">有更新</SelectItem>
+                      <SelectItem value="drifted">已偏离</SelectItem>
+                      <SelectItem value="synced">已同步</SelectItem>
+                      <SelectItem value="unbound">未绑定</SelectItem>
+                      <SelectItem value="missing">缺失</SelectItem>
+                      <SelectItem value="unavailable">不可访问</SelectItem>
+                    </SelectContent>
+                  </Select>
+
+                  {openPlugin && (
+                    <Button
+                      variant="outline"
+                      onClick={() => openPlugin("project-manager")}
+                    >
+                      <ExternalLink className="size-4" />
+                      管理项目目录
+                    </Button>
+                  )}
                 </div>
-              </>
-            )}
-          </section>
-        </>
+              )}
+
+              {value.projects.length === 0 ? (
+                <Empty className="border bg-card py-10">
+                  <EmptyHeader>
+                    <EmptyTitle>尚未登记项目目录</EmptyTitle>
+                  </EmptyHeader>
+                  {openPlugin && (
+                    <EmptyContent>
+                      <Button
+                        variant="outline"
+                        onClick={() => openPlugin("project-manager")}
+                      >
+                        <ExternalLink className="size-4" />
+                        前往项目管理
+                      </Button>
+                    </EmptyContent>
+                  )}
+                </Empty>
+              ) : filteredProjects.length === 0 ? (
+                <Empty className="border bg-card py-10">
+                  <EmptyHeader>
+                    <EmptyTitle>没有匹配的项目</EmptyTitle>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        setQuery("")
+                        setStatusFilter("all")
+                        setPage(1)
+                      }}
+                    >
+                      重置筛选
+                    </Button>
+                  </EmptyContent>
+                </Empty>
+              ) : (
+                <>
+                  <div className="overflow-hidden rounded-xl border bg-card">
+                    <Table className="min-w-[640px] table-fixed">
+                      <TableHeader className="bg-muted/30">
+                        <TableRow className="hover:bg-transparent">
+                          <TableHead className="w-10 pl-4">
+                            <div className="flex items-center">
+                              <Checkbox
+                                aria-label="全选当前页"
+                                checked={allOnPageSelected}
+                                disabled={selectableOnPage.length === 0}
+                                onCheckedChange={(checked) =>
+                                  toggleSelectPage(checked === true)
+                                }
+                              />
+                            </div>
+                          </TableHead>
+                          <TableHead className="w-[128px] px-3 text-xs text-muted-foreground">
+                            项目
+                          </TableHead>
+                          <TableHead className="px-3 text-xs text-muted-foreground">
+                            路径
+                          </TableHead>
+                          <TableHead className="w-[88px] px-3 text-xs text-muted-foreground">
+                            状态
+                          </TableHead>
+                          <TableHead className="w-[120px] px-3 text-xs text-muted-foreground">
+                            绑定
+                          </TableHead>
+                          <TableHead className="w-12 pr-3 pl-0">
+                            <span className="sr-only">操作</span>
+                          </TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {pagedProjects.map((project) => {
+                          const meta = STATUS_META[project.status]
+                          const selectable = project.status !== "unavailable"
+                          const checked = selectedSet.has(project.path)
+                          const needsReview =
+                            project.status === "outdated" ||
+                            project.status === "drifted"
+                          const binding =
+                            project.templateName ||
+                            (project.snippetIds.length
+                              ? `${project.snippetIds.length} 个片段`
+                              : "")
+                          return (
+                            <TableRow
+                              key={project.path}
+                              data-state={checked ? "selected" : undefined}
+                            >
+                              <TableCell className="h-12 pl-4">
+                                <div className="flex items-center">
+                                  <Checkbox
+                                    aria-label={`选择 ${project.name}`}
+                                    checked={checked}
+                                    disabled={!selectable}
+                                    onCheckedChange={(state) =>
+                                      toggleSelectRow(
+                                        project.path,
+                                        state === true
+                                      )
+                                    }
+                                  />
+                                </div>
+                              </TableCell>
+                              <TableCell className="h-12 px-3">
+                                <TableCellText
+                                  text={project.name}
+                                  className="font-medium text-foreground"
+                                />
+                              </TableCell>
+                              <TableCell className="h-12 px-3">
+                                <TableCellText
+                                  text={project.path}
+                                  className="font-mono text-xs text-muted-foreground"
+                                />
+                              </TableCell>
+                              <TableCell className="h-12 px-3">
+                                <div
+                                  title={project.unavailableReason || undefined}
+                                  className="flex items-center gap-1.5 text-xs text-muted-foreground"
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className={`size-1.5 shrink-0 rounded-full ${meta.dotClass}`}
+                                  />
+                                  <span className="truncate">{meta.label}</span>
+                                </div>
+                              </TableCell>
+                              <TableCell className="h-12 px-3">
+                                <TableCellText
+                                  text={binding || "—"}
+                                  className="text-xs text-muted-foreground"
+                                />
+                              </TableCell>
+                              <TableCell className="h-12 pr-3 pl-0">
+                                <div className="flex items-center justify-end">
+                                  <DropdownMenu>
+                                    <DropdownMenuTrigger
+                                      render={
+                                        <Button
+                                          variant="ghost"
+                                          size="icon-sm"
+                                          aria-label={`${project.name}的操作`}
+                                          disabled={
+                                            pending ||
+                                            project.status === "unavailable"
+                                          }
+                                        >
+                                          <MoreHorizontal className="size-4" />
+                                        </Button>
+                                      }
+                                    />
+                                    <DropdownMenuContent align="end">
+                                      <DropdownMenuItem
+                                        onClick={() => openInspect(project)}
+                                      >
+                                        {needsReview ? "对比差异" : "查看"}
+                                      </DropdownMenuItem>
+                                      {canPreviewSync(project) && (
+                                        <DropdownMenuItem
+                                          onClick={() =>
+                                            openSync([project.path])
+                                          }
+                                        >
+                                          {project.status === "synced"
+                                            ? "重新同步"
+                                            : "同步更新"}
+                                        </DropdownMenuItem>
+                                      )}
+                                    </DropdownMenuContent>
+                                  </DropdownMenu>
+                                </div>
+                              </TableCell>
+                            </TableRow>
+                          )
+                        })}
+                      </TableBody>
+                    </Table>
+                  </div>
+
+                  <DataTablePagination
+                    summary={
+                      selectedPaths.length > 0
+                        ? `已选 ${selectedPaths.length} / 共 ${filteredProjects.length} 项`
+                        : hasActiveFilter
+                          ? `匹配 ${filteredProjects.length} / 共 ${value.projects.length} 项`
+                          : `已选 0 / 共 ${value.projects.length} 项`
+                    }
+                    page={currentPage}
+                    totalPages={totalPages}
+                    pageSize={pageSize}
+                    onPageChange={setPage}
+                    onPageSizeChange={setPageSize}
+                    label="项目列表分页"
+                  />
+                </>
+              )}
+            </section>
+          </TabsContent>
+        </Tabs>
       )}
 
-      {/* 弹窗 1：编辑统一正文 */}
-      <Dialog open={baseDialogOpen} onOpenChange={setBaseDialogOpen}>
-        <DialogContent className="flex max-h-[88dvh] flex-col gap-4 sm:max-w-[920px]">
-          <DialogHeader>
-            <DialogTitle>编辑统一 AGENTS.md 正文</DialogTitle>
-            <DialogDescription>
-              保存后将与已开启的附加说明拼接，作为各项目全量替换的目标内容。
-            </DialogDescription>
-          </DialogHeader>
-          <MarkdownEditor
-            value={baseDraft}
-            onChange={setBaseDraft}
-            ariaLabel="统一 AGENTS.md 正文编辑器"
-            placeholder="# AGENTS.md&#10;&#10;在此编写统一的 Markdown 正文…"
-            defaultMode="split"
-            minHeightClass="h-[460px]"
-          />
-          <DialogFooter>
-            <Button
-              variant="outline"
-              className="h-8 text-xs"
-              disabled={pending}
-              onClick={() => setBaseDialogOpen(false)}
-            >
-              取消
-            </Button>
-            <Button
-              className="h-8 text-xs"
-              disabled={pending}
-              onClick={saveBaseContent}
-            >
-              {pending ? "保存中…" : "保存正文"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* 弹窗 2：预览最终合成内容 */}
-      <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+      {/* 弹窗 1：查看片段 */}
+      <Dialog
+        open={Boolean(previewSnippet)}
+        onOpenChange={(open) => {
+          if (!open) setPreviewSnippet(null)
+        }}
+      >
         <DialogContent className="flex max-h-[85dvh] flex-col gap-4 sm:max-w-[680px]">
           <DialogHeader>
-            <DialogTitle>最终统一 AGENTS.md 预览</DialogTitle>
-            <DialogDescription>
-              以下内容由基础正文与已开启的附加说明实时拼接生成。
-            </DialogDescription>
+            <DialogTitle>{displayPreviewSnippet?.name}</DialogTitle>
           </DialogHeader>
-          <pre className="moon-scrollbar min-h-[240px] flex-1 overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-5 break-words whitespace-pre-wrap text-foreground select-text">
-            {value?.composedContent || ""}
-          </pre>
+          <div className="moon-scrollbar min-h-0 flex-1 overflow-auto">
+            <RuleMarkdown content={displayPreviewSnippet?.content ?? ""} />
+          </div>
           <DialogFooter>
             <Button
               variant="outline"
-              className="h-8 text-xs"
-              onClick={() => void copyPreview()}
+              disabled={!displayPreviewSnippet?.content.trim()}
+              onClick={() =>
+                displayPreviewSnippet &&
+                void copyText(displayPreviewSnippet.content)
+              }
             >
               {copiedPreview ? (
-                <Check className="size-3.5" />
+                <Check className="size-4" />
               ) : (
-                <Copy className="size-3.5" />
+                <Copy className="size-4" />
               )}
-              {copiedPreview ? "已复制" : "复制全文"}
+              {copiedPreview ? "已复制" : "复制正文"}
             </Button>
-            <Button
-              className="h-8 text-xs"
-              onClick={() => setPreviewOpen(false)}
-            >
-              关闭
-            </Button>
+            {displayPreviewSnippet && (
+              <Button
+                variant="outline"
+                disabled={pending}
+                onClick={() => openEditSnippet(displayPreviewSnippet)}
+              >
+                编辑
+              </Button>
+            )}
+            <Button onClick={() => setPreviewSnippet(null)}>关闭</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* 弹窗 3：添加 / 编辑附加说明 */}
+      {/* 弹窗 2：新建 / 编辑片段 */}
       <Dialog open={snippetDialogOpen} onOpenChange={setSnippetDialogOpen}>
         <DialogContent className="flex max-h-[88dvh] flex-col gap-4 sm:max-w-[820px]">
           <DialogHeader>
             <DialogTitle>
-              {editingSnippetId ? "编辑附加说明" : "添加附加说明"}
+              {editingSnippetId ? "编辑片段" : "新建片段"}
             </DialogTitle>
-            <DialogDescription>
-              开启开关后，这段 Markdown 会追加到基础正文末尾。
-            </DialogDescription>
           </DialogHeader>
           <div className="flex min-h-0 flex-1 flex-col gap-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="flex min-w-[220px] flex-1 flex-col gap-1.5">
-                <label
-                  htmlFor="agents-snippet-name"
-                  className="text-xs font-medium text-foreground"
-                >
-                  名称
-                </label>
-                <Input
-                  id="agents-snippet-name"
-                  value={snippetName}
-                  onChange={(event) => setSnippetName(event.target.value)}
-                  placeholder="例如：笔记工作台 MCP 使用说明"
-                  className="h-8 text-xs"
-                />
-              </div>
-              <div className="flex items-center gap-2 self-end pb-1">
-                <span className="text-xs text-muted-foreground">立即开启</span>
-                <Switch
-                  aria-label="立即开启追加"
-                  checked={snippetEnabled}
-                  onCheckedChange={setSnippetEnabled}
-                />
-              </div>
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="agents-snippet-name"
+                className="text-xs font-medium text-foreground"
+              >
+                名称
+              </label>
+              <Input
+                id="agents-snippet-name"
+                variant="compact"
+                value={snippetName}
+                onChange={(event) => setSnippetName(event.target.value)}
+                placeholder="例如：通用开发规范"
+              />
             </div>
             <div className="flex min-h-0 flex-1 flex-col gap-1.5">
               <span className="text-xs font-medium text-foreground">
@@ -1217,24 +1622,22 @@ export function Page() {
               <MarkdownEditor
                 value={snippetContent}
                 onChange={setSnippetContent}
-                ariaLabel="附加说明 Markdown 编辑器"
-                placeholder="## 工具使用说明&#10;&#10;在此编写要追加的 Markdown 段落…"
+                ariaLabel="片段 Markdown 编辑器"
+                placeholder="## 规则说明"
                 defaultMode="split"
-                minHeightClass="h-[340px]"
+                minHeightClass="h-[360px]"
               />
             </div>
           </div>
           <DialogFooter>
             <Button
               variant="outline"
-              className="h-8 text-xs"
               disabled={pending}
               onClick={() => setSnippetDialogOpen(false)}
             >
               取消
             </Button>
             <Button
-              className="h-8 text-xs"
               disabled={pending || !snippetName.trim()}
               onClick={submitSnippet}
             >
@@ -1244,59 +1647,285 @@ export function Page() {
         </DialogContent>
       </Dialog>
 
-      {/* 弹窗 4：添加项目目录 */}
-      <Dialog open={addDirOpen} onOpenChange={setAddDirOpen}>
-        <DialogContent className="flex flex-col gap-4 sm:max-w-[500px]">
+      {/* 弹窗 3：新建 / 编辑模板 */}
+      <Dialog open={templateDialogOpen} onOpenChange={setTemplateDialogOpen}>
+        <DialogContent className="flex max-h-[88dvh] flex-col gap-4 sm:max-w-[720px]">
           <DialogHeader>
-            <DialogTitle>添加项目目录</DialogTitle>
-            <DialogDescription>
-              登记本机项目根目录以检查与替换其 AGENTS.md。
-            </DialogDescription>
+            <DialogTitle>
+              {editingTemplateId ? "编辑模板" : "新建模板"}
+            </DialogTitle>
           </DialogHeader>
-          <div className="flex items-center gap-2">
-            <Input
-              value={dirPathInput}
-              onChange={(event) => setDirPathInput(event.target.value)}
-              placeholder="输入绝对目录路径，例如 H:\workspace\demo"
-              className="h-8 flex-1 font-mono text-xs"
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && dirPathInput.trim() && !pending) {
-                  submitAddDirectory()
-                }
-              }}
-            />
-            {isTauri() && (
-              <Button
-                variant="outline"
-                className="h-8 shrink-0 text-xs"
-                disabled={pending}
-                onClick={pickDirectory}
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="agents-template-name"
+                className="text-xs font-medium text-foreground"
               >
-                浏览…
-              </Button>
-            )}
+                模板名称
+              </label>
+              <Input
+                id="agents-template-name"
+                variant="compact"
+                value={templateName}
+                onChange={(event) => setTemplateName(event.target.value)}
+                placeholder="例如：Tauri 全栈项目模板"
+              />
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="flex flex-col gap-2">
+                <span className="text-xs font-medium text-foreground">
+                  可选片段
+                </span>
+                {value?.snippets.length ? (
+                  <div className="moon-scrollbar max-h-60 space-y-1 overflow-auto rounded-lg border p-2">
+                    {value.snippets.map((item) => {
+                      const checked = templateSnippetIds.includes(item.id)
+                      return (
+                        <label
+                          key={item.id}
+                          className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-muted/50"
+                        >
+                          <Checkbox
+                            checked={checked}
+                            onCheckedChange={(state) =>
+                              setTemplateSnippetIds((prev) =>
+                                state === true
+                                  ? [...prev, item.id]
+                                  : prev.filter((id) => id !== item.id)
+                              )
+                            }
+                          />
+                          <span className="truncate">{item.name}</span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
+                    片段库为空
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <span className="text-xs font-medium text-foreground">
+                  已选顺序
+                </span>
+                {templateSnippetIds.length > 0 ? (
+                  <ol className="moon-scrollbar max-h-60 divide-y overflow-auto rounded-lg border">
+                    {templateSnippetIds.map((id, index) => (
+                      <li
+                        key={id}
+                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
+                      >
+                        <span className="truncate tabular-nums">
+                          {index + 1}. {snippetMap.get(id)?.name ?? "已删除"}
+                        </span>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <Button
+                            variant="outline"
+                            size="icon-xs"
+                            aria-label="上移"
+                            disabled={index === 0}
+                            onClick={() => {
+                              const next = [...templateSnippetIds]
+                              ;[next[index - 1], next[index]] = [
+                                next[index],
+                                next[index - 1],
+                              ]
+                              setTemplateSnippetIds(next)
+                            }}
+                          >
+                            <ArrowUp className="size-3" />
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="icon-xs"
+                            aria-label="下移"
+                            disabled={index === templateSnippetIds.length - 1}
+                            onClick={() => {
+                              const next = [...templateSnippetIds]
+                              ;[next[index], next[index + 1]] = [
+                                next[index + 1],
+                                next[index],
+                              ]
+                              setTemplateSnippetIds(next)
+                            }}
+                          >
+                            <ArrowDown className="size-3" />
+                          </Button>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <div className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
+                    在左侧勾选片段
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
           <DialogFooter>
             <Button
               variant="outline"
-              className="h-8 text-xs"
               disabled={pending}
-              onClick={() => setAddDirOpen(false)}
+              onClick={() => setTemplateDialogOpen(false)}
             >
               取消
             </Button>
             <Button
-              className="h-8 text-xs"
-              disabled={pending || !dirPathInput.trim()}
-              onClick={submitAddDirectory}
+              disabled={pending || !templateName.trim()}
+              onClick={submitTemplate}
             >
-              {pending ? "登记中…" : "添加"}
+              {pending ? "保存中…" : "保存"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* 弹窗 5：查看 / 对比项目 AGENTS.md */}
+      {/* 弹窗 4：预览模板内容 */}
+      <Dialog
+        open={Boolean(previewTemplate)}
+        onOpenChange={(open) => {
+          if (!open) setPreviewTemplate(null)
+        }}
+      >
+        <DialogContent className="flex max-h-[85dvh] flex-col gap-4 sm:max-w-[680px]">
+          <DialogHeader>
+            <DialogTitle>{displayPreviewTemplate?.name}</DialogTitle>
+          </DialogHeader>
+          <div className="moon-scrollbar min-h-0 flex-1 overflow-auto">
+            <RuleMarkdown content={previewTemplateText} />
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={!previewTemplateText}
+              onClick={() => void copyText(previewTemplateText)}
+            >
+              {copiedPreview ? (
+                <Check className="size-4" />
+              ) : (
+                <Copy className="size-4" />
+              )}
+              {copiedPreview ? "已复制" : "复制全文"}
+            </Button>
+            <Button onClick={() => setPreviewTemplate(null)}>关闭</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 弹窗 5：应用模板到项目 */}
+      <Dialog
+        open={Boolean(applyTemplateTarget)}
+        onOpenChange={(open) => {
+          if (!open && !pending) setApplyTemplateTarget(null)
+        }}
+      >
+        <DialogContent className="flex max-h-[85dvh] flex-col gap-4 sm:max-w-[540px]">
+          <DialogHeader>
+            <DialogTitle>应用「{displayApplyTemplate?.name}」</DialogTitle>
+          </DialogHeader>
+          <div className="moon-scrollbar max-h-72 divide-y overflow-auto rounded-lg border">
+            {availableProjects.map((proj) => {
+              const checked = applyProjectPaths.includes(proj.path)
+              return (
+                <label
+                  key={proj.path}
+                  className="flex cursor-pointer items-center gap-3 px-3 py-2 text-xs hover:bg-muted/40"
+                >
+                  <Checkbox
+                    checked={checked}
+                    onCheckedChange={(state) =>
+                      setApplyProjectPaths((prev) =>
+                        state === true
+                          ? [...prev, proj.path]
+                          : prev.filter((item) => item !== proj.path)
+                      )
+                    }
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium text-foreground">
+                      {proj.name}
+                    </div>
+                    <div className="truncate font-mono text-xs text-muted-foreground">
+                      {proj.path}
+                    </div>
+                  </div>
+                  {proj.templateName && (
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {proj.templateName}
+                    </span>
+                  )}
+                </label>
+              )
+            })}
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={pending}
+              onClick={() => setApplyTemplateTarget(null)}
+            >
+              取消
+            </Button>
+            <Button
+              disabled={pending || applyProjectPaths.length === 0}
+              onClick={() =>
+                applyTemplateTarget &&
+                openSync(applyProjectPaths, applyTemplateTarget.id)
+              }
+            >
+              预览应用
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 弹窗 6：为已选项目批量应用模板 */}
+      <Dialog
+        open={batchApplyDialogOpen}
+        onOpenChange={(open) => {
+          if (!open && !pending) setBatchApplyDialogOpen(false)
+        }}
+      >
+        <DialogContent className="sm:max-w-[420px]">
+          <DialogHeader>
+            <DialogTitle>为 {selectedPaths.length} 个项目应用模板</DialogTitle>
+          </DialogHeader>
+          <Select value={batchTemplateId} onValueChange={setBatchTemplateId}>
+            <SelectTrigger aria-label="选择模板" className="w-full">
+              <SelectValue placeholder="选择模板" />
+            </SelectTrigger>
+            <SelectContent>
+              {value?.templates.map((tpl) => (
+                <SelectItem key={tpl.id} value={tpl.id}>
+                  {tpl.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={pending}
+              onClick={() => setBatchApplyDialogOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              disabled={pending || !batchTemplateId}
+              onClick={() => openSync(selectedPaths, batchTemplateId)}
+            >
+              预览应用
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 弹窗 7：查看 / 对比项目 AGENTS.md */}
       <Dialog
         open={Boolean(inspectProject)}
         onOpenChange={(open) => {
@@ -1305,10 +1934,7 @@ export function Page() {
       >
         <DialogContent className="flex max-h-[85dvh] flex-col gap-4 sm:max-w-[720px]">
           <DialogHeader>
-            <DialogTitle>{inspectProject?.name}</DialogTitle>
-            <DialogDescription className="truncate font-mono text-xs">
-              {inspectProject?.filePath}
-            </DialogDescription>
+            <DialogTitle>{displayInspectProject?.name}</DialogTitle>
           </DialogHeader>
 
           {inspectLoading ? (
@@ -1326,28 +1952,30 @@ export function Page() {
               <Empty className="border py-8">
                 <EmptyHeader>
                   <EmptyTitle>当前目录尚未创建 AGENTS.md</EmptyTitle>
-                  <EmptyDescription>
-                    可以直接使用当前的统一版本创建该文件。
-                  </EmptyDescription>
                 </EmptyHeader>
               </Empty>
             ) : (
               <Tabs
                 value={inspectTab}
-                onValueChange={(next) => setInspectTab(next as "diff" | "full")}
+                onValueChange={(next) =>
+                  setInspectTab(next as "diff" | "full" | "source")
+                }
                 className="flex min-h-0 flex-1 flex-col gap-3"
               >
                 <TabsList className="w-fit">
-                  {inspectDetail.status === "different" && (
-                    <TabsTrigger value="diff" className="text-xs">
-                      差异对比
+                  {inspectDetail.diff && (
+                    <TabsTrigger value="diff" className="px-3 text-xs">
+                      待同步差异
                     </TabsTrigger>
                   )}
-                  <TabsTrigger value="full" className="text-xs">
-                    当前全文
+                  <TabsTrigger value="full" className="px-3 text-xs">
+                    预览
+                  </TabsTrigger>
+                  <TabsTrigger value="source" className="px-3 text-xs">
+                    原文
                   </TabsTrigger>
                 </TabsList>
-                {inspectDetail.status === "different" && (
+                {inspectDetail.diff && (
                   <TabsContent
                     value="diff"
                     className="moon-scrollbar min-h-0 flex-1 overflow-auto"
@@ -1359,6 +1987,12 @@ export function Page() {
                   value="full"
                   className="moon-scrollbar min-h-0 flex-1 overflow-auto"
                 >
+                  <RuleMarkdown content={inspectDetail.content} />
+                </TabsContent>
+                <TabsContent
+                  value="source"
+                  className="moon-scrollbar min-h-0 flex-1 overflow-auto"
+                >
                   <pre className="rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-5 break-words whitespace-pre-wrap text-foreground select-text">
                     {inspectDetail.content}
                   </pre>
@@ -1367,72 +2001,48 @@ export function Page() {
             )
           ) : null}
 
-          <DialogFooter className="flex flex-wrap items-center justify-between gap-2 sm:justify-between">
-            <div>
-              {inspectDetail?.exists && (
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setInspectProject(null)}>
+              关闭
+            </Button>
+            {displayInspectProject &&
+              canPreviewSync(inspectDetail ?? displayInspectProject) && (
                 <Button
-                  variant="outline"
-                  className="h-8 text-xs"
                   disabled={pending}
-                  onClick={() => adoptAsBase(inspectDetail.content)}
+                  onClick={() => openSync([displayInspectProject.path])}
                 >
-                  设为统一正文
+                  同步更新
                 </Button>
               )}
-            </div>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                className="h-8 text-xs"
-                onClick={() => setInspectProject(null)}
-              >
-                关闭
-              </Button>
-              {inspectProject &&
-                inspectDetail &&
-                inspectDetail.status !== "synced" && (
-                  <Button
-                    className="h-8 text-xs"
-                    disabled={pending || !hasComposedContent}
-                    onClick={() => openReplace([inspectProject])}
-                  >
-                    <Replace className="size-3.5" />
-                    替换为统一版本
-                  </Button>
-                )}
-            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* 弹窗 6：全量替换确认 */}
+      {/* 弹窗 8：同步 / 应用确认 */}
       <AlertDialog
-        open={Boolean(replacePreview)}
+        open={Boolean(syncPreview)}
         onOpenChange={(open) => {
           if (!open && !pending) {
-            setReplacePreview(null)
+            setSyncPreview(null)
             setError("")
           }
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent aria-describedby={undefined}>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              确认全量替换 {replacePreview?.targets.length || 0} 个项目的
-              AGENTS.md？
+              确认更新 {displaySyncPreview?.targets.length || 0} 个项目的
+              AGENTS.md
             </AlertDialogTitle>
-            <AlertDialogDescription>
-              将发布预览时的统一内容。预览后发生变化的目标会跳过。
-            </AlertDialogDescription>
           </AlertDialogHeader>
           {error && (
             <Alert>
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-          {replacePreview && (
+          {displaySyncPreview && (
             <ul className="moon-scrollbar max-h-48 divide-y overflow-auto rounded-lg border text-xs">
-              {replacePreview.targets.map((item) => (
+              {displaySyncPreview.targets.map((item) => (
                 <li
                   key={item.path}
                   className="flex items-center justify-between gap-3 px-3 py-2"
@@ -1441,16 +2051,12 @@ export function Page() {
                     <div className="truncate font-medium text-foreground">
                       {item.name}
                     </div>
-                    <div className="truncate font-mono text-[11px] text-muted-foreground">
+                    <div className="truncate font-mono text-xs text-muted-foreground">
                       {item.path}
                     </div>
                   </div>
-                  <span className="shrink-0 text-[11px] text-muted-foreground">
-                    {item.composed
-                      ? "覆盖已有项目组合"
-                      : item.exists
-                        ? "覆盖"
-                        : "新建"}
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {item.actionLabel}
                   </span>
                 </li>
               ))}
@@ -1462,14 +2068,68 @@ export function Page() {
               disabled={pending}
               onClick={(event) => {
                 event.preventDefault()
-                executeReplace()
+                executeSync()
               }}
             >
-              {pending ? "替换中…" : "确认替换"}
+              {pending ? "写入中…" : "确认写入"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* 弹窗 9：删除确认 */}
+      <AlertDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open && !pending) setDeleteTarget(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {displayDeleteTarget?.kind === "template"
+                ? `删除模板「${displayDeleteTarget.template.name}」？`
+                : displayDeleteTarget?.kind === "snippet"
+                  ? `删除片段「${displayDeleteTarget.snippet.name}」？`
+                  : ""}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {displayDeleteTarget?.kind === "template"
+                ? displayDeleteTarget.projectCount > 0
+                  ? `当前有 ${displayDeleteTarget.projectCount} 个项目绑定此模板，删除后这些项目将不再关联该模板，但已有 AGENTS.md 文件不会被移除。`
+                  : "删除后无法恢复，但不会影响已写入项目的 AGENTS.md 文件。"
+                : displayDeleteTarget?.kind === "snippet"
+                  ? [
+                      displayDeleteTarget.templateCount > 0
+                        ? `将被 ${displayDeleteTarget.templateCount} 个模板移除引用`
+                        : "",
+                      displayDeleteTarget.projectCount > 0
+                        ? `${displayDeleteTarget.projectCount} 个项目当前包含此片段`
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join("；") ||
+                    "删除后无法恢复，但不会移除项目磁盘中已写入的内容。"
+                  : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={pending}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={pending}
+              onClick={(event) => {
+                event.preventDefault()
+                confirmDelete()
+              }}
+            >
+              {pending ? "删除中…" : "确认删除"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* 弹窗 10：发布结果 */}
       <Dialog
         open={Boolean(publicationResult)}
         onOpenChange={(open) => {
@@ -1478,15 +2138,10 @@ export function Page() {
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>AGENTS.md 发布结果</DialogTitle>
-            <DialogDescription>
-              {publicationResult?.state === "previewed"
-                ? "发布尚未开始。"
-                : "本次发布的每项目标结果。"}
-            </DialogDescription>
+            <DialogTitle>AGENTS.md 更新结果</DialogTitle>
           </DialogHeader>
           <ul className="moon-scrollbar max-h-[50vh] min-w-0 divide-y overflow-auto rounded-lg border text-xs">
-            {publicationResult?.results.map((item) => (
+            {displayPublicationResult?.results.map((item) => (
               <li key={item.path} className="flex flex-col gap-1 px-3 py-2">
                 <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
                   <span className="font-medium [overflow-wrap:anywhere]">
@@ -1511,5 +2166,5 @@ export default {
   id: "agents-md",
   apiVersion: 1,
   ownsConfiguration: true,
-  pages: [{ id: "manager", component: () => <Page /> }],
+  pages: [{ id: "manager", component: Page }],
 } satisfies PluginWebModule

@@ -2,13 +2,20 @@ export type AgentsSnippet = {
   id: string
   name: string
   content: string
-  enabled: boolean
   source: "manual" | "plugin"
+}
+
+export type AgentsTemplate = {
+  id: string
+  name: string
+  snippetIds: string[]
 }
 
 export type AgentsProjectStatus =
   | "synced"
-  | "different"
+  | "outdated"
+  | "drifted"
+  | "unbound"
   | "missing"
   | "unavailable"
 
@@ -22,14 +29,16 @@ export type AgentsProjectSummary = {
   updatedAt: string
   lineCount: number
   unavailableReason: string
+  templateId: string
+  templateName: string
+  snippetIds: string[]
 }
 
 export type AgentsMdStatus = {
   revision: number
-  baseContent: string
-  composedContent: string
   updatedAt: string
   snippets: AgentsSnippet[]
+  templates: AgentsTemplate[]
   projects: AgentsProjectSummary[]
 }
 
@@ -43,6 +52,9 @@ export type AgentsProjectDetail = {
   content: string
   updatedAt: string
   lineCount: number
+  templateId: string
+  templateName: string
+  snippetIds: string[]
   diff: string
 }
 
@@ -50,7 +62,13 @@ type AgentsReplaceTarget = { path: string; name: string }
 
 export type AgentsReplacePreview = {
   publicationId: string
-  targets: Array<AgentsReplaceTarget & { exists: boolean; composed: boolean }>
+  targets: Array<
+    AgentsReplaceTarget & {
+      exists: boolean
+      composed: boolean
+      actionLabel: string
+    }
+  >
 }
 
 export type AgentsReplaceResult = {
@@ -69,10 +87,4 @@ export type AgentsReplaceResult = {
       reason: string
     }
   >
-}
-
-export type AgentsChooseDirectoryResult = {
-  cancelled: boolean
-  addedPath: string
-  status: AgentsMdStatus
 }

@@ -65,6 +65,22 @@ const mcpSection = section(
     state: { const: "unverified" },
   })
 )
+const bindingSchema = object({
+  status: {
+    type: "string",
+    enum: [
+      "synced",
+      "outdated",
+      "drifted",
+      "unbound",
+      "missing",
+      "unavailable",
+    ],
+  },
+  templateId: text,
+  templateName: text,
+  snippetIds: array(id),
+})
 const entryName = { type: "string", pattern: "^[A-Za-z0-9_-]{1,128}$" }
 const change = {
   oneOf: [
@@ -115,18 +131,23 @@ const change = {
     }),
     object(
       {
-        kind: { const: "agents.append" },
+        kind: { const: "agents.compose" },
+        templateId: { type: "string", maxLength: 128 },
         snippetIds: { ...array(id), uniqueItems: true },
         resolution: text,
       },
       ["kind", "snippetIds"]
     ),
+    object({
+      kind: { const: "agents.sync" },
+    }),
   ],
 }
 export const projectManagerModule = {
   source: "backend/plugins/project-manager/host.mjs",
   storage: "projects.json、plugins/project-manager/",
-  responsibility: "按登记项目聚合实际配置并协调资源操作。",
+  responsibility:
+    "管理项目目录登记，按项目聚合 Skills、MCP 与 AGENTS.md 并消费资产库。",
 }
 export const projectManagerOperations = {
   inheritedMcp: operation(
@@ -211,10 +232,16 @@ export const projectManagerOperations = {
     "合并手动登记目录与聊天工作区。"
   ),
   chooseDirectory: operation(
-    "添加目录",
+    "通过系统目录选择器登记目录",
     object(),
     object({ cancelled: flag, path: text }),
-    "经宿主选择器登记。"
+    "经宿主选择器登记项目目录。"
+  ),
+  addDirectory: operation(
+    "按路径登记项目目录",
+    object({ path: { type: "string", minLength: 1, maxLength: 4096 } }),
+    object({ path: text }),
+    "校验绝对路径为可读目录后登记到项目清单。"
   ),
   unregister: operation(
     "取消登记",
@@ -229,25 +256,28 @@ export const projectManagerOperations = {
       revision: uuid,
       skills: skillSection,
       mcp: mcpSection,
-      agents: object({ content: text, exists: flag, error: text }),
+      agents: object(
+        {
+          content: text,
+          exists: flag,
+          error: text,
+          binding: bindingSchema,
+          libraryError: text,
+        },
+        ["content", "exists", "error"]
+      ),
     }),
-    "读取磁盘配置，不执行项目服务。"
-  ),
-  saveTemplate: operation(
-    "保存模板",
-    object({ name: id, ids: { ...array(id), minItems: 1, uniqueItems: true } }),
-    id,
-    "保存有序片段引用。"
+    "读取磁盘配置与 AGENTS.md 绑定状态，不执行项目服务。"
   ),
   listLibrary: operation(
-    "选择片段",
+    "读取可用片段与模板库",
     object(identity),
     object({
       snippets: array(object({ id, name: text, content: text })),
-      templates: array(object({ id, name: text, ids: array(id) })),
-      selected: array(id),
+      templates: array(object({ id, name: text, snippetIds: array(id) })),
+      binding: bindingSchema,
     }),
-    "从 AGENTS.md 管理读取片段。"
+    "从 AGENTS.md 管理只读消费片段库、模板库与当前项目绑定状态。"
   ),
   previewChange: operation(
     "预览项目修改",

@@ -111,6 +111,9 @@ export async function activate(host) {
         ? { cancelled: false, path: await host.projects.register(path, signal) }
         : { cancelled: true, path: "" }
     },
+    async addDirectory({ path }, signal) {
+      return { path: await host.projects.register(path, signal) }
+    },
     async unregister({ projectId }, signal) {
       await host.projects.unregister(projectId, signal)
       return { removed: true }
@@ -128,15 +131,22 @@ export async function activate(host) {
         sourceError = "未能核对共享源。" + error.message
       }
       signal?.throwIfAborted()
-      const { mcpFiles, ...detail } = await inspect(
-        entry.path,
-        signal,
-        new Set(sources)
-      )
+      const [{ mcpFiles, ...detail }, agentsLibrary] = await Promise.all([
+        inspect(entry.path, signal, new Set(sources)),
+        agents("projectLibrary", { projectId }, signal)
+          .then((data) => ({ binding: data.binding, libraryError: "" }))
+          .catch((error) => {
+            if (error.name === "AbortError") throw error
+            return { binding: undefined, libraryError: error.message }
+          }),
+      ])
       if (sourceError)
         detail.skills.error = [detail.skills.error, sourceError]
           .filter(Boolean)
           .join("；")
+      if (agentsLibrary.binding) detail.agents.binding = agentsLibrary.binding
+      if (agentsLibrary.libraryError)
+        detail.agents.libraryError = agentsLibrary.libraryError
       const revision = randomUUID()
       while (observations.size >= 32)
         observations.delete(observations.keys().next().value)
@@ -154,16 +164,15 @@ export async function activate(host) {
       await project(projectId, signal)
       const data = await agents("projectLibrary", { projectId }, signal)
       return {
-        ...data,
         snippets: data.snippets.map(({ id, name, content }) => ({
           id,
           name,
           content,
         })),
+        templates: data.templates,
+        binding: data.binding,
       }
     },
-    saveTemplate: (input, signal) =>
-      agents("saveProjectTemplate", input, signal),
     async previewChange({ projectId, expectedRevision, change }, signal) {
       const entry = await project(projectId, signal)
       await journal.sweep()
@@ -198,20 +207,22 @@ export async function activate(host) {
           signal
         )
       if (seen.agents.error) throw new Error(seen.agents.error)
-      const content = change.content ?? ""
-      const result = await agents(
-        "previewProjectEdit",
-        {
-          projectId,
-          original: seen.agents.content,
-          exists: seen.agents.exists,
-          content,
-          ...(change.kind === "agents.append"
-            ? { snippetIds: change.snippetIds, resolution: change.resolution }
-            : {}),
-        },
-        signal
-      )
+      const payload = {
+        projectId,
+        original: seen.agents.content,
+        exists: seen.agents.exists,
+      }
+      if (change.kind === "agents.edit") {
+        payload.content = change.content ?? ""
+      } else if (change.kind === "agents.sync") {
+        payload.sync = true
+      } else if (change.kind === "agents.compose") {
+        payload.snippetIds = change.snippetIds
+        if (change.templateId) payload.templateId = change.templateId
+        if (change.resolution !== undefined)
+          payload.resolution = change.resolution
+      }
+      const result = await agents("previewProjectEdit", payload, signal)
       await host.storage.writeJson(
         join("previews", result.publicationId + ".json"),
         { revision: result.revision, path: result.path },
@@ -253,9 +264,9 @@ export async function activate(host) {
     operations: {
       listProjects: operation("listProjects"),
       chooseDirectory: operation("chooseDirectory"),
+      addDirectory: operation("addDirectory"),
       unregister: operation("unregister"),
       inspectProject: operation("inspectProject"),
-      saveTemplate: operation("saveTemplate"),
       listLibrary: operation("listLibrary"),
       previewChange: operation("previewChange"),
       applyChange: operation("applyChange"),

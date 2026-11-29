@@ -115,10 +115,10 @@ export function createPublications({
   withStateLock,
   readState,
   collectRegisteredProjects,
-  composeAgentsContent,
+  resolveTargetPlan,
   pathKey,
   ensureOpen,
-  saveComposition,
+  saveCompositions,
 }) {
   const receiptDirectory = join(directory, "publications")
   const receiptPath = (id) => join(receiptDirectory, `${id}.json`)
@@ -130,7 +130,7 @@ export function createPublications({
       const doc = JSON.parse(await readFile(receiptPath(id), "utf8"))
       if (
         doc.publicationId !== id ||
-        doc.version !== 1 ||
+        ![1, 2].includes(doc.version) ||
         !Array.isArray(doc.targets) ||
         !["previewed", "running", "finished"].includes(doc.state)
       ) {
@@ -138,6 +138,29 @@ export function createPublications({
           "agents_receipt_invalid",
           "发布回执无法读取，请核对项目文件。"
         )
+      }
+      if (doc.state === "previewed") {
+        if (doc.version === 1)
+          throw reject("agents_preview_expired", "发布预览已升级，请重新预览。")
+        if (
+          !doc.targets.every(
+            (target) => typeof target?.proposedContent === "string"
+          )
+        )
+          throw reject(
+            "agents_receipt_invalid",
+            "发布预览缺少目标正文，请重新预览。"
+          )
+      }
+      if (
+        doc.version === 1 &&
+        doc.state === "running" &&
+        doc.composition &&
+        doc.targets.length === 1 &&
+        typeof doc.proposedContent === "string"
+      ) {
+        doc.targets[0].composition = doc.composition
+        doc.targets[0].proposedContent = doc.proposedContent
       }
       return doc
     } catch (error) {
@@ -158,11 +181,11 @@ export function createPublications({
     ]
   }
 
-  function checkTemplate(state, revision) {
+  function checkRevision(state, revision) {
     if (state.revision !== revision) {
       throw reject(
         "agents_template_conflict",
-        "统一内容或项目清单已更新，请刷新后重新预览。"
+        "片段库或模板库已更新，请刷新后重新预览。"
       )
     }
   }
@@ -198,16 +221,7 @@ export function createPublications({
   const preview = (input, signal) =>
     withStateLock(async () => {
       const state = await readState()
-      checkTemplate(state, input.revision)
-      if (
-        !input.edit &&
-        !composeAgentsContent(state.baseContent, state.snippets).trim()
-      ) {
-        throw reject(
-          "agents_template_empty",
-          "统一 AGENTS.md 内容为空，请先编辑正文或开启附加说明。"
-        )
-      }
+      checkRevision(state, input.revision)
       await expirePreviews()
       const entries = await registered(state, signal)
       const targets = []
@@ -236,18 +250,34 @@ export function createPublications({
           remaining
         )
         await directorySnapshot(entry.path, pathKey, directory)
+        const currentText = snapshot
+          ? Buffer.from(snapshot.content, "base64").toString("utf8")
+          : ""
         if (
           input.edit &&
           (Boolean(snapshot) !== input.edit.exists ||
-            Buffer.from(snapshot?.content ?? "", "base64").toString("utf8") !==
-              input.edit.original)
+            currentText !== input.edit.original)
         )
           throw conflict()
         if (snapshot) remaining -= Buffer.byteLength(snapshot.content, "base64")
+
+        const plan = input.edit
+          ? {
+              proposedContent: input.edit.content,
+              composition: input.edit.composition,
+              actionLabel: snapshot ? "更新" : "新建",
+            }
+          : resolveTargetPlan(state, entry, currentText, snapshot !== null, {
+              templateId: input.templateId,
+            })
+
         targets.push({
           path: entry.path,
           name: entry.name,
           composed: !!state.projectBindings?.[entry.id],
+          actionLabel: plan.actionLabel,
+          proposedContent: plan.proposedContent,
+          ...(plan.composition ? { composition: plan.composition } : {}),
           directory,
           snapshot,
         })
@@ -255,14 +285,8 @@ export function createPublications({
       const publicationId = randomUUID()
       ensureOpen(signal)
       await save({
-        version: 1,
+        version: 2,
         publicationId,
-        ...(input.edit
-          ? {
-              proposedContent: input.edit.content,
-              composition: input.edit.composition,
-            }
-          : {}),
         revision: state.revision,
         expiresAt: Date.now() + previewLifetime,
         state: "previewed",
@@ -270,12 +294,15 @@ export function createPublications({
       })
       return {
         publicationId,
-        targets: targets.map(({ path, name, snapshot, composed }) => ({
-          composed,
-          path,
-          name,
-          exists: snapshot !== null,
-        })),
+        targets: targets.map(
+          ({ path, name, snapshot, composed, actionLabel }) => ({
+            composed,
+            path,
+            name,
+            exists: snapshot !== null,
+            actionLabel,
+          })
+        ),
       }
     }, signal)
 
@@ -326,18 +353,19 @@ export function createPublications({
         committed ? "" : unknown
       )
     }
-    await saveComposition?.(receipt)
+    await saveCompositions?.(receipt)
     receipt.state = "finished"
     await save(receipt)
     return receiptResult(receipt)
   }
 
-  async function publishTarget(receipt, target, entry, content, signal) {
+  async function publishTarget(receipt, target, entry, signal) {
     if (!entry || entry.knownUnavailable) {
       complete(target, "conflict", "目标目录已不可用，请重新预览。")
       await save(receipt)
       return
     }
+    const content = target.proposedContent
     const temporary = `.AGENTS.md-${randomUUID()}.tmp`
     const folder = target.directory
     const targetFile = join(folder.canonical, "AGENTS.md")
@@ -368,7 +396,6 @@ export function createPublications({
     try {
       if (attempt && !failure) {
         target.attempt = attempt
-        // 先记录可在重启后识别的暂存文件身份，收到持久化确认才准许发布。
         await save(receipt)
         try {
           await directorySnapshot(entry.path, pathKey, folder)
@@ -402,7 +429,7 @@ export function createPublications({
     if (!input.publicationId) {
       throw reject(
         "agents_preview_required",
-        "请先预览目标，再确认替换 AGENTS.md。"
+        "请先预览目标，再确认写入 AGENTS.md。"
       )
     }
     return withStateLock(async (committed) => {
@@ -414,7 +441,7 @@ export function createPublications({
       ) {
         throw reject(
           "agents_preview_mismatch",
-          "提交的模板版本或目标与预览不符，请重新预览。"
+          "提交的版本或目标与预览不符，请重新预览。"
         )
       }
       if (receipt.state === "finished") return receiptResult(receipt)
@@ -423,10 +450,7 @@ export function createPublications({
         throw reject("agents_preview_expired", "发布预览已过期，请重新预览。")
       }
       const state = await readState()
-      checkTemplate(state, receipt.revision)
-      const content =
-        receipt.proposedContent ??
-        composeAgentsContent(state.baseContent, state.snippets)
+      checkRevision(state, receipt.revision)
       const entries = await registered(state, signal)
       ensureOpen(signal)
       receipt.state = "running"
@@ -439,11 +463,10 @@ export function createPublications({
             receipt,
             target,
             entries.get(pathKey(target.path)),
-            content,
             signal
           )
       }
-      await saveComposition?.(receipt)
+      await saveCompositions?.(receipt)
       receipt.state = "finished"
       await save(receipt)
       return receiptResult(receipt)
@@ -457,7 +480,6 @@ export function createPublications({
       throw reject("agents_preview_expired", "发布预览已过期，请重新预览。")
     }
     if (receipt.state !== "running") return receiptResult(receipt)
-    // 持有同一配置锁后才能判断 running 是否已被遗留。
     return withStateLock(async () => {
       const current = await read(publicationId)
       return current.state === "running"

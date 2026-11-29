@@ -116,6 +116,7 @@ export function useProjectChange({
     error,
     setError,
     lastResult,
+    setLastResult,
     hasReceipt,
     run,
     buildPreview,

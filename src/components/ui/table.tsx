@@ -144,9 +144,11 @@ function TableCaption({
 
 function TableCellText({
   text,
+  tooltip = text,
   className,
 }: {
   text: string
+  tooltip?: string
   className?: string
 }) {
   const content = (
@@ -155,13 +157,13 @@ function TableCellText({
     </span>
   )
 
-  if (!text || text === "—") return content
+  if (!tooltip || tooltip === "—") return content
 
   return (
     <Tooltip>
       <TooltipTrigger render={content} />
       <TooltipContent className="max-w-[min(480px,calc(100vw-24px))] break-all">
-        {text}
+        {tooltip}
       </TooltipContent>
     </Tooltip>
   )
