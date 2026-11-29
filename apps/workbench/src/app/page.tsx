@@ -29,6 +29,12 @@ export default function WorkbenchRootPage() {
         >
           Skill
         </Button>
+        <Button
+          variant="outline"
+          render={<Link href="/sessions" prefetch={false} />}
+        >
+          会话
+        </Button>
       </nav>
     </main>
   )

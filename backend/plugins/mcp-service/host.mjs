@@ -121,9 +121,10 @@ export async function activate(host) {
     }
     if (
       principal.actorId === LEGACY_ACTOR_ID &&
-      descriptor?.plugin === "notes-workbench"
+      (descriptor?.plugin === "notes-workbench" ||
+        descriptor?.plugin === "session-workbench")
     ) {
-      void event("rejected", "旧共享凭据不能调用笔记工作台工具。", {
+      void event("rejected", "旧共享凭据不能调用受保护的工作台工具。", {
         credentialId: principal.credentialId,
       })
       return {
@@ -131,7 +132,7 @@ export async function activate(host) {
         content: [
           {
             type: "text",
-            text: "旧共享凭据不能调用笔记工作台工具（identity_denied）；请为该 Agent 登记专属凭据。",
+            text: "旧共享凭据不能调用此工作台工具（identity_denied）；请为该 Agent 登记专属凭据。",
           },
         ],
       }

@@ -32,7 +32,11 @@ export function getSharedCore() {
           (legacySkills && legacy) ||
           dirs.skills
       ),
+      sessions: resolve(process.env.MOON_SESSIONS_DATA_DIR || dirs.sessions),
     },
+    moonConversationsDir: resolve(
+      process.env.MOON_CONVERSATIONS_DIR || join(root, "conversations")
+    ),
   }
 }
 

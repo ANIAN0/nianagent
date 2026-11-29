@@ -116,6 +116,10 @@ export function createWorkbenchSupervisor(plugins, logs) {
   }
 
   const baseUrl = () => `http://127.0.0.1:${settings.port}`
+  const resolvedBaseUrl = async () => {
+    await loadSettings()
+    return baseUrl()
+  }
 
   const probeHealth = async (port = settings.port, timeoutMs = 1500) => {
     try {
@@ -152,7 +156,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
       !packaged &&
       devEnv
         .split(",")
-        .some((value) => ["1", "notes", "skills"].includes(value.trim()))
+        .some((value) => ["1", "notes", "skills", "sessions"].includes(value.trim()))
     const packagedEntry = join(sharedDir, packagedWorkbenchEntry)
     if (packaged && !(await exists(packagedEntry))) {
       throw Object.assign(
@@ -165,12 +169,18 @@ export function createWorkbenchSupervisor(plugins, logs) {
       : devMode
         ? null
         : await resolveStandaloneEntry()
+    const sessionsEnabled = [...activeModules].some(
+      (token) => token.description === "sessions"
+    )
     const env = {
       ...process.env,
       PORT: String(port),
       HOSTNAME: "127.0.0.1",
       MOON_NOTES_DATA_DIR: dataDirs.notes,
       MOON_SKILLS_DATA_DIR: dataDirs.skills,
+      MOON_SESSIONS_DATA_DIR: dataDirs.sessions,
+      MOON_CONVERSATIONS_DIR: join(resolve(plugins, ".."), "conversations"),
+      MOON_SESSIONS_MODULE_ENABLED: sessionsEnabled ? "1" : "0",
       MOON_WORKBENCH_PORT: String(port),
     }
 
@@ -425,6 +435,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
     return {
       isRunning: async () => !paused && (await ensureRunning()) && !paused,
       baseUrl,
+      resolvedBaseUrl,
       baseOperations,
       statusText: () =>
         issue || (running ? `共享工作台 ${settings.port}` : "按需连接"),
@@ -460,6 +471,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
 
   return {
     forModule,
+    resolvedBaseUrl,
     runtimeSnapshot() {
       if (!activeModules.size && !running && !issue) return []
       const errorCategory = issue

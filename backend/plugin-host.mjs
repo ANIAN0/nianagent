@@ -43,6 +43,7 @@ const executedSources = new Set()
 const workbenchModules = new Map([
   ["notes-workbench", "notes"],
   ["skill-workbench", "skills"],
+  ["session-workbench", "sessions"],
 ])
 
 /** Generic app/Pi/web assembly. Tool definitions belong to native Pi modules. */

@@ -8,6 +8,7 @@ export function workbenchDirectories(plugins) {
   return {
     notes: join(plugins, "notes-workbench"),
     skills: join(plugins, "skill-workbench"),
+    sessions: join(plugins, "session-workbench"),
   }
 }
 

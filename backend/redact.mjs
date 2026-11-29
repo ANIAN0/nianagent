@@ -13,7 +13,17 @@ const PATTERNS = [
     replace: "$1$2[已脱敏]",
   },
   // 常见提供方密钥前缀
-  { pattern: /\bsk-[A-Za-z0-9._-]{8,}/g, replace: "[已脱敏]" },
+  {
+    pattern:
+      /\b(?:sk-(?:proj-|ant-[a-z0-9-]+-)?[A-Za-z0-9._-]{8,}|gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})\b/g,
+    replace: "[已脱敏]",
+  },
+  // 多行 PEM 私钥块
+  {
+    pattern:
+      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+    replace: "[已脱敏私钥]",
+  },
 ]
 
 /** 对任意错误文本/摘要做出口脱敏；非字符串原样返回（结构化调用方自行处理）。 */

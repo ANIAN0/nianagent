@@ -5,7 +5,7 @@ import { createPluginStorage } from "./plugin-storage.mjs"
 
 const grants = {
   setTranslationEnabled: ["selection-translate"],
-  workbench: ["notes-workbench", "skill-workbench"],
+  workbench: ["notes-workbench", "skill-workbench", "session-workbench"],
   projects: ["agents-md", "project-manager", "skill-workbench"],
   mcp: ["project-manager"],
   registerRemoteContextResolver: ["remote-access"],
