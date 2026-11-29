@@ -129,10 +129,8 @@
   gap: 8px;
 }
 
-.startup-surface:has([aria-haspopup="dialog"][data-open])
-  .startup-moon::before,
-.startup-surface:has([aria-haspopup="dialog"][data-open])
-  .startup-moon-light,
+.startup-surface:has([aria-haspopup="dialog"][data-open]) .startup-moon::before,
+.startup-surface:has([aria-haspopup="dialog"][data-open]) .startup-moon-light,
 .startup-surface[data-status="failed"]:not([data-pending="retry"])
   .startup-moon::before,
 .startup-surface[data-status="failed"]:not([data-pending="retry"])

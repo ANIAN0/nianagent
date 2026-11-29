@@ -10,11 +10,9 @@
   --vocab-thumb: #ffffff;
   --vocab-thumb-shadow: 0 1px 2px rgb(0 0 0 / 8%);
   --vocab-card-shadow:
-    0 1px 2px rgb(0 0 0 / 3%),
-    0 4px 16px -4px rgb(0 0 0 / 3%);
+    0 1px 2px rgb(0 0 0 / 3%), 0 4px 16px -4px rgb(0 0 0 / 3%);
   --vocab-demo-shadow:
-    0 0 0 1px rgb(0 0 0 / 6%),
-    0 2px 4px -1px rgb(24 24 27 / 4%),
+    0 0 0 1px rgb(0 0 0 / 6%), 0 2px 4px -1px rgb(24 24 27 / 4%),
     0 8px 24px -6px rgb(24 24 27 / 7%);
 
   container: vocab / inline-size;
@@ -37,11 +35,9 @@
   --vocab-thumb: var(--card);
   --vocab-thumb-shadow: 0 1px 3px rgb(0 0 0 / 35%);
   --vocab-card-shadow:
-    0 1px 2px rgb(0 0 0 / 24%),
-    0 6px 20px -6px rgb(0 0 0 / 28%);
+    0 1px 2px rgb(0 0 0 / 24%), 0 6px 20px -6px rgb(0 0 0 / 28%);
   --vocab-demo-shadow:
-    0 0 0 1px rgb(255 255 255 / 9%),
-    0 6px 20px -4px rgb(0 0 0 / 38%);
+    0 0 0 1px rgb(255 255 255 / 9%), 0 6px 20px -4px rgb(0 0 0 / 38%);
 }
 
 .vocab-inner {

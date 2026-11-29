@@ -31,7 +31,12 @@ export async function activate(host) {
     await supervisor.close()
   })
 
-  const forwardHttp = async (path, method = "GET", bodyObj = undefined, signal = undefined) => {
+  const forwardHttp = async (
+    path,
+    method = "GET",
+    bodyObj = undefined,
+    signal = undefined
+  ) => {
     if (!(await supervisor.isRunning())) {
       throw new Error("会话工作台服务未运行，请在插件详情页启动或重启。")
     }
@@ -46,7 +51,9 @@ export async function activate(host) {
     const body = await response.json().catch(() => ({}))
     if (!response.ok) {
       throw new Error(
-        redactSensitive(body?.error || `工作台请求失败（HTTP ${response.status}）。`)
+        redactSensitive(
+          body?.error || `工作台请求失败（HTTP ${response.status}）。`
+        )
       )
     }
     return body
@@ -137,13 +144,23 @@ export async function activate(host) {
       getConfig: {
         ...sessionWorkbenchOperations.getConfig,
         execute: async (_input, _context, signal) => ({
-          value: await forwardHttp("/api/sessions/config", "GET", undefined, signal),
+          value: await forwardHttp(
+            "/api/sessions/config",
+            "GET",
+            undefined,
+            signal
+          ),
         }),
       },
       saveConfig: {
         ...sessionWorkbenchOperations.saveConfig,
         execute: async (input, _context, signal) => ({
-          value: await forwardHttp("/api/sessions/config", "POST", input, signal),
+          value: await forwardHttp(
+            "/api/sessions/config",
+            "POST",
+            input,
+            signal
+          ),
         }),
       },
       reindex: {

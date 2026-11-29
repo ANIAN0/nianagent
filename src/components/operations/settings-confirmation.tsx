@@ -44,16 +44,14 @@ export function SettingsConfirmDialog({
   onConfirm: () => void
 }) {
   return (
-    <Dialog dismissible={!busy}
+    <Dialog
+      dismissible={!busy}
       open={!!value}
       onOpenChange={(open) => {
         if (!open && !busy) onCancel()
       }}
     >
-      <DialogContent
-        className="sm:max-w-[480px]"
-        showCloseButton={!busy}
-      >
+      <DialogContent className="sm:max-w-[480px]" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>{value?.title}</DialogTitle>
           <DialogDescription>{value?.description}</DialogDescription>

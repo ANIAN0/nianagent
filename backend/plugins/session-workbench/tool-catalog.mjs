@@ -59,9 +59,13 @@ export const sessionTools = [
         enum: ["moon", "codex", "antigravity"],
       }),
       project: str("项目名或路径子串过滤", { maxLength: 120 }),
-      query: str("关键词全文检索（支持中英文及 1-2 字短词）", { maxLength: 200 }),
+      query: str("关键词全文检索（支持中英文及 1-2 字短词）", {
+        maxLength: 200,
+      }),
       since: str("ISO 时间下界，如 2026-11-28T00:00:00Z", { maxLength: 64 }),
-      current_session_id: str("可选：排除调用方自身会话 ID", { maxLength: 160 }),
+      current_session_id: str("可选：排除调用方自身会话 ID", {
+        maxLength: 160,
+      }),
       limit: int("每页条数（默认 15，最大 50）", 1, 50),
       cursor: str("分页游标", { maxLength: 512 }),
     }),
@@ -103,7 +107,11 @@ export const sessionTools = [
           enum: ["asc", "desc"],
         }),
         limit: int("每页条数（默认 12，最大 50）", 1, 50),
-        max_chars_per_message: int("单条最大字符数（默认 2000，最大 12000）", 200, 12000),
+        max_chars_per_message: int(
+          "单条最大字符数（默认 2000，最大 12000）",
+          200,
+          12000
+        ),
         cursor: str("列表分页游标", { maxLength: 512 }),
         body_cursor: str("超长单条消息续读游标", { maxLength: 512 }),
       },
@@ -123,9 +131,21 @@ export const sessionTools = [
         turn_index: int("指定单轮次", 1, 100000),
         turn_from: int("起始轮次", 1, 100000),
         turn_to: int("结束轮次", 1, 100000),
-        category: str("类别：Read|Edit|Write|Search|Command|Browser|MCP|Other", {
-          enum: ["Read", "Edit", "Write", "Search", "Command", "Browser", "MCP", "Other"],
-        }),
+        category: str(
+          "类别：Read|Edit|Write|Search|Command|Browser|MCP|Other",
+          {
+            enum: [
+              "Read",
+              "Edit",
+              "Write",
+              "Search",
+              "Command",
+              "Browser",
+              "MCP",
+              "Other",
+            ],
+          }
+        ),
         only_errors: bool("仅返回失败的工具调用"),
         limit: int("每页条数（默认 30，最大 100）", 1, 100),
         cursor: str("工具列表续页游标", { maxLength: 512 }),
@@ -147,7 +167,9 @@ export const sessionTools = [
           enum: ["tool_call", "artifact", "thinking"],
         }),
         call_id: str("target_type=tool_call 时的 call_id", { maxLength: 120 }),
-        artifact_id: str("target_type=artifact 时的 artifact_id", { maxLength: 120 }),
+        artifact_id: str("target_type=artifact 时的 artifact_id", {
+          maxLength: 120,
+        }),
         ordinal: int("target_type=thinking 时的消息 ordinal", 1, 1000000),
         detail_cursor: str("超长详情续读游标", { maxLength: 512 }),
         max_chars: int("单次最大字符数（默认 4000，最大 12000）", 200, 12000),

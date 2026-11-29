@@ -93,9 +93,7 @@
   color: var(--destructive);
 }
 
-.conversation-compaction-row:has(
-    .conversation-compaction-body[data-open]
-  )
+.conversation-compaction-row:has(.conversation-compaction-body[data-open])
   > .conversation-compaction-trigger {
   position: sticky;
   top: 0;

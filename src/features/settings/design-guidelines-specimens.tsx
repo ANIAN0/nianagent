@@ -30,7 +30,7 @@ function SingleFactSpecimen({ mode }: { mode: SpecimenMode }) {
             className={cn(
               "inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums transition-all duration-250",
               isBad
-                ? "opacity-100 scale-100"
+                ? "scale-100 opacity-100"
                 : "pointer-events-none w-0 scale-75 overflow-hidden px-0 opacity-0"
             )}
           >
@@ -77,7 +77,7 @@ function LayoutOverCopySpecimen({ mode }: { mode: SpecimenMode }) {
     <div className="vocab-demo-card w-full max-w-[336px] p-4">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0 flex-1">
-          <div className="text-[13px] font-medium leading-5 text-foreground">
+          <div className="text-[13px] leading-5 font-medium text-foreground">
             自动保存会话草稿
           </div>
           <div
@@ -100,7 +100,7 @@ function LayoutOverCopySpecimen({ mode }: { mode: SpecimenMode }) {
       </div>
       <div className="mt-3 flex items-start justify-between gap-4 border-t border-border/70 pt-3">
         <div className="min-w-0 flex-1">
-          <div className="text-[13px] font-medium leading-5 text-foreground">
+          <div className="text-[13px] leading-5 font-medium text-foreground">
             跟随系统主题
           </div>
           <div

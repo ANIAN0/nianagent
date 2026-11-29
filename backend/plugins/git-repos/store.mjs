@@ -302,10 +302,14 @@ export function createRepoStore(directory) {
     for (const repo of manualRepos) {
       signal?.throwIfAborted()
       try {
-        manualChecks.push({ id: repo.id, info: await inspectGitRepo(repo.path) })
+        manualChecks.push({
+          id: repo.id,
+          info: await inspectGitRepo(repo.path),
+        })
       } catch (error) {
         const code = error.cause?.code ?? error.code
-        if (code === "ENOENT" || code === "ENOTDIR") manualChecks.push({ id: repo.id, info: null })
+        if (code === "ENOENT" || code === "ENOTDIR")
+          manualChecks.push({ id: repo.id, info: null })
         else manualChecks.push({ id: repo.id, error: error.message })
       }
     }

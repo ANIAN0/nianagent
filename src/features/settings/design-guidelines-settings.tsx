@@ -36,7 +36,9 @@ export function DesignGuidelinesSettings() {
 
   const activeItem = useMemo(() => {
     if (filteredItems.length === 0) return null
-    return filteredItems.find((item) => item.id === activeId) ?? filteredItems[0]
+    return (
+      filteredItems.find((item) => item.id === activeId) ?? filteredItems[0]
+    )
   }, [activeId, filteredItems])
 
   useEffect(() => {
@@ -214,9 +216,7 @@ export function DesignGuidelinesSettings() {
                       aria-label={
                         copiedId === activeItem.id ? "已复制" : "复制规范"
                       }
-                      title={
-                        copiedId === activeItem.id ? "已复制" : "复制规范"
-                      }
+                      title={copiedId === activeItem.id ? "已复制" : "复制规范"}
                       onClick={() => void handleCopyGuideline(activeItem)}
                     >
                       {copiedId === activeItem.id ? (

@@ -503,7 +503,7 @@ export function Page() {
                 <SelectTrigger className="h-8 w-44 text-xs">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent >
+                <SelectContent>
                   <SelectItem value="PRIVATE">仅自己（PRIVATE）</SelectItem>
                   <SelectItem value="PROTECTED">
                     登录用户（PROTECTED）

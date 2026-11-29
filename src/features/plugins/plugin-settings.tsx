@@ -54,7 +54,13 @@ import {
   EmptyTitle,
   EmptyDescription,
 } from "@/components/ui/empty"
-import { bundledPluginLoader, getPluginModule, usePluginRegistry, validateWebModule, type PluginWebModule } from "./plugin-web"
+import {
+  bundledPluginLoader,
+  getPluginModule,
+  usePluginRegistry,
+  validateWebModule,
+  type PluginWebModule,
+} from "./plugin-web"
 import { pluginsChanged } from "./plugin-service"
 
 import { PluginDetail } from "./plugin-detail"

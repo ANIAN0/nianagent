@@ -68,8 +68,7 @@ export const GUIDELINE_SPECIMENS: readonly GuidelineSpecimen[] = [
     id: "layout-over-copy",
     title: "布局代替说明",
     group: "single-fact",
-    summary:
-      "用分组、间距与层级表达控件用途，移除显而易见的二级解释文案。",
+    summary: "用分组、间距与层级表达控件用途，移除显而易见的二级解释文案。",
     compare: {
       badLabel: "堆砌说明",
       goodLabel: "布局自解释",
