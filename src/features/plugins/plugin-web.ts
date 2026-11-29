@@ -39,14 +39,51 @@ export function reportPluginLifecycleFailure(
 }
 const key = (p: PluginDescriptor) =>
   `${p.id}:${p.generation}:${p.version}:${p.state}`
+export function bundledPluginLoader(id: string) {
+  return bundled[`../../../backend/plugins/${id}/web.tsx`]
+}
+
+export function validateWebModule(
+  descriptor: PluginDescriptor,
+  module: PluginWebModule
+) {
+  if (module.apiVersion !== 1 || module.id !== descriptor.id)
+    throw new Error("插件前端身份或接口版本不匹配。")
+  const registered = [
+    ...(module.pages || []).map((p) => ({
+      ...p,
+      kind: "page",
+      version: 1,
+    })),
+    ...(module.tabs || []).map((p) => ({
+      ...p,
+      kind: "session-tab",
+      version: 1,
+    })),
+    ...(module.deliveries || []).map((p) => ({ ...p, kind: "delivery" })),
+  ]
+  const seen = new Set<string>()
+  for (const item of registered) {
+    const identity = `${item.kind}:${item.id}:${item.version}`
+    if (
+      seen.has(identity) ||
+      (item.kind === "session-tab" && item.id === "pi-interaction") ||
+      !descriptor.contributions.some(
+        (c) =>
+          c.id === item.id && c.kind === item.kind && c.version === item.version
+      )
+    )
+      throw new Error("插件注册了重复或未声明的界面贡献。")
+    seen.add(identity)
+  }
+}
 async function load(descriptor: PluginDescriptor): Promise<Entry> {
   const urls: string[] = []
   const lifetime = new AbortController()
   let module: PluginWebModule | undefined
   try {
     if (descriptor.sourceKind === "bundled") {
-      const loader =
-        bundled[`../../../backend/plugins/${descriptor.id}/web.tsx`]
+      const loader = bundledPluginLoader(descriptor.id)
       if (loader) module = (await loader()).default
     } else if (descriptor.webEntry) {
       const resource = async (path: string, signal?: AbortSignal) => {
@@ -97,39 +134,7 @@ async function load(descriptor: PluginDescriptor): Promise<Entry> {
         },
       })
     }
-    if (module) {
-      if (module.apiVersion !== 1 || module.id !== descriptor.id)
-        throw new Error("插件前端身份或接口版本不匹配。")
-      const registered = [
-        ...(module.pages || []).map((p) => ({
-          ...p,
-          kind: "page",
-          version: 1,
-        })),
-        ...(module.tabs || []).map((p) => ({
-          ...p,
-          kind: "session-tab",
-          version: 1,
-        })),
-        ...(module.deliveries || []).map((p) => ({ ...p, kind: "delivery" })),
-      ]
-      const seen = new Set<string>()
-      for (const item of registered) {
-        const identity = `${item.kind}:${item.id}:${item.version}`
-        if (
-          seen.has(identity) ||
-          (item.kind === "session-tab" && item.id === "pi-interaction") ||
-          !descriptor.contributions.some(
-            (c) =>
-              c.id === item.id &&
-              c.kind === item.kind &&
-              c.version === item.version
-          )
-        )
-          throw new Error("插件注册了重复或未声明的界面贡献。")
-        seen.add(identity)
-      }
-    }
+    if (module) validateWebModule(descriptor, module)
     return {
       descriptor,
       module,

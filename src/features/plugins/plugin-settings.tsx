@@ -54,7 +54,7 @@ import {
   EmptyTitle,
   EmptyDescription,
 } from "@/components/ui/empty"
-import { getPluginModule, usePluginRegistry } from "./plugin-web"
+import { bundledPluginLoader, getPluginModule, usePluginRegistry, validateWebModule, type PluginWebModule } from "./plugin-web"
 import { pluginsChanged } from "./plugin-service"
 
 import { PluginDetail } from "./plugin-detail"
@@ -128,13 +128,87 @@ const matchesQuery = (plugin: PluginDescriptor, query: string) => {
     plugin.tools.some((tool) => tool.name.toLowerCase().includes(text))
   )
 }
-function renderBusinessPage(plugin: PluginDescriptor, pageId?: string) {
+function BundledBusinessPage({
+  plugin,
+  registered,
+  pageId,
+  openPlugin,
+}: {
+  registered?: PluginWebModule
+  plugin: PluginDescriptor
+  pageId?: string
+  openPlugin?: (id: string) => void
+}) {
+  const [loaded, setLoaded] = useState<PluginWebModule>()
+  const [error, setError] = useState("")
+  const [attempt, setAttempt] = useState(0)
+  const loader = bundledPluginLoader(plugin.id)
+  useEffect(() => {
+    if (registered || !loader) return
+    let active = true
+    void loader()
+      .then(({ default: module }) => {
+        if (active) setLoaded(module)
+      })
+      .catch(() => {
+        if (active) setError("插件页面加载失败。")
+      })
+    return () => {
+      active = false
+    }
+  }, [loader, registered, attempt])
+  const module = registered ?? loaded
+  if (!module && !loader) return <p role="alert">此内置插件缺少页面入口。</p>
+  if (!module && error)
+    return (
+      <div role="alert">
+        {error}{" "}
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            setError("")
+            setAttempt((value) => value + 1)
+          }}
+        >
+          重新读取
+        </Button>
+      </div>
+    )
+  if (!module) return <p role="status">正在加载插件页面…</p>
+  if (!registered) validateWebModule(plugin, module)
+  const Page = module.pages?.find(
+    (page) => !pageId || page.id === pageId
+  )?.component
+  return Page ? (
+    <Page pluginId={plugin.id} openPlugin={openPlugin} />
+  ) : (
+    <p role="alert">插件未提供此页面。</p>
+  )
+}
+
+function renderBusinessPage(
+  plugin: PluginDescriptor,
+  pageId?: string,
+  openPlugin?: (pluginId: string) => void
+) {
   const module = getPluginModule(plugin)
   const Page = module?.pages?.find(
     (page) => !pageId || page.id === pageId
   )?.component
+  if (plugin.sourceKind === "bundled") {
+    return (
+      <BundledBusinessPage
+        key={plugin.id}
+        plugin={plugin}
+        registered={module}
+        pageId={pageId}
+        openPlugin={openPlugin}
+      />
+    )
+  }
   return Page ? (
-    <Page pluginId={plugin.id} />
+    <Page pluginId={plugin.id} openPlugin={openPlugin} />
   ) : (
     <p role="status">插件页面尚未加载，请返回后重新读取。</p>
   )
@@ -147,7 +221,11 @@ export function PluginWorkbench({
   onReturn,
 }: {
   service?: PluginManagementService
-  renderPage?: (plugin: PluginDescriptor, pageId?: string) => ReactNode
+  renderPage?: (
+    plugin: PluginDescriptor,
+    pageId?: string,
+    openPlugin?: (pluginId: string) => void
+  ) => ReactNode
   /** 宿主视图可见时为真：驱动状态轮询。 */
   active?: boolean
   /** 返回会话工作台；提供时在列表头部展示显式返回入口。 */
@@ -580,7 +658,9 @@ export function PluginWorkbench({
                   (entry) => entry.descriptor.id === selected.id
                 )?.error
               }
-              renderPage={renderPage}
+              renderPage={(plugin, pageId) =>
+                renderPage(plugin, pageId, (id) => setSelectedId(id))
+              }
             />
           </div>
         ) : visible.length > 0 ? (

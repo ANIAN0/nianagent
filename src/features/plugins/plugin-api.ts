@@ -30,7 +30,10 @@ export type PluginContext = {
   ) => Promise<T>
   onEvent?: (event: string, listener: (payload: unknown) => void) => () => void
 }
-export type PluginPageProps = { pluginId: string }
+export type PluginPageProps = {
+  pluginId: string
+  openPlugin?: (pluginId: string) => void
+}
 export type PluginDeliveryProps = {
   delivery: ExtensionPresentation
   deliveries?: ExtensionPresentation[]
