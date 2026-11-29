@@ -108,57 +108,47 @@ export class SessionPolicyGate {
     try {
       const raw = JSON.parse(await readFile(this.configFile, "utf8"))
       this.config = this.sanitizeConfig(raw)
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw new SessionServiceError(
+          "workbench_unavailable",
+          "无法读取会话访问策略，请修复 sessions-config.json 或恢复读取权限后重试。",
+          503
+        )
+      }
       this.config = structuredClone(DEFAULT_SESSION_CONFIG)
     }
     this.loaded = true
   }
 
   private sanitizeConfig(raw: unknown): SessionWorkbenchConfig {
-    const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {}
-    const sourcesObj =
-      obj.sources && typeof obj.sources === "object"
-        ? (obj.sources as Record<string, unknown>)
-        : {}
-    const l3Obj =
-      obj.l3Visibility && typeof obj.l3Visibility === "object"
-        ? (obj.l3Visibility as Record<string, unknown>)
-        : {}
-    const excludeRaw = Array.isArray(obj.excludePaths) ? obj.excludePaths : []
-    const excludePaths = Array.from(
-      new Set(
-        excludeRaw
-          .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
-          .map((item) => resolve(item.trim()))
-      )
-    ).slice(0, 64)
+    if (!raw || typeof raw !== "object" || Array.isArray(raw))
+      throw new Error("会话策略格式错误。")
+    const obj = raw as Record<string, unknown>
+    function booleanGroup<T extends Record<string, boolean>>(rawGroup: unknown, defaults: T): T {
+      const result = { ...defaults }
+      if (rawGroup === undefined) return result
+      if (!rawGroup || typeof rawGroup !== "object" || Array.isArray(rawGroup))
+        throw new Error("会话策略开关格式错误。")
+      const group = rawGroup as Record<string, unknown>
+      for (const key of Object.keys(defaults)) {
+        if (!Object.hasOwn(group, key)) continue
+        if (typeof group[key] !== "boolean") throw new Error("会话策略开关格式错误。")
+        Object.assign(result, { [key]: group[key] })
+      }
+      return result
+    }
+
+    const paths = obj.excludePaths === undefined ? [] : obj.excludePaths
+    if (!Array.isArray(paths) || paths.length > 64 ||
+        !paths.every((path): path is string => typeof path === "string" && path.trim().length > 0))
+      throw new Error("会话排除路径格式错误。")
 
     return {
-      sources: {
-        moon: typeof sourcesObj.moon === "boolean" ? sourcesObj.moon : true,
-        codex: typeof sourcesObj.codex === "boolean" ? sourcesObj.codex : true,
-        antigravity:
-          typeof sourcesObj.antigravity === "boolean"
-            ? sourcesObj.antigravity
-            : true,
-      },
-      excludePaths,
-      l3Visibility: {
-        allowToolDetail:
-          typeof l3Obj.allowToolDetail === "boolean"
-            ? l3Obj.allowToolDetail
-            : true,
-        allowArtifacts:
-          typeof l3Obj.allowArtifacts === "boolean"
-            ? l3Obj.allowArtifacts
-            : true,
-        allowThinking:
-          typeof l3Obj.allowThinking === "boolean"
-            ? l3Obj.allowThinking
-            : false,
-      },
-      overlayCopyMode:
-        obj.overlayCopyMode === "prompt" ? "prompt" : "id",
+      sources: booleanGroup(obj.sources, DEFAULT_SESSION_CONFIG.sources),
+      l3Visibility: booleanGroup(obj.l3Visibility, { ...DEFAULT_SESSION_CONFIG.l3Visibility }),
+      excludePaths: [...new Set(paths.map(path => resolve(path.trim())))],
+      overlayCopyMode: obj.overlayCopyMode === "prompt" ? "prompt" : "id",
     }
   }
 
