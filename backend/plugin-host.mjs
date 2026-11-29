@@ -549,6 +549,7 @@ export class PluginHost {
           entry.runtime = createPluginRuntime(entry, common, {
             setTranslationEnabled,
             registerRemoteContextResolver,
+            workbenchBaseUrl: this.workbench.resolvedBaseUrl,
             workbench: (operations) =>
               this.workbench.forModule(workbenchKind, operations),
             mcp: this.ports.projectMcp,

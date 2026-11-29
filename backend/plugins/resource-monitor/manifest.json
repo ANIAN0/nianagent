@@ -1,13 +1,17 @@
 {
   "id": "resource-monitor",
-  "name": "资源监视器",
-  "description": "在 Windows 桌面拖动 Moon 浮窗，单击查看当前实例的进程和主窗口性能。",
-  "version": "0.1.0",
+  "name": "桌面浮窗",
+  "description": "在 Windows 桌面置顶显示 Moon 统一浮窗，支持最近跨工具会话一键复制交接与当前实例性能监控。",
+  "version": "0.2.0",
   "apiVersion": 1,
   "defaultEnabled": false,
   "entries": { "app": "host.mjs" },
   "defaultConfiguration": {},
   "configurationSchema": { "type": "object", "properties": {}, "additionalProperties": false },
   "contributions": [],
-  "effects": ["启用期间显示置顶浮窗，展开时每两秒采集进程和主窗口指标，停用后关闭。"]
+  "effects": [
+    "启用期间显示置顶浮窗，提供最近会话一键复制与性能监控双页签",
+    "通过宿主代理按需拉取本地工作台最近会话摘要，浮窗不直连 HTTP",
+    "停用后立即关闭浮窗进程"
+  ]
 }

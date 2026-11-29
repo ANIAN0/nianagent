@@ -5,6 +5,7 @@ import { createPluginStorage } from "./plugin-storage.mjs"
 
 const grants = {
   setTranslationEnabled: ["selection-translate"],
+  workbenchBaseUrl: ["resource-monitor"],
   workbench: ["notes-workbench", "skill-workbench", "session-workbench"],
   projects: ["agents-md", "project-manager", "skill-workbench"],
   mcp: ["project-manager"],
