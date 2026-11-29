@@ -118,13 +118,13 @@ export function createRepoStore(directory) {
     }, signal)
   }
 
-  function mergeDiscovered(doc, root, discoveredRepos, now) {
+  function mergeDiscovered(doc, root, scanResult, now) {
     const byKey = new Map(doc.repos.map((repo) => [pathKey(repo.path), repo]))
     const seenKeys = new Set()
     let added = 0
     let updated = 0
 
-    for (const item of discoveredRepos) {
+    for (const item of scanResult.repos) {
       const key = pathKey(item.path)
       seenKeys.add(key)
       const existing = byKey.get(key)
@@ -160,6 +160,7 @@ export function createRepoStore(directory) {
       }
     }
 
+    if (scanResult.truncated) return { added, updated, missing: 0 }
     let missing = 0
     for (const repo of doc.repos) {
       if (repo.rootId === root.id && !seenKeys.has(pathKey(repo.path))) {
@@ -213,7 +214,7 @@ export function createRepoStore(directory) {
 
       let summary = { added: 0, updated: 0, missing: 0, truncated: false }
       if (scanResult) {
-        const merged = mergeDiscovered(doc, root, scanResult.repos, now)
+        const merged = mergeDiscovered(doc, root, scanResult, now)
         summary = { ...merged, truncated: scanResult.truncated }
         doc.lastScannedAt = now
       }
@@ -300,8 +301,13 @@ export function createRepoStore(directory) {
     const manualChecks = []
     for (const repo of manualRepos) {
       signal?.throwIfAborted()
-      const info = await inspectGitRepo(repo.path).catch(() => null)
-      manualChecks.push({ id: repo.id, info })
+      try {
+        manualChecks.push({ id: repo.id, info: await inspectGitRepo(repo.path) })
+      } catch (error) {
+        const code = error.cause?.code ?? error.code
+        if (code === "ENOENT" || code === "ENOTDIR") manualChecks.push({ id: repo.id, info: null })
+        else manualChecks.push({ id: repo.id, error: error.message })
+      }
     }
 
     return locked(async (doc, save) => {
@@ -315,16 +321,9 @@ export function createRepoStore(directory) {
       for (const item of results) {
         if (!item.ok) {
           errors.push({ rootPath: item.root.path, error: item.error })
-          for (const repo of doc.repos) {
-            if (repo.rootId === item.root.id) {
-              repo.available = false
-              repo.lastScannedAt = now
-              missing += 1
-            }
-          }
           continue
         }
-        const merged = mergeDiscovered(doc, item.root, item.scanned.repos, now)
+        const merged = mergeDiscovered(doc, item.root, item.scanned, now)
         added += merged.added
         updated += merged.updated
         missing += merged.missing
@@ -334,6 +333,10 @@ export function createRepoStore(directory) {
       for (const check of manualChecks) {
         const existing = doc.repos.find((repo) => repo.id === check.id)
         if (!existing) continue
+        if (check.error) {
+          errors.push({ rootPath: existing.path, error: check.error })
+          continue
+        }
         if (check.info) {
           existing.path = check.info.path
           existing.name = check.info.name

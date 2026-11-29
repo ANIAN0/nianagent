@@ -138,8 +138,9 @@ async function resolveGitDir(repoDir) {
   let info
   try {
     info = await lstat(dotGit)
-  } catch {
-    return null
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null
+    throw error
   }
   if (info.isDirectory()) return dotGit
   if (info.isFile()) {
@@ -149,8 +150,9 @@ async function resolveGitDir(repoDir) {
       if (!match) return null
       const target = match[1].trim()
       return isAbsolute(target) ? resolve(target) : resolve(repoDir, target)
-    } catch {
-      return null
+    } catch (error) {
+      if (error.code === "ENOENT") return null
+      throw error
     }
   }
   return null
@@ -167,10 +169,10 @@ export async function inspectGitRepo(rawDir) {
   let canonical
   try {
     canonical = await realpath(input)
-  } catch {
-    throw new Error(`目录不存在或无法访问：${input}`)
+  } catch (error) {
+    throw new Error(`目录不存在或无法访问：${input}`, { cause: error })
   }
-  const dirStat = await stat(canonical).catch(() => null)
+  const dirStat = await stat(canonical)
   if (!dirStat || !dirStat.isDirectory()) {
     throw new Error(`路径不是目录：${canonical}`)
   }
@@ -236,19 +238,14 @@ export async function scanRootDirectory(rootPath, maxDepth, signal) {
     if (visited.has(key)) return
     visited.add(key)
 
-    const repoInfo = await inspectGitRepo(currentDir).catch(() => null)
+    const repoInfo = await inspectGitRepo(currentDir)
     if (repoInfo) {
       discovered.push(repoInfo)
       return
     }
     if (depth >= depthLimit) return
 
-    let entries
-    try {
-      entries = await readdir(currentDir, { withFileTypes: true })
-    } catch {
-      return
-    }
+    const entries = await readdir(currentDir, { withFileTypes: true })
     for (const entry of entries) {
       signal?.throwIfAborted()
       if (discovered.length >= MAX_REPOS_PER_SCAN) break
