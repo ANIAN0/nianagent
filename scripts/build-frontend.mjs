@@ -14,6 +14,7 @@ const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const defaultManifest = ".vite/manifest.json"
 const graphManifests = {
   app: ".vite/app-manifest.json",
+  overlay: ".vite/overlay-manifest.json",
 }
 
 /** Keep CLI flags used by the existing build command; internal manifests are always generated. */
@@ -74,7 +75,10 @@ export async function loadMoonViteConfig(options = {}) {
 export async function createBuildGraphs(options = {}) {
   const appConfig = await loadMoonViteConfig(options)
   const allEntries = appConfig.build.rolldownOptions.input
-  const graphs = [["app", { app: allEntries.app }]]
+  const graphs = [
+    ["app", { app: allEntries.app }],
+    ["overlay", { overlay: allEntries.overlay }],
+  ]
   return graphs.map(([name, input], index) => {
     const config = appConfig
     return {
@@ -119,7 +123,18 @@ export async function buildFrontend(options = {}) {
       readFileSync(outputPath(outDir, graph.manifest), "utf8")
     )
   }
-  const combined = manifests.app
+  const combined = { ...manifests.app }
+  const overlayKey = (key) =>
+    Object.hasOwn(manifests.app, key) ? "overlay:" + key : key
+  for (const [key, chunk] of Object.entries(manifests.overlay)) {
+    combined[overlayKey(key)] = {
+      ...chunk,
+      ...(chunk.imports && { imports: chunk.imports.map(overlayKey) }),
+      ...(chunk.dynamicImports && {
+        dynamicImports: chunk.dynamicImports.map(overlayKey),
+      }),
+    }
+  }
   const destination = outputPath(outDir, manifestName)
   mkdirSync(dirname(destination), { recursive: true })
   writeFileSync(destination, JSON.stringify(combined, null, 2) + "\n")

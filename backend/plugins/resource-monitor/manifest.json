@@ -1,17 +1,21 @@
 {
   "id": "resource-monitor",
   "name": "桌面浮窗",
-  "description": "在 Windows 桌面置顶显示 Moon 统一浮窗，支持最近跨工具会话一键复制交接与当前实例性能监控。",
-  "version": "0.2.0",
+  "description": "在桌面置顶显示志摩凛 Q 版头像式 Agent 浮窗，提供动态表情反馈、最近跨工具会话一键复制交接与实例性能监控。",
+  "version": "0.3.0",
   "apiVersion": 1,
   "defaultEnabled": false,
   "entries": { "app": "host.mjs" },
   "defaultConfiguration": {},
-  "configurationSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+  "configurationSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
   "contributions": [],
   "effects": [
-    "启用期间显示置顶浮窗，提供最近会话一键复制与性能监控双页签",
-    "通过宿主代理按需拉取本地工作台最近会话摘要，浮窗不直连 HTTP",
-    "停用后立即关闭浮窗进程"
+    "启用期间显示置顶透明桌面浮窗，支持志摩凛多表情动态陪伴、贴边吸附探头与毛玻璃展开面板",
+    "通过宿主代理按需拉取本地工作台最近会话摘要与性能采样，浮窗不直连主窗口敏感能力",
+    "停用后立即销毁浮窗并释放内存"
   ]
 }

@@ -259,6 +259,30 @@ export type FileOpenInput = { path: string; program: string | null }
 export type FileExportInput = { path: string; name: string }
 export type InstalledEditor = { name: string; path: string }
 export type InstalledEditors = InstalledEditor[]
+export type PetOverlayProcessMetric = {
+  pid: number
+  name: string
+  cpuTenths: number
+  memoryBytes: number
+}
+export type PetOverlayPerfSnapshot = {
+  totalCpuTenths: number
+  totalMemoryBytes: number
+  processCount: number
+  processes: PetOverlayProcessMetric[]
+}
+export type PetOverlayActionKind =
+  | "refreshSessions"
+  | "setCopyMode"
+  | "requestPerfSample"
+  | "openSession"
+export type PetOverlayActionInput = {
+  action: PetOverlayActionKind
+  source: string | null
+  copyMode: string | null
+  sessionId: string | null
+}
+export type PetOverlayAvoidFullscreenInput = { enabled: boolean }
 export type DesktopRequests = {
   file_editors: undefined
   file_choose_editor: undefined
@@ -289,6 +313,11 @@ export type DesktopRequests = {
   update_install: UpdateInstallInput
   update_dismiss_error: undefined
   update_acknowledge_updated: undefined
+  pet_overlay_get_perf: undefined
+  pet_overlay_action: PetOverlayActionInput
+  pet_overlay_show_main: undefined
+  pet_overlay_close: undefined
+  pet_overlay_set_avoid_fullscreen: PetOverlayAvoidFullscreenInput
 }
 export type DesktopResults = {
   file_editors: InstalledEditors
@@ -320,6 +349,11 @@ export type DesktopResults = {
   update_install: UpdateState
   update_dismiss_error: UpdateState
   update_acknowledge_updated: null
+  pet_overlay_get_perf: PetOverlayPerfSnapshot
+  pet_overlay_action: null
+  pet_overlay_show_main: null
+  pet_overlay_close: null
+  pet_overlay_set_avoid_fullscreen: null
 }
 export type DesktopCommand = keyof DesktopRequests
 export const desktopCommandMetadata = {
@@ -563,6 +597,48 @@ export const desktopCommandMetadata = {
     result: null,
     effect: "清除新版本首次启动的更新成功标记。",
     source: "src-tauri/src/desktop_commands.rs",
+  },
+  pet_overlay_get_perf: {
+    module: "桌面浮窗",
+    title: "采集当前 Moon 实例进程树性能",
+    input: null,
+    result: "PetOverlayPerfSnapshot",
+    effect:
+      "仅桌面浮窗调用，只读返回当前 Moon 宿主及子进程的 CPU 与工作集内存。",
+    source: "src-tauri/src/pet_overlay.rs",
+  },
+  pet_overlay_action: {
+    module: "桌面浮窗",
+    title: "向桌面浮窗插件发送交互指令",
+    input: "PetOverlayActionInput",
+    result: null,
+    effect:
+      "仅桌面浮窗调用，通过后端代理刷新最近会话、切换复制模式、触发前端性能采样或打开会话。",
+    source: "src-tauri/src/pet_overlay.rs",
+  },
+  pet_overlay_show_main: {
+    module: "桌面浮窗",
+    title: "显示并聚焦 Moon 主窗口",
+    input: null,
+    result: null,
+    effect: "仅桌面浮窗调用，从桌面或托盘恢复主窗口。",
+    source: "src-tauri/src/pet_overlay.rs",
+  },
+  pet_overlay_close: {
+    module: "桌面浮窗",
+    title: "关闭桌面浮窗",
+    input: null,
+    result: null,
+    effect: "仅桌面浮窗调用，停用桌面浮窗插件并释放窗口和后台监听。",
+    source: "src-tauri/src/pet_overlay.rs",
+  },
+  pet_overlay_set_avoid_fullscreen: {
+    module: "桌面浮窗",
+    title: "设置桌面浮窗全屏避让",
+    input: "PetOverlayAvoidFullscreenInput",
+    result: null,
+    effect: "仅桌面浮窗调用，启用后检测到其他应用全屏时自动暂时隐藏浮窗。",
+    source: "src-tauri/src/pet_overlay.rs",
   },
 } as const
 export const desktopSchemaMetadata = {
@@ -978,6 +1054,46 @@ export const desktopSchemaMetadata = {
     properties: { name: { type: "string" }, path: { type: "string" } },
   },
   InstalledEditors: { type: "array", items: { $ref: "InstalledEditor" } },
+  PetOverlayProcessMetric: {
+    type: "object",
+    properties: {
+      pid: { type: "integer" },
+      name: { type: "string" },
+      cpuTenths: { type: "integer" },
+      memoryBytes: { type: "integer" },
+    },
+  },
+  PetOverlayPerfSnapshot: {
+    type: "object",
+    properties: {
+      totalCpuTenths: { type: "integer" },
+      totalMemoryBytes: { type: "integer" },
+      processCount: { type: "integer" },
+      processes: { type: "array", items: { $ref: "PetOverlayProcessMetric" } },
+    },
+  },
+  PetOverlayActionKind: {
+    type: "string",
+    enum: [
+      "refreshSessions",
+      "setCopyMode",
+      "requestPerfSample",
+      "openSession",
+    ],
+  },
+  PetOverlayActionInput: {
+    type: "object",
+    properties: {
+      action: { $ref: "PetOverlayActionKind" },
+      source: { nullable: { type: "string" } },
+      copyMode: { nullable: { type: "string" } },
+      sessionId: { nullable: { type: "string" } },
+    },
+  },
+  PetOverlayAvoidFullscreenInput: {
+    type: "object",
+    properties: { enabled: { type: "boolean" } },
+  },
 } as const
 export type DesktopEvents = {
   "moon://boot-state": BootSnapshot

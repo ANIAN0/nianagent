@@ -997,6 +997,41 @@ export class ConversationService {
     return false
   }
 
+  /** 桌面浮窗只读活动摘要：不含正文、路径或敏感字段。 */
+  petActivitySummary() {
+    let activeRuns = 0
+    let runningTools = 0
+    let pendingApprovals = 0
+    let failedRuns = 0
+    for (const state of this.active.values()) {
+      const pending = this.permissions.pendingFor(state.record?.id).length
+      pendingApprovals += pending
+      const busy =
+        Boolean(state.entry?.busy) ||
+        Boolean(state.controlBusy) ||
+        state.phase === "running" ||
+        state.phase === "stopping"
+      if (busy) activeRuns += 1
+      if (state.phase === "failed") failedRuns += 1
+      if (state.toolProgress) {
+        for (const progress of state.toolProgress.values()) {
+          if (progress?.status === "running") runningTools += 1
+        }
+      }
+    }
+    const phase =
+      pendingApprovals > 0
+        ? "attention"
+        : runningTools > 0
+          ? "working"
+          : activeRuns > 0
+            ? "thinking"
+            : failedRuns > 0
+              ? "error"
+              : "idle"
+    return { phase, activeRuns, runningTools, pendingApprovals }
+  }
+
   maintenanceActivities() {
     return [...this.active]
       .filter(

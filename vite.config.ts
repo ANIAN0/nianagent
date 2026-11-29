@@ -26,6 +26,7 @@ export function createMoonViteConfig() {
       rolldownOptions: {
         input: {
           app: resolve(import.meta.dirname, "index.html"),
+          overlay: resolve(import.meta.dirname, "overlay.html"),
         },
       },
     },

@@ -1,180 +1,237 @@
 import { spawn } from "node:child_process"
 import { setTimeout as delay } from "node:timers/promises"
-import { join } from "node:path"
 import { monitorOperations } from "./contract.mjs"
 
 const SESSION_ID_RE = /^[a-zA-Z0-9:_-]{8,160}$/
+const ALLOWED_SOURCES = new Set(["all", "moon", "codex", "antigravity"])
+const ALLOWED_COPY_MODES = new Set(["id", "prompt"])
 
 export async function activate(host) {
-  if (
-    process.platform !== "win32" ||
-    !/^[1-9]\d*$/.test(process.env.MOON_DESKTOP_PID ?? "")
-  )
-    throw new Error("桌面浮窗需要 Windows 版 Moon 桌面宿主。")
+  let closed = false
+  let activeSource = "all"
+  let recentRequest
+  let lastFrontendPerf = null
+  let savingCopyMode = Promise.resolve()
 
-  let childRef = null
-  const sendLine = (payload) => {
-    const proc = childRef
-    if (!proc?.stdin?.writable) return Promise.resolve(false)
-    return new Promise((resolve) => {
-      proc.stdin.write(JSON.stringify(payload) + "\n", (err) => {
-        resolve(!err)
-      })
-    })
+  const publishSessions = (payload) => {
+    host.emit("recent-sessions", payload)
   }
 
-  let recentRequest
-  const watchRecent = async (source, requestId, signal) => {
-    const publish = (state) => {
-      if (!signal.aborted) return sendLine({ type: "recent_sessions", requestId, ...state })
-    }
+  const watchRecent = async (source, signal) => {
+    const normalized = ALLOWED_SOURCES.has(source) ? source : "all"
     const params = new URLSearchParams({ limit: "8" })
-    if (source !== "all") params.set("source", source)
+    if (normalized !== "all") params.set("source", normalized)
     let previousSnapshot
-    while (!signal.aborted) {
+    let firstCycle = true
+
+    while (!signal.aborted && !closed) {
       try {
-        const url = (await host.workbenchBaseUrl()) + "/api/sessions/recent"
-        const res = await fetch(`${url}?${params}`, {
-          signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]), redirect: "error",
+        const url = await host.workbenchSessionUrl(
+          `/api/sessions/recent?${params}`
+        )
+        const res = await fetch(url, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+          redirect: "error",
         })
         const data = await res.json()
         if (!res.ok) throw new Error(data.error || "会话工作台不可用")
-        const snapshot = JSON.stringify(data)
+        if (!Array.isArray(data.items))
+          throw new Error("最近会话响应格式无效。")
+        const items = data.items.map((row) => {
+          if (
+            typeof row?.session_id !== "string" ||
+            !SESSION_ID_RE.test(row.session_id)
+          )
+            throw new Error("最近会话缺少有效的规范 ID。")
+          return {
+            sessionId: row.session_id,
+            shortId: row.short_id,
+            source: row.source,
+            title: row.title,
+            project: row.project,
+            updatedAt: row.updated_at,
+          }
+        })
+        signal.throwIfAborted()
+        const snapshot = JSON.stringify({
+          copyMode: data.copyMode,
+          items: data.items,
+        })
         if (snapshot !== previousSnapshot) {
-          await publish({ available: true, copyMode: data.copyMode, items: data.items })
+          publishSessions({
+            available: true,
+            source: normalized,
+            copyMode: data.copyMode,
+            items,
+            changed: !firstCycle && previousSnapshot !== undefined,
+          })
           previousSnapshot = snapshot
+          firstCycle = false
         }
-        // Wait on the same policy revision used to select the visible rows.
-        const change = await fetch(`${url}?afterPolicyVersion=${data.policyVersion}`, {
-          signal: AbortSignal.any([signal, AbortSignal.timeout(25000)]), redirect: "error",
+        const waitUrl = new URL(url)
+        waitUrl.searchParams.set(
+          "afterPolicyVersion",
+          String(data.policyVersion)
+        )
+        const change = await fetch(waitUrl, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(25000)]),
+          redirect: "error",
         })
         if (!change.ok) throw new Error("无法确认会话策略")
-        if ((await change.json()).changed) {
+        const policyChange = await change.json()
+        signal.throwIfAborted()
+        if (policyChange.changed) {
           previousSnapshot = undefined
-          await publish({ available: false, reason: "正在更新最近会话…" })
+          publishSessions({
+            available: false,
+            source: normalized,
+            reason: "正在更新最近会话…",
+          })
         }
       } catch (error) {
-        if (signal.aborted) return
+        if (signal.aborted || closed) return
         previousSnapshot = undefined
-        await publish({ available: false, reason: error.message || "工作台服务未运行" })
+        publishSessions({
+          available: false,
+          source: normalized,
+          reason: error?.message || "工作台服务未运行",
+        })
         await delay(2000, undefined, { signal }).catch(() => {})
       }
     }
   }
 
+  const startRecentWatch = (source) => {
+    activeSource = ALLOWED_SOURCES.has(source) ? source : "all"
+    recentRequest?.abort()
+    recentRequest = new AbortController()
+    void watchRecent(activeSource, recentRequest.signal)
+  }
+
   const handleSetCopyMode = async (mode) => {
+    if (!ALLOWED_COPY_MODES.has(mode)) return
     try {
-      const baseUrl = await host.workbenchBaseUrl()
-      const response = await fetch(`${baseUrl}/api/sessions/config`, {
+      host.scope.signal.throwIfAborted()
+      const url = await host.workbenchSessionUrl("/api/sessions/config")
+      const response = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ overlayCopyMode: mode }),
-        signal: AbortSignal.timeout(2000),
+        signal: AbortSignal.any([host.scope.signal, AbortSignal.timeout(2000)]),
         redirect: "error",
       })
       const data = await response.json()
       if (!response.ok || data.config?.overlayCopyMode !== mode) {
         throw new Error(data.error || "复制模式未保存")
       }
-      await sendLine({ type: "config", copyMode: data.config.overlayCopyMode })
+      host.emit("copy-mode", { copyMode: data.config.overlayCopyMode })
     } catch {
-      await sendLine({ type: "config_error" })
+      host.emit("copy-mode", { error: "复制模式保存失败" })
     }
   }
 
   const handleOpenSession = async (sessionId) => {
     if (typeof sessionId !== "string" || !SESSION_ID_RE.test(sessionId)) return
-    const baseUrl = await host.workbenchBaseUrl()
-    const targetUrl = `${baseUrl}/sessions/${encodeURIComponent(sessionId)}`
     try {
-      const opener = spawn("cmd.exe", ["/c", "start", "", targetUrl], {
-        detached: true,
-        stdio: "ignore",
-        windowsHide: true,
-      })
+      const targetUrl = await host.workbenchSessionUrl(
+        `/sessions/${encodeURIComponent(sessionId)}`
+      )
+      const opener =
+        process.platform === "win32"
+          ? spawn("cmd.exe", ["/c", "start", "", targetUrl], {
+              detached: true,
+              stdio: "ignore",
+              windowsHide: true,
+            })
+          : spawn(
+              process.platform === "darwin" ? "open" : "xdg-open",
+              [targetUrl],
+              { detached: true, stdio: "ignore" }
+            )
+      opener.once("error", () =>
+        host.emit("action-error", { error: "无法打开会话，请检查默认浏览器。" })
+      )
       opener.unref()
     } catch {
-      // ignore
+      host.emit("action-error", { error: "当前工作台不可用，无法打开会话。" })
     }
   }
 
-  const child = await host.processes.supervise({
-    name: "overlay",
-    binary: join(
-      process.env.SystemRoot || process.env.SYSTEMROOT || "C:\\Windows",
-      "System32/WindowsPowerShell/v1.0/powershell.exe"
-    ),
-    args: [
-      "-NoProfile",
-      "-NonInteractive",
-      "-STA",
-      "-Command",
-      "$ErrorActionPreference='Stop'; Add-Type -Path './ResourceMonitor.cs' -ReferencedAssemblies System.Windows.Forms,System.Drawing,System.Web.Extensions; [ResourceMonitor]::Run([int]$env:MOON_DESKTOP_PID)",
-    ],
-    cwd: import.meta.dirname,
-    managed: true,
-    stdinMode: "pipe",
-    onQuiesce: "keep",
-    gracefulStop: (proc) => proc.stdin.end(),
-    ready(proc) {
-      return new Promise((resolve, reject) => {
-        let settled = false
-        proc.onLine((line) => {
-          let msg
-          try {
-            msg = JSON.parse(line)
-          } catch {
-            return
-          }
-          if (!msg || typeof msg !== "object") return
-
-          if (!settled) {
-            settled = true
-            if (msg.type === "ready") resolve()
-            else reject(new Error("浮窗启动失败。"))
-            return
-          }
-
-          if (msg.type === "request_perf_sample") {
-            host.emit("sample", { generation: host.generation })
-          } else if (msg.type === "request_recent_sessions") {
-            recentRequest?.abort()
-            recentRequest = new AbortController()
-            void watchRecent(msg.source, msg.requestId, recentRequest.signal)
-          } else if (msg.type === "stop_recent_sessions") {
-            recentRequest?.abort()
-          } else if (msg.type === "set_copy_mode") {
-            void handleSetCopyMode(msg.copyMode)
-          } else if (msg.type === "open_session") {
-            void handleOpenSession(msg.sessionId)
-          }
-        })
-      })
-    },
+  const stopActions = host.onOverlayAction((msg) => {
+    if (closed) return
+    if (msg.action === "refreshSessions") {
+      const nextSource =
+        typeof msg.source === "string" && ALLOWED_SOURCES.has(msg.source)
+          ? msg.source
+          : activeSource
+      startRecentWatch(nextSource)
+    } else if (msg.action === "setCopyMode") {
+      savingCopyMode = savingCopyMode.then(() =>
+        handleSetCopyMode(msg.copyMode)
+      )
+    } else if (msg.action === "requestPerfSample") {
+      if (lastFrontendPerf) host.emit("frontend-perf", lastFrontendPerf)
+      host.emit("sample", { generation: host.generation })
+    } else if (msg.action === "openSession") {
+      void handleOpenSession(msg.sessionId)
+    }
   })
-  childRef = child
-  void child.done.finally(() => recentRequest?.abort()).catch(() => {})
+
+  host.scope.onDispose(stopActions)
+  try {
+    await host.setOverlayEnabled(true)
+  } catch (error) {
+    stopActions()
+    // A timeout can arrive after the native window was created.
+    await host.setOverlayEnabled(false).catch(() => {})
+    throw error
+  }
+  if (!recentRequest) startRecentWatch("all")
+
+  // 实时监测 Moon 本机对话活动摘要，仅状态变化时推送给志摩凛浮窗
+  let lastAgentPhase = "idle"
+  let lastAgentKey = ""
+  const agentPollTimer =
+    typeof host.agentActivitySummary === "function"
+      ? host.scope.setInterval(() => {
+          if (closed) return
+          try {
+            const summary = host.agentActivitySummary()
+            if (!summary) return
+            const key = `${summary.phase}:${summary.activeRuns}:${summary.runningTools}:${summary.pendingApprovals}`
+            if (key === lastAgentKey) return
+            const finishedRun =
+              (lastAgentPhase === "working" || lastAgentPhase === "thinking") &&
+              summary.phase === "idle"
+            lastAgentPhase = summary.phase
+            lastAgentKey = key
+            host.emit("agent-state", {
+              ...summary,
+              justFinished: finishedRun,
+            })
+          } catch {
+            // ignore transient snapshot errors
+          }
+        }, 1200)
+      : null
 
   const operation = (execute) => ({ ...monitorOperations.frontend, execute })
   return {
-    status: () =>
-      child.state === "running" ? "桌面浮窗已就绪" : "浮窗已退出，请重新启用。",
+    status: () => (closed ? "浮窗已关闭" : "志摩凛桌面浮窗已就绪"),
     operations: {
       frontend: operation(async ({ fps, heap, resources }) => {
-        if (!child.stdin.writable) throw new Error("浮窗已退出。")
-        const ok = await sendLine({
-          type: "frontend_perf",
-          fps,
-          heap,
-          resources,
-        })
-        if (!ok) throw new Error("浮窗写入失败。")
+        if (closed) throw new Error("浮窗已退出。")
+        lastFrontendPerf = { fps, heap, resources }
+        host.emit("frontend-perf", lastFrontendPerf)
         return { value: true }
       }),
     },
-    close: () => {
+    close: async () => {
+      closed = true
+      agentPollTimer?.()
+      stopActions()
       recentRequest?.abort()
-      return child.stop()
+      await host.setOverlayEnabled(false)
     },
   }
 }

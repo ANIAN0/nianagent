@@ -112,8 +112,15 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let open = MenuItem::with_id(app, "open", "打开 Moon", true, None::<&str>)?;
+    let pet_overlay = MenuItem::with_id(
+        app,
+        "pet_overlay",
+        "启用/停用桌面浮窗插件",
+        true,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(app, "quit", "退出 Moon", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &pet_overlay, &quit])?;
     let icon = app
         .default_window_icon()
         .cloned()
@@ -129,6 +136,14 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                 if let Err(error) = show_main(app) {
                     report_host_error(&error);
                 }
+            }
+            "pet_overlay" => {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) = crate::pet_overlay::configure_plugin(app, None).await {
+                        report_host_error(&error);
+                    }
+                });
             }
             "quit" => app.exit(0),
             _ => {}

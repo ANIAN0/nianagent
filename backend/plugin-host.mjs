@@ -2,6 +2,7 @@ import { createPluginRuntime } from "./plugin-capabilities.mjs"
 import { bounded } from "./plugin-scope.mjs"
 import { createProjectRegistry } from "./project-registry.mjs"
 import { setTranslationEnabled } from "./native-translation.mjs"
+import { setOverlayEnabled, onOverlayAction } from "./native-overlay.mjs"
 import { loadPiSdk } from "./pi-sdk.mjs"
 import { existsSync } from "node:fs"
 import {
@@ -548,8 +549,11 @@ export class PluginHost {
           }
           entry.runtime = createPluginRuntime(entry, common, {
             setTranslationEnabled,
+            setOverlayEnabled,
+            onOverlayAction,
+            agentActivitySummary: this.ports.agentActivitySummary,
             registerRemoteContextResolver,
-            workbenchBaseUrl: this.workbench.resolvedBaseUrl,
+            workbenchSessionUrl: this.workbench.verifiedSessionUrl,
             workbench: (operations) =>
               this.workbench.forModule(workbenchKind, operations),
             mcp: this.ports.projectMcp,

@@ -547,3 +547,48 @@ pub struct InstalledEditor {
 }
 
 pub type InstalledEditors = Vec<InstalledEditor>;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PetOverlayProcessMetric {
+    pub pid: u64,
+    pub name: String,
+    pub cpu_tenths: u64,
+    pub memory_bytes: u64,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PetOverlayPerfSnapshot {
+    pub total_cpu_tenths: u64,
+    pub total_memory_bytes: u64,
+    pub process_count: u64,
+    pub processes: Vec<PetOverlayProcessMetric>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PetOverlayActionKind {
+    #[serde(rename = "refreshSessions")]
+    RefreshSessions,
+    #[serde(rename = "setCopyMode")]
+    SetCopyMode,
+    #[serde(rename = "requestPerfSample")]
+    RequestPerfSample,
+    #[serde(rename = "openSession")]
+    OpenSession,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PetOverlayActionInput {
+    pub action: PetOverlayActionKind,
+    pub source: Option<String>,
+    pub copy_mode: Option<String>,
+    pub session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PetOverlayAvoidFullscreenInput {
+    pub enabled: bool,
+}

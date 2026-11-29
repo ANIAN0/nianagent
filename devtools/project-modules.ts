@@ -100,8 +100,20 @@ export const codeModules = [
       "backend/extension",
       "backend/extensions",
       "backend/workbench-pi.test.mjs",
+      "backend/native-overlay.mjs",
     ],
     entry: "src/features/plugins/plugin-settings.tsx",
+  },
+  {
+    id: "pet-overlay",
+    title: "桌面浮窗宠物",
+    task: "以志摩凛 Q 版头像浮窗展示状态、最近会话交接与实例监控",
+    description:
+      "使用独立透明 Tauri 副窗承载桌面宠物交互，通过最小权限原生命令与插件代理联动最近会话与性能采样。",
+    boundary:
+      "浮窗不直接调用主窗口敏感能力，所有会话与策略读取均经由受控代理。",
+    prefixes: ["src/features/pet-overlay/", "public/pet-rin/"],
+    entry: "src/features/pet-overlay/pet-overlay-app.tsx",
   },
   {
     id: "startup",

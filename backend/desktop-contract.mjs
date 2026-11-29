@@ -281,6 +281,33 @@ export const desktopSchemas = {
   FileExportInput: object({ path: str, name: str }),
   InstalledEditor: object({ name: str, path: str }),
   InstalledEditors: array(ref("InstalledEditor")),
+  PetOverlayProcessMetric: object({
+    pid: num,
+    name: str,
+    cpuTenths: num,
+    memoryBytes: num,
+  }),
+  PetOverlayPerfSnapshot: object({
+    totalCpuTenths: num,
+    totalMemoryBytes: num,
+    processCount: num,
+    processes: array(ref("PetOverlayProcessMetric")),
+  }),
+  PetOverlayActionKind: enumeration(
+    "refreshSessions",
+    "setCopyMode",
+    "requestPerfSample",
+    "openSession"
+  ),
+  PetOverlayActionInput: object({
+    action: ref("PetOverlayActionKind"),
+    source: nullable(str),
+    copyMode: nullable(str),
+    sessionId: nullable(str),
+  }),
+  PetOverlayAvoidFullscreenInput: object({
+    enabled: bool,
+  }),
 }
 const command = (module, title, input, result, effect) => ({
   module,
@@ -509,6 +536,56 @@ export const desktopCommands = {
     null,
     "清除新版本首次启动的更新成功标记。"
   ),
+  pet_overlay_get_perf: {
+    ...command(
+      "桌面浮窗",
+      "采集当前 Moon 实例进程树性能",
+      null,
+      "PetOverlayPerfSnapshot",
+      "仅桌面浮窗调用，只读返回当前 Moon 宿主及子进程的 CPU 与工作集内存。"
+    ),
+    source: "src-tauri/src/pet_overlay.rs",
+  },
+  pet_overlay_action: {
+    ...command(
+      "桌面浮窗",
+      "向桌面浮窗插件发送交互指令",
+      "PetOverlayActionInput",
+      null,
+      "仅桌面浮窗调用，通过后端代理刷新最近会话、切换复制模式、触发前端性能采样或打开会话。"
+    ),
+    source: "src-tauri/src/pet_overlay.rs",
+  },
+  pet_overlay_show_main: {
+    ...command(
+      "桌面浮窗",
+      "显示并聚焦 Moon 主窗口",
+      null,
+      null,
+      "仅桌面浮窗调用，从桌面或托盘恢复主窗口。"
+    ),
+    source: "src-tauri/src/pet_overlay.rs",
+  },
+  pet_overlay_close: {
+    ...command(
+      "桌面浮窗",
+      "关闭桌面浮窗",
+      null,
+      null,
+      "仅桌面浮窗调用，停用桌面浮窗插件并释放窗口和后台监听。"
+    ),
+    source: "src-tauri/src/pet_overlay.rs",
+  },
+  pet_overlay_set_avoid_fullscreen: {
+    ...command(
+      "桌面浮窗",
+      "设置桌面浮窗全屏避让",
+      "PetOverlayAvoidFullscreenInput",
+      null,
+      "仅桌面浮窗调用，启用后检测到其他应用全屏时自动暂时隐藏浮窗。"
+    ),
+    source: "src-tauri/src/pet_overlay.rs",
+  },
 }
 export const desktopEvents = {
   "moon://boot-state": "BootSnapshot",

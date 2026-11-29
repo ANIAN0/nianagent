@@ -8,6 +8,7 @@ mod migration;
 mod models;
 mod native_directory;
 mod native_files;
+mod pet_overlay;
 mod profile;
 #[cfg(windows)]
 mod selection_translate;
@@ -92,7 +93,12 @@ pub fn run() -> Result<(), String> {
             boot::boot_get_state,
             boot::boot_retry,
             boot::boot_acknowledge_frontend,
-            boot::boot_exit
+            boot::boot_exit,
+            pet_overlay::pet_overlay_get_perf,
+            pet_overlay::pet_overlay_action,
+            pet_overlay::pet_overlay_show_main,
+            pet_overlay::pet_overlay_close,
+            pet_overlay::pet_overlay_set_avoid_fullscreen
         ]);
     let app = builder
         .plugin(tauri_plugin_dialog::init())
@@ -109,7 +115,16 @@ pub fn run() -> Result<(), String> {
                 name,
                 "boot_get_state" | "boot_retry" | "boot_acknowledge_frontend" | "boot_exit"
             );
-            let allowed = label == "main" && (backend_ready || boot_command);
+            let overlay_command = matches!(
+                name,
+                "pet_overlay_get_perf"
+                    | "pet_overlay_action"
+                    | "pet_overlay_show_main"
+                    | "pet_overlay_close"
+                    | "pet_overlay_set_avoid_fullscreen"
+            );
+            let allowed = (label == "main" && !overlay_command && (backend_ready || boot_command))
+                || (label == pet_overlay::OVERLAY_LABEL && overlay_command && backend_ready);
             if !allowed {
                 invoke.resolver.reject(desktop_runtime::issue(
                     desktop_contract_generated::IssueCode::Unavailable,
@@ -143,6 +158,7 @@ pub fn run() -> Result<(), String> {
                     diagnostics::log_step(event, &attempt_id, duration_ms, "committed", "", "");
                 }
                 app.manage(boot.clone());
+                app.manage(pet_overlay::OverlayRuntime::new(paths.data.join("webview")));
                 app.manage(models::ModelBackend::new(app.handle(), &paths)?);
                 // 沿用正式 WindowConfig 的 URL、尺寸和窗口行为，仅显式绑定已核验的数据根。
                 // 所有自动窗口已禁用，创建完成并确认实际 WebView2 环境后才能启动 Node。

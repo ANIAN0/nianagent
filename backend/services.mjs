@@ -55,6 +55,7 @@ export class MoonServices {
         if (this.sessions.hasBusyWork() || this.conversations.hasPendingWork())
           throw new Error("当前执行或审批结束后才能更改插件。")
       },
+      agentActivitySummary: () => this.conversations.petActivitySummary(),
       dispatch: options.dispatchRequest ?? this.dispatch.bind(this),
       // T20-3：传输终态日志只读诊断端口（logs 插件消费），未装配时为 undefined
       operationLog: options.operationLog,

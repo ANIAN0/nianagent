@@ -5,7 +5,10 @@ import { createPluginStorage } from "./plugin-storage.mjs"
 
 const grants = {
   setTranslationEnabled: ["selection-translate"],
-  workbenchBaseUrl: ["resource-monitor"],
+  setOverlayEnabled: ["resource-monitor"],
+  onOverlayAction: ["resource-monitor"],
+  agentActivitySummary: ["resource-monitor"],
+  workbenchSessionUrl: ["resource-monitor"],
   workbench: ["notes-workbench", "skill-workbench", "session-workbench"],
   projects: ["agents-md", "project-manager", "skill-workbench"],
   mcp: ["project-manager"],
@@ -35,12 +38,7 @@ export function createPluginRuntime(entry, common, privileged) {
       dataRoot: ["remote-access"],
       materials: ["remote-access", "file-workbench"],
       sessions: ["remote-access"],
-      workspaces: [
-        "agents-md",
-        "project-manager",
-        "git-repos",
-        "remote-access",
-      ],
+      workspaces: ["project-manager", "git-repos", "remote-access"],
     }
     for (const [name, ids] of Object.entries(compatibility)) {
       if (!ids.includes(entry.id)) delete capabilities[name]
@@ -98,8 +96,7 @@ export function createPluginRuntime(entry, common, privileged) {
         for (const [action, ms] of [
           [
             () =>
-              entry.sourceKind === "bundled" &&
-              closeExecGrants.has(entry.id)
+              entry.sourceKind === "bundled" && closeExecGrants.has(entry.id)
                 ? processes.releasing(applicationClose)
                 : applicationClose(),
             5100,

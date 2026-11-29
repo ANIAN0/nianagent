@@ -170,6 +170,12 @@ impl ModelBackend {
         bridge.take();
         Ok(())
     }
+    pub fn send_host_notification(&self, payload: &Value) -> Result<(), String> {
+        let guard = self.bridge.lock().map_err(|_| "模型后端状态锁定失败。")?;
+        let bridge = guard.as_ref().ok_or("业务后端未启动。")?;
+        write_message(&bridge.input, payload)
+    }
+
     pub fn shutdown(&self) {
         // Mark terminal before waiting for the bridge lock. Pending callers must
         // never create another process while the application is exiting.
@@ -376,6 +382,23 @@ impl ModelBackend {
                             }
                             continue;
                         }
+                        if value["operation"] == "$petOverlay" {
+                            let id = value["id"].clone();
+                            let enabled = value["enabled"].as_bool() == Some(true);
+                            // This reader runs off the UI thread. Keep window operations in
+                            // wire order and leave the WebView2 message loop free to run.
+                            let result = host_app
+                                .as_ref()
+                                .ok_or_else(|| "桌面宿主未就绪。".to_owned())
+                                .and_then(|app| crate::pet_overlay::set_enabled(app, enabled));
+                            let _ = write_message(
+                                &host_input,
+                                &json!({
+                                    "operation": "$petOverlayReply", "id": id, "error": result.err(),
+                                }),
+                            );
+                            continue;
+                        }
                         if value["operation"] == "$hostRequest" {
                             native_directory::handle_request(
                                 host_app.as_ref(),
@@ -494,7 +517,7 @@ pub async fn model_request(
     let timeout = if operation == "workspaceChoose" || operation == "materialChoose" {
         610
     } else {
-        60
+        300
     };
     let receiver = backend.send(&request_id, &operation, input, Some(&trace_id))?;
     let started = std::time::Instant::now();
