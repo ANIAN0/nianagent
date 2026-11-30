@@ -1,7 +1,7 @@
 import { lstat, mkdir, readFile, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
-import { spawnSync } from "node:child_process"
+import { spawn } from "node:child_process"
 import {
   githubRequest,
   releaseAssets,
@@ -118,7 +118,7 @@ async function normalize() {
   const canonical = canonicalManifest(original, installer, version)
   const bytes = Buffer.from(`${JSON.stringify(canonical, null, 2)}\n`)
   await writeFile(resolve(directory, "latest.json"), bytes)
-  const check = spawnSync(
+  const check = spawn(
     process.execPath,
     ["scripts/verify-release-assets.mjs", directory],
     {
@@ -126,7 +126,11 @@ async function normalize() {
       stdio: "inherit",
     }
   )
-  if (check.status !== 0)
+  const exitCode = await new Promise((accept, reject) => {
+    check.once("error", reject)
+    check.once("close", accept)
+  })
+  if (exitCode !== 0)
     throw new Error("规范清单对应的实际安装包签名或可信版本无效")
   if (JSON.stringify(original) !== JSON.stringify(canonical) || !latest) {
     // 公开前再次确认状态及安装包 ID，只有未签名的 latest.json 可以替换。
