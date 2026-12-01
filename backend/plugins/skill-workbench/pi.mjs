@@ -1,15 +1,19 @@
 // @ts-check
-import { readOnlyTools, skillTools } from "./tool-catalog.mjs"
+import { readOnlyTools, skillTools, managementTools } from "./tool-catalog.mjs"
 
 const prefix = "moon_ext__skill-workbench__"
-const names = new Set(skillTools.map((tool) => tool.name))
+const names = new Set(
+  [...skillTools, ...managementTools].map((tool) => tool.name)
+)
 
 export const toolPolicy = (name) => {
   const operation = name.startsWith(prefix) ? name.slice(prefix.length) : ""
   if (!names.has(operation)) return undefined
   return {
     effect: readOnlyTools.has(operation) ? "read" : "write",
-    resource: "record",
+    resource: managementTools.some((tool) => tool.name === operation)
+      ? "file"
+      : "record",
   }
 }
 

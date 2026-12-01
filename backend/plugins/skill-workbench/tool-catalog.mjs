@@ -1,3 +1,4 @@
+import { skillWorkbenchOperations } from "./contract.mjs"
 const obj = (properties, required = Object.keys(properties)) => ({
   type: "object",
   properties,
@@ -151,8 +152,24 @@ export const skillTools = [
   },
 ]
 
+export const managementTools = [
+  ["list_library", "libraryList", true],
+  ["list_installations", "listInstallations", true],
+  ["preview_import", "previewImport", false],
+  ["apply_import", "applyImport", false],
+  ["preview_project_install", "previewInstall", false],
+  ["apply_project_install", "applyInstall", false],
+  ["read_install_receipt", "installResult", true],
+].map(([name, operation, readOnlyHint]) => ({
+  name,
+  operation,
+  description: skillWorkbenchOperations[operation].title,
+  inputSchema: skillWorkbenchOperations[operation].input,
+  shareable: false,
+  annotations: { readOnlyHint },
+}))
 export const readOnlyTools = new Set(
-  skillTools
+  [...skillTools, ...managementTools]
     .filter((tool) => tool.annotations.readOnlyHint)
     .map((tool) => tool.name)
 )

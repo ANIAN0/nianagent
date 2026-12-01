@@ -308,10 +308,11 @@ export class SkillWorkbenchStore {
     })
   }
 
-  /** @param {string} skillId */
-  deleteSkill(skillId) {
+  /** @param {string} skillId @param {number} [revision] */
+  deleteSkill(skillId, revision = undefined) {
     return this.tx(() => {
-      this.requireSkill(skillId)
+      const row = this.requireSkill(skillId)
+      if (revision !== undefined && row.draftRevision !== revision) throw new SkillStoreError("REVISION_CONFLICT", "草稿已变化，请重新预览。", 409)
       this.db.prepare("DELETE FROM skills WHERE id = ?").run(skillId)
       return { deleted: true, skillId }
     })

@@ -35,8 +35,8 @@ export async function prepareReplacement(
   signal
 ) {
   const { mode, row, target } = plan
-  const source = row.source
-  if (!source || (await realpath(source)) !== source)
+  const source = row.source && (await realpath(row.source))
+  if (!source || (source !== row.source && !plan.managedSource))
     throw new Error("共享源尚未登记或已移动。")
   const destination = mode === "publish" ? source : target
   if (mode !== "publish") separate(source, target)
@@ -139,7 +139,7 @@ export async function applyReplacement(plan, save, signal) {
     try {
       if (mode === "takeover")
         await symlink(
-          r.source,
+          plan.row.source,
           stage,
           process.platform === "win32" ? "junction" : "dir"
         )

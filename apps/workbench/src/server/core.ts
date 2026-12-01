@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { workbenchDirectories } from "../../../../backend/workbench-settings.mjs"
-import { join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { workbenchPort } from "./workbench-port"
 
 export function repoRoot(): string {
@@ -19,8 +19,13 @@ export function getSharedCore() {
   // 原单模块命令传入的目录只属于被指定的模块。
   const legacy = process.env.MOON_WORKBENCH_DATA_DIR
   const legacySkills = process.env.MOON_WORKBENCH_APP === "skills"
+  const skillOverride = process.env.MOON_SKILLS_DATA_DIR || (legacySkills && legacy)
+  const skillPath = skillOverride ? resolve(skillOverride) : dirs.skills
+  const conventional = basename(skillPath) === "skill-workbench" && basename(dirname(skillPath)) === "plugins"
   return {
     port: workbenchPort(),
+    projectDataRoot: process.env.MOON_PROJECT_DATA_DIR || process.env.MOON_DATA_DIR ||
+      (conventional ? dirname(dirname(skillPath)) : undefined),
     dataDirs: {
       notes: resolve(
         process.env.MOON_NOTES_DATA_DIR ||

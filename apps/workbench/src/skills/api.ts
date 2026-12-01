@@ -1,6 +1,7 @@
 const normalizeSkillsApiPath = (path: string) => {
   if (path === "/api/skills" || path.startsWith("/api/skills/")) return path
-  if (path.startsWith("/api/")) return `/api/skills/${path.slice("/api/".length)}`
+  if (path.startsWith("/api/"))
+    return `/api/skills/${path.slice("/api/".length)}`
   return path
 }
 
@@ -111,4 +112,29 @@ export type VersionCompare = {
     to: (SkillBlock & { index: number }) | null
   }>
   revisions: SkillRevision[]
+}
+
+export type DraftInput = {
+  slug: string
+  name: string
+  description: string
+  reason: string
+}
+
+export async function createSkillDraft(payload: DraftInput) {
+  try {
+    const created = await api<SkillDetail>("/api/skills", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    })
+    return { id: created.skill.id, created }
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error
+    const { skills } = await api<{ skills: SkillSummary[] }>("/api/skills")
+    const existing = skills.find(
+      (item) => item.slug === payload.slug.toLowerCase()
+    )
+    if (!existing) throw error
+    return { id: existing.id, created: undefined }
+  }
 }

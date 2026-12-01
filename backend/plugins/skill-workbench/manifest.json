@@ -1,7 +1,7 @@
 {
   "id": "skill-workbench",
   "name": "Skill 工作台",
-  "description": "将 Skill 主文档按自包含段落解耦，支持增删改、调序、修改原因日志、版本与段落溯源视图，并可导出标准 Skill 目录。",
+  "description": "管理自建和外部 Skill，从 skills.sh、Git 或本地导入原包，按版本维护自建内容并通过共享链接分发到项目。",
   "version": "0.1.0",
   "apiVersion": 1,
   "defaultEnabled": true,
@@ -20,7 +20,7 @@
   "effects": [
     "仅监听 127.0.0.1 的共享可配置端口（默认 19830），允许本机程序直接访问独立 Skill 工作台窗口",
     "在插件数据目录保存 Skill 段落、附属脚本/文件、版本快照和变更原因日志",
-    "按用户请求导出标准 Skill 目录"
+    "将外部原包保存在 Moon 全局目录，按用户确认更新共享内容、创建项目链接或导出标准目录"
   ],
   "contributions": [
     {

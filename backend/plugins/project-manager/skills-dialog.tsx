@@ -28,7 +28,6 @@ import {
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { notifyToast } from "@/components/ui/notification-toast"
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import {
   Select,
   SelectContent,
@@ -79,6 +78,24 @@ const SKILL_STATE_META: Record<
     hint: string
   }
 > = {
+  missing: {
+    label: "目录缺失",
+    dotClass: "bg-destructive",
+    group: "issue",
+    hint: "绑定的目录不存在",
+  },
+  redirected: {
+    label: "链接已改向",
+    dotClass: "bg-destructive",
+    group: "issue",
+    hint: "实际链接与登记的来源不一致",
+  },
+  copy: {
+    label: "历史副本",
+    dotClass: "bg-muted-foreground",
+    group: "managed",
+    hint: "迁移为链接前可核对差异并保留备份",
+  },
   sharedLink: {
     label: "共享链接",
     dotClass: "bg-emerald-500",
@@ -125,21 +142,6 @@ const SKILL_STATE_META: Record<
 
 const LOCATIONS = [".agents/skills", ".claude/skills"] as const
 
-function detectLocation(path: string): string {
-  const hasClaude = path.includes(".claude")
-  const hasAgents = path.includes(".agents")
-  if (hasClaude && !hasAgents) return ".claude/skills"
-  return ".agents/skills"
-}
-
-function locationTag(path: string): string {
-  const hasClaude = path.includes(".claude")
-  const hasAgents = path.includes(".agents")
-  if (hasClaude && hasAgents) return ".agents · .claude"
-  if (hasClaude) return ".claude/skills"
-  return ".agents/skills"
-}
-
 type SkillFilter = "all" | "managed" | "local" | "issue"
 
 const SKILL_FILTER_LABELS: Record<SkillFilter, string> = {
@@ -172,7 +174,6 @@ export const SkillsPanel = forwardRef<
   const [library, setLibrary] = useState<LibrarySkill[]>([])
   const [skillId, setSkillId] = useState("")
   const [location, setLocation] = useState<string>(LOCATIONS[0])
-  const [installMode, setInstallMode] = useState<"link" | "copy">("link")
   const [conflict, setConflict] = useState<PendingConflict>()
   const [decisions, setDecisions] = useState<Record<string, string>>({})
   const displayConflict = useRetainedValue(conflict)
@@ -182,7 +183,6 @@ export const SkillsPanel = forwardRef<
       const rows = await invoke<LibrarySkill[]>("listSkills", { projectId })
       setLibrary(rows)
       setSkillId(rows[0]?.id ?? "")
-      setInstallMode("link")
       setLocation(LOCATIONS[0])
       setAddOpen(true)
     })
@@ -225,14 +225,23 @@ export const SkillsPanel = forwardRef<
 
   async function triggerRowAction(
     item: SkillSection["items"][number],
-    mode: "source" | "takeover" | "detach" | "unlink" | "publish",
+    mode: "source" | "takeover" | "unlink" | "publish",
     actionLabel: string
   ) {
     await run(async () => {
-      const rows = await invoke<LibrarySkill[]>("listSkills", { projectId })
-      const matched = rows.find((r) => r.slug === item.name)
+      const rows =
+        mode === "source"
+          ? []
+          : await invoke<LibrarySkill[]>("listSkills", { projectId })
+      const matches = rows.filter((r) => r.slug === item.name)
+      const matched =
+        rows.find((row) => row.id === item.libraryId) ??
+        matches.find((r) => r.source === item.resolved) ??
+        (matches.length === 1 ? matches[0] : undefined)
+      if (!matched && matches.length > 1)
+        throw new Error("有多个同名条目，请按来源选择。")
       let targetLibraryId = matched?.id ?? ""
-      if (!targetLibraryId && mode === "source") {
+      if (mode === "source") {
         if (!/^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]?$/.test(item.name)) {
           throw new Error(
             `「${item.name}」不符合 Skill 标识符规范（仅支持小写字母、数字和连字符）。`
@@ -243,7 +252,7 @@ export const SkillsPanel = forwardRef<
       if (!targetLibraryId) {
         throw new Error(`Skill 工作台库中未找到「${item.name}」。`)
       }
-      const itemLocation = detectLocation(item.path)
+      const itemLocation = item.location
       const paths = await buildPreview({
         kind: "skill.bind",
         libraryId: targetLibraryId,
@@ -418,7 +427,7 @@ export const SkillsPanel = forwardRef<
                 {pagedItems.map((item) => {
                   const rowKey = item.name + ":" + item.path
                   const meta = SKILL_STATE_META[item.state]
-                  const loc = locationTag(item.path)
+                  const loc = item.location || "位置未知"
 
                   return (
                     <TableRow key={rowKey}>
@@ -464,19 +473,20 @@ export const SkillsPanel = forwardRef<
                             />
                             <DropdownMenuContent align="end">
                               <DropdownMenuGroup>
-                                {item.state === "local" && (
+                                {(item.state === "local" ||
+                                  item.state === "copy") && (
                                   <>
                                     <DropdownMenuItem
                                       onClick={() =>
                                         void triggerRowAction(
                                           item,
                                           "source",
-                                          "登记为共享源"
+                                          "收入外部库"
                                         )
                                       }
                                     >
                                       <Upload />
-                                      登记为共享源
+                                      收入外部库
                                     </DropdownMenuItem>
                                     <DropdownMenuItem
                                       onClick={() =>
@@ -494,17 +504,6 @@ export const SkillsPanel = forwardRef<
                                 )}
                                 {item.state === "sharedLink" && (
                                   <>
-                                    <DropdownMenuItem
-                                      onClick={() =>
-                                        void triggerRowAction(
-                                          item,
-                                          "detach",
-                                          "转为独立副本"
-                                        )
-                                      }
-                                    >
-                                      转为独立副本
-                                    </DropdownMenuItem>
                                     <DropdownMenuItem
                                       variant="destructive"
                                       onClick={() =>
@@ -607,25 +606,6 @@ export const SkillsPanel = forwardRef<
                 )}
               </Field>
               <Field>
-                <FieldLabel>安装方式</FieldLabel>
-                <RadioGroup
-                  value={installMode}
-                  onValueChange={(v) =>
-                    setInstallMode(v === "copy" ? "copy" : "link")
-                  }
-                  className="grid grid-cols-2 gap-2"
-                >
-                  <label className="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs hover:bg-muted/50 has-data-checked:border-primary/40 has-data-checked:bg-primary/5">
-                    <RadioGroupItem value="link" />
-                    <span>共享链接</span>
-                  </label>
-                  <label className="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs hover:bg-muted/50 has-data-checked:border-primary/40 has-data-checked:bg-primary/5">
-                    <RadioGroupItem value="copy" />
-                    <span>独立副本</span>
-                  </label>
-                </RadioGroup>
-              </Field>
-              <Field>
                 <FieldLabel>安装位置</FieldLabel>
                 <Choice
                   label="安装位置"
@@ -659,7 +639,7 @@ export const SkillsPanel = forwardRef<
                     {
                       libraryId: skillId,
                       location,
-                      mode: installMode,
+                      mode: "link",
                       decisions: {},
                     },
                     `添加 ${selectedLibrary?.name ?? "Skill"}`

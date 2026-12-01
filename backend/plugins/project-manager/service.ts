@@ -9,6 +9,9 @@ export type Project = {
 }
 
 export const skillLabels = {
+  missing: "目录缺失",
+  redirected: "链接已改向",
+  copy: "历史副本",
   unknownLink: "目录链接 · 来源未确认",
   local: "独立目录",
   sharedLink: "共享链接",
@@ -23,7 +26,12 @@ type Section<T> = {
   error: string
 }
 
-export type SkillSection = Section<{ state: keyof typeof skillLabels }>
+export type SkillSection = Section<{
+  state: keyof typeof skillLabels
+  resolved: string
+  location: string
+  libraryId?: string
+}>
 export type McpSection = Section<{
   client: string
   scope: "personal" | "project"

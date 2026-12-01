@@ -1,5 +1,6 @@
 "use client"
 
+import { SkillLoading } from "./skill-loading"
 import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import { PanelLeft, Plus, Search, Trash2 } from "lucide-react"
 import { Badge } from "@/ui/badge"
@@ -33,13 +34,22 @@ export function SkillSidebar({
   onDelete: (skill: SkillSummary) => void
 }) {
   return (
-    <aside className="flex w-full shrink-0 flex-col md:w-[280px] border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
+    <aside className="flex w-full shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:w-56 xl:w-64">
       <div className="flex h-12 shrink-0 items-center justify-between border-b border-sidebar-border px-3">
         <div className="flex items-center gap-2">
-          <Button type="button" variant="ghost" size="icon-sm" className="md:hidden" aria-label="收起侧栏" onClick={onClose}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="md:hidden"
+            aria-label="收起侧栏"
+            onClick={onClose}
+          >
             <PanelLeft />
           </Button>
-          <span className="text-[15px] font-semibold tracking-tight">moon</span>
+          <span className="text-[15px] font-semibold tracking-tight">
+            自建 Skill
+          </span>
         </div>
         <Button
           type="button"
@@ -60,7 +70,8 @@ export function SkillSidebar({
           <Input
             value={search}
             onChange={(e) => onSearch(e.target.value)}
-            placeholder="搜索 Skill…"
+            aria-label="搜索自建 Skill"
+            placeholder="搜索自建 Skill…"
             className="h-8 pl-8 text-xs"
           />
         </div>
@@ -68,15 +79,24 @@ export function SkillSidebar({
 
       <div className="flex-1 overflow-y-auto p-2">
         {loading ? (
-          <p className="p-3 text-xs text-muted-foreground">加载中…</p>
+          <SkillLoading label="正在读取自建 Skill 列表" />
         ) : error ? (
-          <div className="flex flex-col items-start gap-2 p-3 text-xs" role="status">
-            <p className="min-w-0 break-all text-destructive">列表加载失败 · {error}</p>
-            <Button type="button" variant="outline" size="xs" onClick={onRetry}>重试</Button>
+          <div
+            className="flex flex-col items-start gap-2 p-3 text-xs"
+            role="status"
+          >
+            <p className="min-w-0 break-all text-destructive">
+              列表加载失败 · {error}
+            </p>
+            <Button type="button" variant="outline" size="xs" onClick={onRetry}>
+              重试
+            </Button>
           </div>
         ) : skills.length === 0 ? (
           <p className="p-3 text-xs text-muted-foreground">
-            {search.trim() ? "没有匹配的 Skill。" : "暂无 Skill，点击右上角新建。"}
+            {search.trim()
+              ? "没有匹配的 Skill。"
+              : "暂无 Skill，点击右上角新建。"}
           </p>
         ) : (
           <div className="flex flex-col gap-0.5">
@@ -95,7 +115,7 @@ export function SkillSidebar({
                     type="button"
                     aria-current={active ? "true" : undefined}
                     onClick={() => onSelect(s.id)}
-                    className="min-w-0 flex-1 cursor-pointer rounded-lg py-2 pl-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    className="min-w-0 flex-1 cursor-pointer rounded-lg py-2 pl-2.5 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
                   >
                     <span className="flex items-center gap-1.5">
                       <span className="truncate text-[13px] font-medium">
@@ -117,7 +137,8 @@ export function SkillSidebar({
                     variant="ghost"
                     size="icon-xs"
                     onClick={() => onDelete(s)}
-                    className="opacity-0 text-muted-foreground group-hover:opacity-100 group-focus-within:opacity-100 hover:text-destructive"
+                    className="text-muted-foreground opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:text-destructive"
+                    title={`删除 ${s.name}`}
                     aria-label={`删除 ${s.name}`}
                   >
                     <Trash2 className="size-3.5" />

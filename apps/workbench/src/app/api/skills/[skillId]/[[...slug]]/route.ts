@@ -1,3 +1,4 @@
+import { management } from "@/server/skill-management/management.mjs"
 import { NextResponse } from "next/server"
 import { getSkillsRuntime } from "@/server/skills-runtime"
 
@@ -32,7 +33,14 @@ async function handle(
         )
       }
       if (method === "DELETE") {
-        return NextResponse.json(runtime.service.deleteSkill(skillId))
+        const revision = url.searchParams.get("revision")
+        try {
+          return NextResponse.json(await management.deleteAuthored(skillId, revision === null ? undefined : Number(revision)))
+        } catch (error) {
+          if ((error as { status?: number }).status === 409)
+            return NextResponse.json({ error: (error as Error).message }, { status: 409 })
+          throw error
+        }
       }
     }
 

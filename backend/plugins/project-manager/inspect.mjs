@@ -1,4 +1,6 @@
-import { lstat, open, readdir, realpath } from "node:fs/promises"
+import { inspectSkills } from "../../plugin-sdk/index.mjs"
+export { inspectSkills }
+import { lstat, open, realpath } from "node:fs/promises"
 import { join } from "node:path"
 import { parse } from "smol-toml"
 
@@ -30,46 +32,9 @@ export async function readLocal(root, relative) {
   }
 }
 
-async function inspectSkills(root, signal, sources) {
-  const rows = new Map()
-  const problems = []
-  for (const base of [".agents/skills", ".claude/skills"]) {
-    const folder = join(root, base)
-    let entries
-    try {
-      entries = await readdir(folder, { withFileTypes: true })
-    } catch (error) {
-      if (error.code !== "ENOENT") problems.push(base + " 无法读取")
-      continue
-    }
-    for (const entry of entries) {
-      signal?.throwIfAborted()
-      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue
-      const path = join(folder, entry.name)
-      let canonical = path
-      let state = entry.isSymbolicLink() ? "unknownLink" : "local"
-      try {
-        canonical = await realpath(path)
-        if (sources.has(canonical))
-          state = entry.isSymbolicLink() ? "sharedLink" : "source"
-        const file = await lstat(join(canonical, "SKILL.md")).catch((error) => {
-          if (error.code !== "ENOENT") throw error
-        })
-        if (!file?.isFile()) state = "missingManifest"
-      } catch (error) {
-        state = error.code === "ENOENT" ? "broken" : "unreadable"
-      }
-      const prior = rows.get(canonical)
-      if (prior) prior.path += "\n" + path
-      else rows.set(canonical, { name: entry.name, path, state })
-    }
-  }
-  return { items: [...rows.values()], error: problems.join("；") }
-}
-
-export async function inspect(root, signal, sources) {
+export async function inspect(root, signal, sources, inventory) {
   const [skills, services, agents] = await Promise.all([
-    inspectSkills(root, signal, sources),
+    inventory ?? inspectSkills(root, signal, sources),
     Promise.all(
       Object.entries(targets).map(async ([client, path]) => {
         try {

@@ -205,8 +205,8 @@ export function createSkillService(store, host = {}) {
       notify()
       return res
     },
-    deleteSkill: (skillId) => {
-      const res = store.deleteSkill(skillId)
+    deleteSkill: (skillId, revision = undefined) => {
+      const res = store.deleteSkill(skillId, revision)
       notify()
       return res
     },

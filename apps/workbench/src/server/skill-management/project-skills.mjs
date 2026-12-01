@@ -13,9 +13,13 @@ import {
 } from "node:fs/promises"
 import { dirname, join, relative, isAbsolute, sep } from "node:path"
 import { randomUUID } from "node:crypto"
+import { inspectSkills } from "../../../../../backend/project-skill-inventory.mjs"
 import lockfile from "proper-lockfile"
 import { prepareReplacement, applyReplacement } from "./replacement.mjs"
-import { replaceJson, withAcquiredLock } from "../../atomic-file.mjs"
+import {
+  replaceJson,
+  withAcquiredLock,
+} from "../../../../../backend/atomic-file.mjs"
 
 const safe = (name) =>
   /^[a-zA-Z0-9_-]{1,128}$/.test(name) &&
@@ -59,21 +63,13 @@ async function parents(root, base, create) {
   return dir
 }
 
-export function createProjectSkills(host, supervisor) {
-  const dir = join(host.directory, "project-skills")
-  async function api(path, signal, body) {
-    if (!(await supervisor.isRunning()))
-      throw new Error("请在「插件 → Skill 工作台」启动工作台。")
-    const r = await fetch(supervisor.baseUrl() + "/api/skills" + path, {
-      method: body ? "POST" : "GET",
-      headers: { "content-type": "application/json" },
-      redirect: "error",
-      body: body ? JSON.stringify(body) : undefined,
-      signal,
-    })
-    if (!r.ok) throw new Error("工作台请求失败（HTTP " + r.status + "）。")
-    return r.json()
-  }
+export function createProjectSkills(
+  directory,
+  registry,
+  authoredService,
+  external
+) {
+  const dir = join(directory, "project-skills")
   async function state() {
     try {
       return JSON.parse(await readFile(join(dir, "state.json"), "utf8"))
@@ -82,22 +78,91 @@ export function createProjectSkills(host, supervisor) {
       return { sources: {}, bindings: {} }
     }
   }
-  async function list(signal) {
-    const rows = (await api("", signal)).skills
+  async function authored(signal) {
+    const rows = (await authoredService()).listSkills()
     const doc = await state()
-    return rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      slug: row.slug,
-      version: row.currentVersion,
-      source: doc.sources[row.id]?.path ?? "",
+    return Promise.all(
+      rows.map(async (row) => {
+        signal?.throwIfAborted()
+        const source = doc.sources[row.id]?.path ?? ""
+        let history = ""
+        const receipt = /^从项目目录登记的共享 Skill（([0-9a-f-]{36})）$/.exec(
+          row.description
+        )
+        if (receipt) {
+          const plan = await readFile(
+            join(dir, "operations", receipt[1] + ".json"),
+            "utf8"
+          )
+            .then(JSON.parse)
+            .catch((error) => {
+              if (error.code !== "ENOENT") throw error
+            })
+          history =
+            plan?.mode === "source" &&
+            plan.outcome === "written" &&
+            plan.target === source
+              ? "历史项目登记"
+              : "历史来源待核对"
+        }
+        return {
+          id: row.id,
+          name: row.name,
+          slug: row.slug,
+          description: row.description,
+          history,
+          version: row.currentVersion,
+          source,
+        }
+      })
+    )
+  }
+  async function catalog(signal) {
+    const [own, other] = await Promise.allSettled([
+      authored(signal),
+      external.list(),
+    ])
+    return {
+      globalDirectory: await realpath(external.globalDirectory).catch(
+        (error) => {
+          if (error.code === "ENOENT") return external.globalDirectory
+          throw error
+        }
+      ),
+      authored: own.status === "fulfilled" ? own.value : [],
+      external:
+        other.status === "fulfilled"
+          ? other.value.map(({ id, slug, name, description, origin, subdir, revision, source, kind }) => ({
+              id, slug, name, description, origin, subdir, revision, source, kind,
+            }))
+          : [],
+      authoredError:
+        own.status === "rejected"
+          ? String(own.reason.message ?? own.reason)
+          : "",
+      externalError:
+        other.status === "rejected"
+          ? String(other.reason.message ?? other.reason)
+          : "",
+    }
+  }
+  async function list(signal) {
+    const data = await catalog(signal)
+    const rows = [...data.authored, ...data.external]
+    if (!rows.length && (data.authoredError || data.externalError))
+      throw new Error(data.authoredError || data.externalError)
+    return rows.map(({ id, name, slug, source, version = 0 }) => ({
+      id,
+      name,
+      slug,
+      source,
+      version,
     }))
   }
   async function project(id, signal) {
-    const entry = (await host.projects.list(signal)).find((p) =>
-      p.aliases.includes(id)
-    )
-    if (!entry?.available) throw new Error("项目不可访问。")
+    const entry = (await registry(signal)).find((p) => p.aliases.includes(id))
+    if (!entry?.available)
+      throw Object.assign(new Error("项目不可访问。"), { status: 503 })
     return entry
   }
   async function expire() {
@@ -132,18 +197,23 @@ export function createProjectSkills(host, supervisor) {
     await expire()
     const { projectId, libraryId, location, mode } = input
     const entry = await project(projectId, signal)
-    const library = await list(signal)
+    const library = mode === "source" ? [] : await list(signal)
     let row = library.find((r) => r.id === libraryId)
     const slug = libraryId.startsWith("local--") ? libraryId.slice(7) : ""
     if (
       !row &&
       mode === "source" &&
-      /^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]?$/.test(slug) &&
-      !library.some((r) => r.slug === slug)
+      /^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]?$/.test(slug)
     )
       row = { id: libraryId, slug, name: slug, version: 0, source: "" }
     if (!row || !safe(row.slug) || !safe(row.id))
       throw new Error("无效的库条目。")
+    if (
+      ["link", "takeover"].includes(mode) &&
+      !row.id.startsWith("external--") &&
+      row.version < 1
+    )
+      throw new Error("自建 Skill 须先发布版本才能部署。")
     const target = join(await parents(entry.path, location, false), row.slug)
     const current = await info(target)
     const replacing = ["publish", "takeover", "detach"].includes(mode)
@@ -163,7 +233,7 @@ export function createProjectSkills(host, supervisor) {
       if (
         !current?.isSymbolicLink() ||
         !row.source ||
-        (await realpath(target)) !== row.source
+        (await realpath(target)) !== (await realpath(row.source))
       )
         throw new Error("仅可解绑指向此共享源的目录链接。")
     } else if (current)
@@ -180,25 +250,39 @@ export function createProjectSkills(host, supervisor) {
       target,
       targetIdentity: identity(current),
       row,
+      managedSource: Boolean(
+        row.source && nested(external.globalDirectory, row.source)
+      ),
       sourceIdentity: row.source ? identity(await info(row.source)) : "",
       outcome: "pending",
       reason: "",
     }
     let summary
+    if (mode === "source") {
+      const preview = await external.preview({ origin: target }, signal)
+      plan.importRequest = {
+        previewId: preview.previewId,
+        keys: preview.candidates.map((item) => item.key),
+      }
+      summary = "将完整目录收入外部库，保留项目原目录\n" + target
+    }
     if (replacing) {
       const doc = await state()
+      if (mode === "publish" && row.id.startsWith("external--"))
+        throw new Error("外部条目请从原来源更新。")
       plan.baseVersion = doc.sources[libraryId]?.version
       summary = await prepareReplacement(
         plan,
         dir,
         async (base, version) => {
           await mkdir(base, { recursive: true })
-          const exported = await api(
-            "/" + encodeURIComponent(libraryId) + "/export",
-            signal,
-            { targetDir: base, versionNumber: version }
-          )
-          if (exported.skillDir !== join(base, row.slug))
+          const exported = await (
+            await authoredService()
+          ).exportSkillDirectory(libraryId, {
+            targetDir: base,
+            versionNumber: version,
+          })
+          if (exported.skillDir !== join(await realpath(base), row.slug))
             throw new Error("导出目录不符。")
           return exported.skillDir
         },
@@ -232,58 +316,25 @@ export function createProjectSkills(host, supervisor) {
     const { outcome, reason } = JSON.parse(await readFile(fileFor(id), "utf8"))
     return { outcome, reason }
   }
-  async function registerSource(id, plan, doc, signal) {
-    const { row, target } = plan
-    let libraryId = plan.libraryId
-    const source = doc.sources[libraryId]?.path
-    if (source && source !== target) throw new Error("库条目已有关联源。")
-    await tree(target, signal)
-    if (libraryId.startsWith("local--")) {
-      const file = join(target, "SKILL.md")
-      if ((await lstat(file)).size > 500000)
-        throw new Error("Skill 正文超出工作台导入上限。")
-      const content = await readFile(file, "utf8")
-      const description = "从项目目录登记的共享 Skill（" + id + "）"
-      let created = (await api("", signal)).skills.find(
-        (s) => s.slug === row.slug
-      )
-      if (created && created.description !== description)
-        throw new Error("工作台已有同名条目，请重新预览关联。")
-      if (!created) {
-        plan.started = true
-        await replaceJson(fileFor(id), plan, { signal })
-        const result = await api("", signal, {
-          name: row.name,
-          slug: row.slug,
-          description,
-          reason: "从项目登记共享源",
-          initialBlocks: [{ content }],
-        })
-        created = result.skill
-      }
-      libraryId = created.id
-      if (
-        doc.sources[libraryId]?.path &&
-        doc.sources[libraryId].path !== target
-      )
-        throw new Error("工作台条目已有共享源。")
-    }
-    doc.sources[libraryId] = { path: target, version: 0 }
-  }
   async function installBinding(file, plan, doc, signal) {
     const { libraryId, row, mode, target } = plan
-    let source = doc.sources[libraryId]?.path
+    let source = row.id.startsWith("external--")
+      ? row.source
+      : doc.sources[libraryId]?.path
     if (!source) {
-      const base = await mkdtemp(join(dir, "source-"))
+      const authoredRoot = join(external.globalDirectory, "authored")
+      await mkdir(authoredRoot, { recursive: true })
+      const base = await mkdtemp(join(authoredRoot, "source-"))
       try {
-        const exported = await api(
-          "/" + encodeURIComponent(libraryId) + "/export",
-          signal,
-          { targetDir: base, versionNumber: row.version }
-        )
-        if (exported.skillDir !== join(base, row.slug))
+        const exported = await (
+          await authoredService()
+        ).exportSkillDirectory(libraryId, {
+          targetDir: base,
+          versionNumber: row.version,
+        })
+        if (exported.skillDir !== join(await realpath(base), row.slug))
           throw new Error("导出目录不符。")
-        source = await realpath(exported.skillDir)
+        source = join(base, row.slug)
         doc.sources[libraryId] = { path: source, version: row.version }
         await replaceJson(join(dir, "state.json"), doc)
       } catch (error) {
@@ -303,7 +354,8 @@ export function createProjectSkills(host, supervisor) {
         process.platform === "win32" ? "junction" : "dir"
       )
     else if (mode === "unlink") {
-      if ((await realpath(target)) !== source) throw new Error("链接已改向。")
+      if ((await realpath(target)) !== (await realpath(source)))
+        throw new Error("链接已改向。")
       await unlink(target)
     } else {
       const stage = await mkdtemp(join(dirname(target), ".moon-copy-"))
@@ -333,6 +385,12 @@ export function createProjectSkills(host, supervisor) {
       )
         throw new Error("预览已过期，请重新预览。")
       const { mode, target, row } = plan
+      if (
+        ["copy", "detach"].includes(mode) &&
+        !plan.started &&
+        !plan.replacement?.swap
+      )
+        throw new Error("旧副本预览已失效，请重新预览项目链接。")
       const libraryId = plan.libraryId
       const entry = await project(plan.projectId, signal)
       const rootInfo = await info(entry.path)
@@ -344,12 +402,10 @@ export function createProjectSkills(host, supervisor) {
       await parents(entry.path, plan.location, true)
       const doc = await state()
       const current = await info(target)
-      const source = doc.sources[libraryId]?.path
-      const bindingKey = JSON.stringify([
-        plan.projectId,
-        plan.location,
-        libraryId,
-      ])
+      const source = row.id.startsWith("external--")
+        ? (await external.list()).find((item) => item.id === libraryId)?.source
+        : doc.sources[libraryId]?.path
+      const bindingKey = JSON.stringify([entry.id, plan.location, libraryId])
       if (plan.replacement) {
         if (
           source !== row.source ||
@@ -364,7 +420,7 @@ export function createProjectSkills(host, supervisor) {
         plan.started &&
         ((mode === "link" &&
           current?.isSymbolicLink() &&
-          (await realpath(target)) === source) ||
+          (await realpath(target)) === (await realpath(source))) ||
           (mode === "unlink" && !current) ||
           (mode === "copy" &&
             current &&
@@ -383,11 +439,44 @@ export function createProjectSkills(host, supervisor) {
           throw new Error("共享源已变化，请重新预览。")
         signal?.throwIfAborted()
         if (mode === "source") {
-          await registerSource(id, plan, doc, signal)
+          if (plan.importRequest) {
+            const ids = await external.apply(plan.importRequest, signal)
+            plan.reason = "已收入外部库：" + ids.join(", ")
+          } else if (plan.started) {
+            const legacy = (await authoredService())
+              .listSkills()
+              .find(
+                (item) =>
+                  item.slug === row.slug &&
+                  item.description ===
+                    "从项目目录登记的共享 Skill（" + id + "）"
+              )
+            if (
+              !legacy ||
+              (doc.sources[legacy.id] && doc.sources[legacy.id].path !== target)
+            )
+              throw new Error("请核对旧操作的工作台条目后重新预览。")
+            doc.sources[legacy.id] = { path: target, version: 0 }
+            plan.reason = "已恢复历史项目登记"
+          } else throw new Error("旧登记预览已失效，请重新预览导入。")
         } else {
           await installBinding(file, plan, doc, signal)
         }
       }
+      if (
+        ["link", "takeover"].includes(mode) &&
+        (!(await info(target))?.isSymbolicLink() ||
+          (await realpath(target)) !==
+            (await realpath(source || doc.sources[libraryId]?.path)))
+      )
+        throw new Error("项目链接未指向选定的共享源。")
+      for (const [key, binding] of Object.entries(doc.bindings))
+        if (
+          binding.target === target &&
+          binding.libraryId === libraryId &&
+          ["unlink", "link", "takeover"].includes(mode)
+        )
+          delete doc.bindings[key]
       if (mode === "unlink") delete doc.bindings[bindingKey]
       else if (!["source", "publish"].includes(mode))
         doc.bindings[bindingKey] = {
@@ -404,12 +493,109 @@ export function createProjectSkills(host, supervisor) {
       return result(id)
     })
   }
+  async function installations({ projectId }, signal) {
+    const doc = await state()
+    const sources = new Map(
+      Object.entries(doc.sources).map(([id, row]) => [row.path, id])
+    )
+    for (const row of await external.list()) sources.set(row.source, row.id)
+    for (const [path, id] of [...sources]) {
+      const canonical = await realpath(path).catch((error) => {
+        if (error.code !== "ENOENT") throw error
+      })
+      if (canonical) sources.set(canonical, id)
+    }
+    const result = []
+    for (const entry of await registry(signal)) {
+      if (projectId && !entry.aliases.includes(projectId)) continue
+      const scanned = entry.available
+        ? await inspectSkills(entry.path, signal, sources)
+        : { items: [], error: "项目不可访问。" }
+      const bindings = Object.values(doc.bindings).filter((row) =>
+        entry.aliases.includes(row.projectId)
+      )
+      const items = scanned.items.map((row) => {
+        const binding = bindings.find((item) => item.target === row.path)
+        const actual = sources.get(row.resolved) || ""
+        return {
+          ...row,
+          libraryId: binding?.libraryId || actual,
+          state:
+            binding?.mode === "link" &&
+            row.state !== "broken" &&
+            actual !== binding.libraryId
+              ? "redirected"
+              : binding?.mode === "copy" && row.state === "local"
+                ? "copy"
+                : row.state,
+        }
+      })
+      for (const binding of bindings.filter(
+        (binding) => !items.some((row) => row.path === binding.target)
+      )) {
+        items.push({
+          name: binding.libraryId,
+          libraryId: binding.libraryId,
+          path: binding.target,
+          resolved: "",
+          location: "",
+          state: "missing",
+        })
+      }
+      result.push({
+        projectId: entry.id,
+        name: entry.name,
+        error: scanned.error,
+        items,
+      })
+    }
+    return result
+  }
   return {
+    authoredService,
+    hasSource: async (id) => Object.hasOwn((await state()).sources, id),
+    bindings: async (id) =>
+      Object.values((await state()).bindings).filter(
+        (item) => item.libraryId === id
+      ),
+    forget: async (id) => {
+      const doc = await state()
+      if (Object.values(doc.bindings).some((row) => row.libraryId === id))
+        throw new Error("仍有绑定，已保留来源登记。")
+      const source = doc.sources[id]?.path
+      delete doc.sources[id]
+      await replaceJson(join(dir, "state.json"), doc)
+      if (source && nested(join(external.globalDirectory, "authored"), source))
+        await rm(source, { recursive: true, force: true })
+    },
+    bindingPaths: async () =>
+      Object.values((await state()).bindings)
+        .map((row) => row.target)
+        .sort(),
+    installations,
+    previewUpdate: async (input, signal) =>
+      external.previewUpdate(
+        input,
+        Object.values((await state()).bindings),
+        signal
+      ),
+    applyUpdate: async (input, signal) => {
+      await mkdir(dir, { recursive: true })
+      const release = await lockfile.lock(dir, { retries: 5 })
+      return withAcquiredLock(release, () =>
+        state().then((doc) =>
+          external.applyUpdate(input, Object.values(doc.bindings), signal)
+        )
+      )
+    },
+    catalog,
     list,
     prepare,
     apply,
     result,
-    sharedSources: async () =>
-      Object.values((await state()).sources).map((s) => s.path),
+    sharedSources: async () => [
+      ...Object.values((await state()).sources).map((s) => s.path),
+      ...(await external.list()).map((row) => row.source),
+    ],
   }
 }

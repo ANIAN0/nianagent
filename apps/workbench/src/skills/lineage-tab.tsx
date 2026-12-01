@@ -1,6 +1,10 @@
 "use client"
 
-import { GitCompare, History } from "lucide-react"
+import { SkillLoading } from "./skill-loading"
+import { useState } from "react"
+import { SkillCheck } from "./skill-controls"
+import { History } from "lucide-react"
+import { SkillTimeline, SkillEvent } from "./skill-controls"
 import { Badge } from "@/ui/badge"
 import {
   Select,
@@ -13,7 +17,10 @@ import type { BlockLineage, SkillDetail, VersionCompare } from "./api"
 
 const diffStatusMeta: Record<
   VersionCompare["diffs"][number]["status"],
-  { label: string; variant: "default" | "secondary" | "destructive" | "outline" }
+  {
+    label: string
+    variant: "default" | "secondary" | "destructive" | "outline"
+  }
 > = {
   added: { label: "新增", variant: "default" },
   removed: { label: "删除", variant: "destructive" },
@@ -48,6 +55,7 @@ export function LineageTab({
   fromVer,
   toVer,
   compareData,
+  loading,
   lineage,
   onFromVerChange,
   onToVerChange,
@@ -56,18 +64,24 @@ export function LineageTab({
   detail: SkillDetail
   fromVer: number
   toVer: number
+  loading: boolean
   compareData: VersionCompare | null
   lineage: BlockLineage | null
   onFromVerChange: (v: number) => void
   onToVerChange: (v: number) => void
   onOpenLineage: (blockId: string) => void
 }) {
+  const [changesOnly, setChangesOnly] = useState(false)
+  const visibleDiffs =
+    compareData?.diffs.filter(
+      (row) => !changesOnly || row.status !== "unchanged"
+    ) ?? []
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
-      <section className="flex-1 overflow-y-auto p-5 lg:p-6">
+    <div className="sw-lineage sw-document-body">
+      <section className="min-w-0 p-5">
+        <h2 className="mb-4 text-xl font-semibold tracking-tight">版本对比</h2>
         <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card p-3">
-          <GitCompare className="size-4 text-primary" />
-          <span className="text-xs font-medium text-foreground">版本对比</span>
+          <span className="text-sm font-medium">从</span>
           <Select
             value={String(fromVer)}
             onValueChange={(v) => onFromVerChange(Number(v))}
@@ -101,18 +115,28 @@ export function LineageTab({
               ))}
             </SelectContent>
           </Select>
+          <label className="ml-auto inline-flex items-center gap-2 text-sm">
+            <SkillCheck checked={changesOnly} onChange={setChangesOnly} />
+            仅看变更
+          </label>
         </div>
 
+        {!compareData && loading && (
+          <SkillLoading label="正在比较版本" shape="document" />
+        )}
         {compareData && (
-          <div className="space-y-3">
-            {compareData.diffs.map((item) => {
+          <div className="grid min-w-0 gap-3">
+            {visibleDiffs.length === 0 && (
+              <p className="skill-empty">所选版本之间没有段落差异</p>
+            )}
+            {visibleDiffs.map((item) => {
               const targetBlk = item.to || item.from
               const meta = diffStatusMeta[item.status]
               return (
                 <div
                   key={item.blockId}
-                  onClick={() => onOpenLineage(item.blockId)}
-                  className="cursor-pointer rounded-xl border border-border bg-card p-4 transition-colors hover:border-primary/50"
+                  data-change={item.status}
+                  className="sw-diff relative rounded-xl border border-border bg-card p-4 transition-colors hover:border-primary/50"
                 >
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
@@ -125,21 +149,49 @@ export function LineageTab({
                         </span>
                       )}
                     </div>
-                    <span className="shrink-0 text-[11px] text-primary">
+                    <button
+                      type="button"
+                      aria-label={`查看段落溯源：${targetBlk?.heading || item.blockId}`}
+                      onClick={() => onOpenLineage(item.blockId)}
+                      className="shrink-0 rounded-sm text-xs text-primary underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                    >
                       查看溯源 →
-                    </span>
+                    </button>
                   </div>
-                  {item.from && item.to && item.from.content !== item.to.content ? (
-                    <div className="grid grid-cols-1 gap-3 text-xs md:grid-cols-2">
-                      <pre className="whitespace-pre-wrap rounded-lg border border-destructive/25 bg-destructive/10 p-2.5 font-mono text-foreground">
-                        - {item.from.content}
-                      </pre>
-                      <pre className="whitespace-pre-wrap rounded-lg border border-status-success/25 bg-status-success/10 p-2.5 font-mono text-foreground">
-                        + {item.to.content}
-                      </pre>
+                  {item.from &&
+                    item.to &&
+                    item.from.index !== item.to.index && (
+                      <p className="sw-diff-position">
+                        段落位置：第 {item.from.index + 1} 段 → 第{" "}
+                        {item.to.index + 1} 段
+                      </p>
+                    )}
+                  {item.from &&
+                  item.to &&
+                  (item.from.content !== item.to.content ||
+                    item.from.heading !== item.to.heading) ? (
+                    <div className="sw-comparison">
+                      <figure>
+                        <figcaption>
+                          原版本 · {compareData.from.label}
+                        </figcaption>
+                        {item.from.heading !== item.to.heading && (
+                          <strong>{item.from.heading || "无标题"}</strong>
+                        )}
+                        <pre>{item.from.content}</pre>
+                      </figure>
+                      <figure>
+                        <figcaption>
+                          目标版本 · {compareData.to.label}
+                        </figcaption>
+                        {item.from.heading !== item.to.heading && (
+                          <strong>{item.to.heading || "无标题"}</strong>
+                        )}
+                        <pre>{item.to.content}</pre>
+                      </figure>
                     </div>
                   ) : (
-                    <pre className="whitespace-pre-wrap font-mono text-xs text-foreground/85">
+                    <pre className="min-w-0 font-mono text-xs wrap-anywhere whitespace-pre-wrap text-foreground/85">
                       {targetBlk?.content}
                     </pre>
                   )}
@@ -151,19 +203,17 @@ export function LineageTab({
       </section>
 
       {/* 右侧：段落生命周期时间轴 */}
-      <aside className="flex w-full shrink-0 flex-col border-t border-border bg-card p-5 lg:w-[400px] lg:border-t-0 lg:border-l xl:w-[440px]">
+      <aside className="flex w-full shrink-0 flex-col border-t border-border bg-card p-5">
         <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-foreground">
           <History className="size-4 text-primary" />
           段落溯源时间轴
         </h3>
         {!lineage ? (
-          <div className="text-xs leading-relaxed text-muted-foreground">
-            在左侧点击任意段落卡片，查看该段落的加入时间与每次修改原因。
-          </div>
+          <div className="sw-inline-empty">选择段落查看变更历史。</div>
         ) : (
           <div className="flex-1 overflow-y-auto pr-1">
             <div className="mb-3 rounded-lg border border-border bg-muted/50 p-3 text-xs">
-              <div className="font-mono text-muted-foreground">
+              <div className="font-mono break-all text-muted-foreground">
                 {lineage.blockId}
               </div>
               <div className="mt-1 text-foreground">
@@ -171,29 +221,29 @@ export function LineageTab({
                 {lineage.editCount} 次{lineage.deleted ? " · 已删除" : ""}
               </div>
             </div>
-            <div className="space-y-3 border-l-2 border-primary/30 pl-4">
+            <SkillTimeline label="段落变更历史">
               {lineage.revisions.map((rev) => (
-                <div
+                <SkillEvent
                   key={rev.id}
-                  className="rounded-lg border border-border bg-card p-3 text-xs"
-                >
-                  <div className="mb-1 flex items-center justify-between gap-2">
-                    <span className="font-semibold text-primary">
+                  time={rev.createdAt}
+                  title={
+                    <>
                       {actionLabel[rev.action] || rev.action}
-                    </span>
-                    <span className="text-[11px] text-muted-foreground">
-                      {rev.versionNumber > 0 ? `V${rev.versionNumber}` : "草稿"}
-                    </span>
-                  </div>
-                  <div className="mb-1.5 rounded bg-muted px-2 py-1 text-foreground">
-                    {rev.reason}
-                  </div>
-                  <div className="text-[11px] text-muted-foreground">
-                    {rev.actor} · {formatTime(rev.createdAt)}
-                  </div>
-                </div>
+                      <Badge variant="outline">
+                        {rev.versionNumber > 0
+                          ? "V" + rev.versionNumber
+                          : "草稿"}
+                      </Badge>
+                    </>
+                  }
+                >
+                  <p>{rev.reason}</p>
+                  <span className="text-xs text-muted-foreground">
+                    {rev.actor}
+                  </span>
+                </SkillEvent>
               ))}
-            </div>
+            </SkillTimeline>
           </div>
         )}
       </aside>

@@ -61,3 +61,5 @@ export function formatCliFailure(
   result: { code: number; stdout?: string; stderr?: string },
   label?: string
 ): string
+
+export { inspectSkills } from "../project-skill-inventory.mjs"

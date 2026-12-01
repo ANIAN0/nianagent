@@ -10,7 +10,7 @@ const grants = {
   agentActivitySummary: ["resource-monitor"],
   workbenchSessionUrl: ["resource-monitor"],
   workbench: ["notes-workbench", "skill-workbench", "session-workbench"],
-  projects: ["agents-md", "project-manager", "skill-workbench"],
+  projects: ["agents-md", "project-manager"],
   mcp: ["project-manager"],
   registerRemoteContextResolver: ["remote-access"],
   sharedTools: ["mcp-service"],

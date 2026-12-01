@@ -121,10 +121,16 @@ export async function activate(host) {
     async inspectProject({ projectId }, signal) {
       const entry = await project(projectId, signal)
       const info = await stat(entry.path, { bigint: true })
-      let sources = [],
+      let inventory,
         sourceError = ""
       try {
-        sources = await skills("sharedSources", {}, signal)
+        const [projectSkills] = await skills(
+          "listInstallations",
+          { projectId },
+          signal
+        )
+        if (projectSkills)
+          inventory = { items: projectSkills.items, error: projectSkills.error }
       } catch (error) {
         signal?.throwIfAborted()
         if (error.name === "AbortError") throw error
@@ -132,7 +138,7 @@ export async function activate(host) {
       }
       signal?.throwIfAborted()
       const [{ mcpFiles, ...detail }, agentsLibrary] = await Promise.all([
-        inspect(entry.path, signal, new Set(sources)),
+        inspect(entry.path, signal, new Set(), inventory),
         agents("projectLibrary", { projectId }, signal)
           .then((data) => ({ binding: data.binding, libraryError: "" }))
           .catch((error) => {

@@ -39,22 +39,31 @@ const client = {
 }
 const section = (row) => object({ items: array(row), error: text })
 const skillSection = section(
-  object({
-    name: text,
-    path: text,
-    state: {
-      type: "string",
-      enum: [
-        "unknownLink",
-        "local",
-        "sharedLink",
-        "source",
-        "missingManifest",
-        "broken",
-        "unreadable",
-      ],
+  object(
+    {
+      name: text,
+      path: text,
+      libraryId: text,
+      resolved: text,
+      location: text,
+      state: {
+        type: "string",
+        enum: [
+          "missing",
+          "redirected",
+          "copy",
+          "unknownLink",
+          "local",
+          "sharedLink",
+          "source",
+          "missingManifest",
+          "broken",
+          "unreadable",
+        ],
+      },
     },
-  })
+    ["name", "path", "resolved", "location", "state"]
+  )
 )
 const mcpSection = section(
   object({
@@ -95,15 +104,7 @@ const change = {
         },
         mode: {
           type: "string",
-          enum: [
-            "source",
-            "link",
-            "copy",
-            "unlink",
-            "publish",
-            "detach",
-            "takeover",
-          ],
+          enum: ["source", "link", "unlink", "publish", "takeover"],
         },
         decisions: {
           type: "object",

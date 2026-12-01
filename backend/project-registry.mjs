@@ -27,6 +27,67 @@ function validate(items) {
   return items
 }
 
+async function mergeProjects(custom, items, signal) {
+  const rows = new Map()
+  for (const [source, entries] of [
+    ["custom", custom],
+    ["workspace", items],
+  ]) {
+    for (const entry of entries) {
+      signal?.throwIfAborted()
+      let path = entry.path
+      let available = false
+      try {
+        path = await realpath(path)
+        available = (await stat(path)).isDirectory()
+      } catch {
+        /* Keep unavailable registrations. */
+      }
+      const existing = rows.get(key(path))
+      if (existing) {
+        if (!existing.sources.includes(source)) existing.sources.push(source)
+        existing.aliases.push(entry.id)
+      } else
+        rows.set(key(path), {
+          id: entry.id,
+          name: entry.name || basename(path) || path,
+          path,
+          sources: [source],
+          aliases: [entry.id],
+          available,
+        })
+    }
+  }
+  return [...rows.values()]
+}
+
+// Workbench readers must never initialize the host's registry or default workspace.
+export async function readRegisteredProjects(directory, readWorkspaceDocument, signal) {
+  if (!directory)
+    throw Object.assign(new Error("未连接 Moon 项目登记目录。"), {
+      status: 503,
+    })
+  const projects = await optionalJson(join(directory, "projects.json"))
+  const workspaces = await readWorkspaceDocument(
+    join(directory, "workspaces.json")
+  )
+  if (projects !== undefined && projects?.version !== 1)
+    throw new Error("无法读取项目登记版本。")
+  const legacy =
+    projects === undefined
+      ? await optionalJson(
+          join(directory, "plugins", "agents-md", "state.json")
+        )
+      : undefined
+  if (!projects && !workspaces && !legacy)
+    throw Object.assign(new Error("Moon 项目登记尚未初始化。"), { status: 503 })
+  return mergeProjects(
+    validate(projects ? projects.items : legacy ? legacy.customProjects : []),
+    validate(workspaces ? workspaces.items : []),
+    signal
+  )
+}
+
 export function createProjectRegistry(directory, workspaces) {
   const file = join(directory, "projects.json")
   async function locked(action, signal) {
@@ -61,37 +122,7 @@ export function createProjectRegistry(directory, workspaces) {
   async function list(signal) {
     const custom = await locked((doc) => doc.items, signal)
     const items = (await workspaces.list(signal)).items
-    const rows = new Map()
-    for (const [source, entries] of [
-      ["custom", custom],
-      ["workspace", items],
-    ]) {
-      for (const entry of entries) {
-        signal?.throwIfAborted()
-        let path = entry.path
-        let available = false
-        try {
-          path = await realpath(path)
-          available = (await stat(path)).isDirectory()
-        } catch {
-          /* Keep unavailable registrations. */
-        }
-        const existing = rows.get(key(path))
-        if (existing) {
-          if (!existing.sources.includes(source)) existing.sources.push(source)
-          existing.aliases.push(entry.id)
-        } else
-          rows.set(key(path), {
-            id: entry.id,
-            name: entry.name || basename(path) || path,
-            path,
-            sources: [source],
-            aliases: [entry.id],
-            available,
-          })
-      }
-    }
-    return [...rows.values()]
+    return mergeProjects(custom, items, signal)
   }
 
   async function register(path, signal) {
