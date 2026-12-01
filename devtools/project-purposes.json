@@ -917,5 +917,10 @@
   "apps/workbench/src/skills/skill-inspector.tsx": "展示技能条目详情与文件内容。",
   "apps/workbench/src/skills/skill-loading.tsx": "展示技能工作区加载状态。",
   "apps/workbench/src/ui/workbench-shell.tsx": "组合工作台侧栏、主内容与空状态。",
-  "backend/workbench-install.mjs": "切换已安装工作台版本并回收闲置旧版本。"
+  "backend/workbench-install.mjs": "切换已安装工作台版本并回收闲置旧版本。",
+  "public/pet-rin/map.webp": "桌宠查看地图动作图像。",
+  "public/pet-rin/pat.webp": "桌宠被轻拍动作图像。",
+  "public/pet-rin/tea.webp": "桌宠喝茶动作图像。",
+  "src/features/pet-overlay/pending-approvals-dialog.tsx": "接收桌宠待审批事件并打开对应会话。",
+  "src/features/pet-overlay/use-pet-region.ts": "合并布局变化并更新桌宠原生窗口交互区域。"
 }

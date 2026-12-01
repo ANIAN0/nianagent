@@ -426,6 +426,60 @@ pub async fn pet_overlay_close(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn pet_overlay_set_region(
+    window: tauri::WebviewWindow,
+    input: crate::desktop_contract_generated::PetOverlayRegionInput,
+) -> Result<(), String> {
+    if input.rectangles.is_empty() || input.rectangles.len() > 12 {
+        return Err("浮窗区域数量无效".into());
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Graphics::Gdi::{
+            CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn,
+        };
+        let hwnd = window.hwnd().map_err(|e| e.to_string())?.0;
+        unsafe {
+            let region = CreateRectRgn(0, 0, 0, 0);
+            if region.is_null() {
+                return Err("无法创建浮窗区域".into());
+            }
+            for r in input.rectangles {
+                let valid = r.left < r.right
+                    && r.top < r.bottom
+                    && [r.left, r.top, r.right, r.bottom]
+                        .iter()
+                        .all(|v| *v <= 65536);
+                if !valid {
+                    DeleteObject(region);
+                    return Err("浮窗区域坐标无效".into());
+                }
+                let part =
+                    CreateRectRgn(r.left as i32, r.top as i32, r.right as i32, r.bottom as i32);
+                if part.is_null() {
+                    DeleteObject(region);
+                    return Err("无法创建浮窗区域".into());
+                }
+                let merged = CombineRgn(region, region, part, RGN_OR);
+                DeleteObject(part);
+                if merged == 0 {
+                    DeleteObject(region);
+                    return Err("无法合并浮窗区域".into());
+                }
+            }
+            // Windows owns region after a successful call.
+            if SetWindowRgn(hwnd, region, 1) == 0 {
+                DeleteObject(region);
+                return Err("无法更新浮窗区域".into());
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+    Ok(())
+}
+
+#[tauri::command]
 pub fn pet_overlay_set_avoid_fullscreen(
     app: AppHandle,
     runtime: tauri::State<'_, OverlayRuntime>,

@@ -282,6 +282,13 @@ export type PetOverlayActionInput = {
   copyMode: string | null
   sessionId: string | null
 }
+export type PetRegionRect = {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+export type PetOverlayRegionInput = { rectangles: PetRegionRect[] }
 export type PetOverlayAvoidFullscreenInput = { enabled: boolean }
 export type DesktopRequests = {
   file_editors: undefined
@@ -317,6 +324,7 @@ export type DesktopRequests = {
   pet_overlay_action: PetOverlayActionInput
   pet_overlay_show_main: undefined
   pet_overlay_close: undefined
+  pet_overlay_set_region: PetOverlayRegionInput
   pet_overlay_set_avoid_fullscreen: PetOverlayAvoidFullscreenInput
 }
 export type DesktopResults = {
@@ -353,6 +361,7 @@ export type DesktopResults = {
   pet_overlay_action: null
   pet_overlay_show_main: null
   pet_overlay_close: null
+  pet_overlay_set_region: null
   pet_overlay_set_avoid_fullscreen: null
 }
 export type DesktopCommand = keyof DesktopRequests
@@ -630,6 +639,14 @@ export const desktopCommandMetadata = {
     input: null,
     result: null,
     effect: "仅桌面浮窗调用，停用桌面浮窗插件并释放窗口和后台监听。",
+    source: "src-tauri/src/pet_overlay.rs",
+  },
+  pet_overlay_set_region: {
+    module: "桌面浮窗",
+    title: "更新可见窗口区域",
+    input: "PetOverlayRegionInput",
+    result: null,
+    effect: "按窗口物理像素矩形更新 Windows 浮窗区域。失败保留原区域。",
     source: "src-tauri/src/pet_overlay.rs",
   },
   pet_overlay_set_avoid_fullscreen: {
@@ -1088,6 +1105,21 @@ export const desktopSchemaMetadata = {
       source: { nullable: { type: "string" } },
       copyMode: { nullable: { type: "string" } },
       sessionId: { nullable: { type: "string" } },
+    },
+  },
+  PetRegionRect: {
+    type: "object",
+    properties: {
+      left: { type: "integer" },
+      top: { type: "integer" },
+      right: { type: "integer" },
+      bottom: { type: "integer" },
+    },
+  },
+  PetOverlayRegionInput: {
+    type: "object",
+    properties: {
+      rectangles: { type: "array", items: { $ref: "PetRegionRect" } },
     },
   },
   PetOverlayAvoidFullscreenInput: {

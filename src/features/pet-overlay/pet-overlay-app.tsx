@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react"
 import type { PetOverlayPerfSnapshot } from "@/contracts/desktop.generated"
+import { usePetRegion } from "./use-pet-region"
 import { PetAvatar } from "./pet-avatar"
 import { PetContextMenu } from "./pet-context-menu"
 import {
@@ -8,6 +16,9 @@ import {
   fetchOverlayPerf,
   isDesktopOverlay,
   resizeOverlayWindow,
+  placePetCanvas,
+  usesPetCanvas,
+  openPendingApprovals,
   setOverlayAvoidFullscreen,
   showMainWindow,
   subscribeOverlayEvents,
@@ -19,10 +30,13 @@ import {
 import { PetPanel, type OverlayTab } from "./pet-panel"
 import { playPetSound } from "./pet-sound"
 import {
+  HEAD_PAT_MS,
+  MAP_CYCLE_MS,
   loadPetPreferences,
   pickFromList,
   pickMoodQuote,
   savePetPreferences,
+  PET_SIZE_PX,
   SHIMA_RIN_PACK,
   type CopyMode,
   type DockSide,
@@ -67,6 +81,11 @@ const PREVIEW_SESSIONS: OverlaySessionsPayload = {
 }
 
 export function PetOverlayApp() {
+  usePetRegion()
+  const [pendingApprovals, setPendingApprovals] = useState(0)
+  const activitySeen = useRef(false)
+  const [taskActive, setTaskActive] = useState(false)
+  const [quiet, setQuiet] = useState(false)
   const [prefs, setPrefs] = useState<PetPreferences>(() => loadPetPreferences())
   const [expanded, setExpanded] = useState(false)
   const [activeTab, setActiveTab] = useState<OverlayTab>("sessions")
@@ -100,7 +119,8 @@ export function PetOverlayApp() {
   const ruaCount = useRef(0)
   const bubbleClicks = useRef(0)
 
-  const currentMood: PetMood = transientMood ?? baseMood
+  const urgent = baseMood === "attention" || baseMood === "error"
+  const currentMood: PetMood = urgent ? baseMood : (transientMood ?? baseMood)
 
   const updatePrefs = useCallback(
     (updater: (prev: PetPreferences) => PetPreferences) => {
@@ -124,7 +144,7 @@ export function PetOverlayApp() {
 
   const showBubble = useCallback(
     (text: string, durationMs = 2800, force = false) => {
-      if (prefs.muteBubbles && !force) return
+      if ((prefs.muteBubbles || quiet) && !force) return
       bubbleClicks.current = 0
       setBubbleText(text)
       if (bubbleTimer.current !== null) window.clearTimeout(bubbleTimer.current)
@@ -134,7 +154,7 @@ export function PetOverlayApp() {
         bubbleTimer.current = null
       }, durationMs)
     },
-    [prefs.muteBubbles]
+    [prefs.muteBubbles, quiet]
   )
 
   const triggerTransientMood = useCallback(
@@ -149,6 +169,17 @@ export function PetOverlayApp() {
       }, durationMs)
     },
     [showBubble]
+  )
+
+  const interruptForAlert = useCallback(
+    (mood: "error" | "attention") => {
+      if (transientTimer.current !== null)
+        window.clearTimeout(transientTimer.current)
+      setTransientMood(null)
+      dismissBubble()
+      setBaseMood(mood)
+    },
+    [dismissBubble]
   )
 
   const scheduleSleep = useCallback(() => {
@@ -177,19 +208,12 @@ export function PetOverlayApp() {
 
   // 非对称自主生命节律（借鉴 grok-bot-study 43.8s 循环 + dafeiyu 闲置碎碎念）
   useEffect(() => {
-    if (baseMood !== "idle" || expanded || pageHidden) return
+    if (baseMood !== "idle" || transientMood || expanded || pageHidden) return
 
     const scheduleNext = () => {
       const delayMs = 24000 + Math.floor(Math.random() * 20000)
       rhythmTimer.current = window.setTimeout(() => {
-        const roll = Math.random()
-        if (roll < 0.36) {
-          triggerTransientMood("thinking", 3400, "顺手看看露营地图……")
-        } else if (roll < 0.62) {
-          triggerTransientMood("success", 2600, "热茶刚好温着呢")
-        } else {
-          showBubble(pickFromList(SHIMA_RIN_PACK.idleChatter), 3200)
-        }
+        showBubble(pickFromList(SHIMA_RIN_PACK.idleChatter), 3200)
         scheduleNext()
       }, delayMs)
     }
@@ -201,36 +225,55 @@ export function PetOverlayApp() {
         rhythmTimer.current = null
       }
     }
-  }, [baseMood, expanded, pageHidden, showBubble, triggerTransientMood])
+  }, [baseMood, transientMood, expanded, pageHidden, showBubble])
 
-  // 动态调整透明窗口包围盒，收起态紧贴桌宠与漫画泡泡不挡桌面
+  const mascotPx = PET_SIZE_PX[prefs.size]
+  // Platforms without native window regions keep their compact window.
+  const width = usesPetCanvas
+    ? 388 + mascotPx
+    : expanded
+      ? 388 + mascotPx
+      : contextMenu
+        ? 260
+        : Math.max(mascotPx + 40, bubbleText || pendingApprovals ? 236 : 0)
+  const height =
+    usesPetCanvas || expanded ? 416 : contextMenu ? 356 : mascotPx + 76
+  const placeCanvas = useEffectEvent(async () => {
+    const side = await placePetCanvas(mascotPx, prefs.dockSide)
+    updatePrefs((prev) =>
+      prev.dockSide === side ? prev : { ...prev, dockSide: side }
+    )
+  })
   useEffect(() => {
-    if (!isDesktopOverlay()) return
-    const mascotPx = prefs.size === "lg" ? 176 : prefs.size === "sm" ? 108 : 140
-    const collapsedW = Math.max(mascotPx + 40, bubbleText ? 236 : mascotPx + 40)
-    const collapsedH = mascotPx + 76
-    const width = expanded
-      ? 356 + mascotPx + 32
-      : contextMenu
-        ? Math.max(collapsedW, 240)
-        : collapsedW
-    const height = expanded
-      ? 416
-      : contextMenu
-        ? Math.max(collapsedH, 348)
-        : collapsedH
-    void resizeOverlayWindow(width, height, prefs.dockSide)
-  }, [expanded, contextMenu, bubbleText, prefs.dockSide, prefs.size])
+    if (!usesPetCanvas) return
+    const frame = requestAnimationFrame(() => void placeCanvas())
+    // Re-arm because the query refers to the previous monitor's pixel ratio.
+    let density = matchMedia(`(resolution: ${devicePixelRatio}dppx)`)
+    const changed = () => {
+      density = matchMedia(`(resolution: ${devicePixelRatio}dppx)`)
+      density.addEventListener("change", changed, { once: true })
+      void placeCanvas()
+    }
+    density.addEventListener("change", changed, { once: true })
+    return () => {
+      cancelAnimationFrame(frame)
+      density.removeEventListener("change", changed)
+    }
+  }, [mascotPx])
+  useEffect(() => {
+    if (!usesPetCanvas && isDesktopOverlay())
+      void resizeOverlayWindow(width, height, prefs.dockSide)
+  }, [width, height, prefs.dockSide])
 
   const onSessions = useEffectEvent((payload: OverlaySessionsPayload) => {
     if (payload.source !== sourceFilter) return
     setSessions(payload)
     if (payload.copyMode) setCopyMode(payload.copyMode)
     if (!payload.available) {
-      setBaseMood("error")
+      interruptForAlert("error")
     } else if (payload.changed) {
       setHasAlert(true)
-      setBaseMood("attention")
+      interruptForAlert("attention")
       showBubble("会话有新动态", 3000)
     } else {
       setBaseMood((prev) => (prev === "error" ? "idle" : prev))
@@ -247,11 +290,17 @@ export function PetOverlayApp() {
   )
 
   const onAgentState = useEffectEvent((payload: AgentStatePayload) => {
+    if (payload.snapshot && activitySeen.current) return
+    activitySeen.current = true
     scheduleSleep()
+    setPendingApprovals(payload.pendingApprovals)
+    const active = payload.activeRuns > 0 || payload.pendingApprovals > 0
+    setTaskActive(active)
+    if (!active) setQuiet(false)
     if (payload.phase === "attention") {
       setHasAlert(true)
-      setBaseMood("attention")
-      playPetSound("alert", prefs.muteSounds)
+      interruptForAlert("attention")
+      if (!payload.snapshot) playPetSound("alert", prefs.muteSounds || quiet)
       showBubble(
         payload.pendingApprovals > 1
           ? `有 ${payload.pendingApprovals} 项审批等你确认`
@@ -265,14 +314,15 @@ export function PetOverlayApp() {
       setHasAlert(false)
       setBaseMood("thinking")
     } else if (payload.phase === "error") {
-      setBaseMood("error")
+      interruptForAlert("error")
       showBubble("任务好像出状况了", 3200)
     } else {
       setHasAlert(false)
       setBaseMood("idle")
-      if (payload.justFinished) {
-        playPetSound("success", prefs.muteSounds)
+      if (payload.justFinished || (quiet && !active)) {
+        playPetSound("success", prefs.muteSounds || quiet)
         triggerTransientMood("success", 2800, "任务完成了，喝口热茶吧")
+        if (quiet && !prefs.muteBubbles) showBubble("任务已结束", 2800, true)
       }
     }
   })
@@ -331,7 +381,7 @@ export function PetOverlayApp() {
         snapshot.totalCpuTenths >= 750 ||
         snapshot.totalMemoryBytes >= 2.5 * 1024 * 1024 * 1024
       if (highLoad) {
-        setBaseMood("error")
+        interruptForAlert("error")
       } else if (snapshot.totalCpuTenths >= 250) {
         setBaseMood((prev) => (prev === "idle" ? "working" : prev))
       }
@@ -344,9 +394,9 @@ export function PetOverlayApp() {
         })
       }
     } catch {
-      setBaseMood("error")
+      interruptForAlert("error")
     }
-  }, [])
+  }, [interruptForAlert])
 
   useEffect(() => {
     if (pageHidden || !expanded || activeTab !== "perf") return
@@ -367,7 +417,7 @@ export function PetOverlayApp() {
     setContextMenu(null)
     setHasAlert(false)
     if (!expanded && isDesktopOverlay()) requestSessions(sourceFilter)
-    setExpanded(!expanded)
+    setExpanded((open) => !open)
   }, [expanded, requestSessions, resetSleepTimer, sourceFilter])
 
   const handlePoke = useCallback(() => {
@@ -382,13 +432,24 @@ export function PetOverlayApp() {
 
   const handleRua = useCallback(() => {
     resetSleepTimer()
+    if (urgent || transientMood === "error" || transientMood === "attention")
+      return
+    if (transientMood === "petted") return
+    playPetSound("rua", prefs.muteSounds || quiet)
     ruaCount.current += 1
     triggerTransientMood(
-      "success",
-      2600,
-      pickFromList(SHIMA_RIN_PACK.ruaQuotes, ruaCount.current)
+      "petted",
+      HEAD_PAT_MS,
+      pickMoodQuote("petted", ruaCount.current)
     )
-  }, [resetSleepTimer, triggerTransientMood])
+  }, [
+    prefs.muteSounds,
+    quiet,
+    resetSleepTimer,
+    transientMood,
+    triggerTransientMood,
+    urgent,
+  ])
 
   const handleBubbleClick = useCallback(() => {
     resetSleepTimer()
@@ -448,7 +509,7 @@ export function PetOverlayApp() {
           : item.sessionId
       try {
         await navigator.clipboard.writeText(text)
-        playPetSound("success", prefs.muteSounds)
+        playPetSound("success", prefs.muteSounds || quiet)
         triggerTransientMood("success", 2400, "已复制，去交接吧")
         return true
       } catch {
@@ -456,7 +517,7 @@ export function PetOverlayApp() {
         return false
       }
     },
-    [prefs.muteSounds, resetSleepTimer, triggerTransientMood]
+    [prefs.muteSounds, quiet, resetSleepTimer, triggerTransientMood]
   )
 
   const handleOpenSession = useCallback(
@@ -479,15 +540,16 @@ export function PetOverlayApp() {
   const handlePreviewMood = useCallback(
     (mood: PetMood) => {
       resetSleepTimer()
-      if (mood === "idle" || mood === "sleep") {
-        setTransientMood(null)
-        setBaseMood(mood)
-        showBubble(pickMoodQuote(mood), 2400, true)
-      } else {
-        triggerTransientMood(mood, 3200)
-      }
+      if (mood === "petted" && transientMood === "petted") return
+      const duration =
+        mood === "working"
+          ? MAP_CYCLE_MS
+          : mood === "petted"
+            ? HEAD_PAT_MS
+            : 3200
+      triggerTransientMood(mood, duration)
     },
-    [resetSleepTimer, showBubble, triggerTransientMood]
+    [resetSleepTimer, transientMood, triggerTransientMood]
   )
 
   const handleDockChange = useCallback(
@@ -499,8 +561,21 @@ export function PetOverlayApp() {
     [updatePrefs]
   )
 
+  const approvalText =
+    pendingApprovals > 0 ? `${pendingApprovals} 项待审批 ›` : null
+  const readApprovals = () => {
+    void openPendingApprovals().catch(() => {
+      showBubble("无法打开主窗口，请重试", 2800, true)
+    })
+  }
   const peeking =
-    prefs.edgePeek && !expanded && !hovered && !bubbleText && !hasAlert
+    prefs.edgePeek &&
+    !contextMenu &&
+    !expanded &&
+    !hovered &&
+    !bubbleText &&
+    !hasAlert &&
+    !pendingApprovals
 
   const avatarNode = (
     <PetAvatar
@@ -508,16 +583,16 @@ export function PetOverlayApp() {
       size={prefs.size}
       dockSide={prefs.dockSide}
       peeking={peeking}
-      muteSounds={prefs.muteSounds}
-      bubbleText={expanded ? null : bubbleText}
-      hasAlert={hasAlert}
+      muteSounds={prefs.muteSounds || quiet}
+      bubbleText={expanded ? null : (approvalText ?? bubbleText)}
+      hasAlert={hasAlert || pendingApprovals > 0}
       onTogglePanel={handleTogglePanel}
       onPoke={handlePoke}
       onRua={handleRua}
-      onBubbleClick={handleBubbleClick}
+      onBubbleClick={pendingApprovals ? readApprovals : handleBubbleClick}
       onContextMenu={(x, y) => {
-        resetSleepTimer()
-        setContextMenu({ x, y })
+        scheduleSleep()
+        setContextMenu({ x: window.screenX + x, y: window.screenY + y })
       }}
       onDockChange={handleDockChange}
       onHoverChange={setHovered}
@@ -527,6 +602,8 @@ export function PetOverlayApp() {
   const panelNode = expanded ? (
     <PetPanel
       mood={currentMood}
+      approvalText={approvalText}
+      onApprovals={readApprovals}
       activeTab={activeTab}
       onTabChange={setActiveTab}
       sourceFilter={sourceFilter}
@@ -549,25 +626,29 @@ export function PetOverlayApp() {
     <main
       className="pet-stage"
       data-dock={prefs.dockSide}
+      data-canvas={usesPetCanvas || undefined}
+      style={{ "--mascot-size": `${mascotPx}px` } as CSSProperties}
       data-paused={pageHidden ? "true" : undefined}
     >
-      {prefs.dockSide === "right" ? (
-        <>
-          {panelNode}
-          {avatarNode}
-        </>
-      ) : (
-        <>
-          {avatarNode}
-          {panelNode}
-        </>
-      )}
+      <div className="pet-seat">{avatarNode}</div>
+      {panelNode}
 
       {contextMenu && (
         <PetContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
           prefs={prefs}
+          quiet={quiet}
+          taskActive={taskActive}
+          onQuiet={() => {
+            dismissBubble()
+            setQuiet(!quiet)
+          }}
+          onSessions={() => {
+            setActiveTab("sessions")
+            setExpanded(true)
+            if (isDesktopOverlay()) requestSessions(sourceFilter)
+          }}
           onClose={() => setContextMenu(null)}
           onSizeChange={(size: PetSize) =>
             updatePrefs((prev) => ({ ...prev, size }))

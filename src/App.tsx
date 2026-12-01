@@ -37,6 +37,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { dismissToast, notifyToast } from "@/components/ui/notification-toast"
 import { feedbackFromError } from "@/lib/operation-issue"
+import { PendingApprovalsDialog } from "@/features/pet-overlay/pending-approvals-dialog"
 import { AppShell } from "@/features/home/app-shell"
 import { ConversationArchiveDialog } from "@/features/home/conversation-archive-dialog"
 import { ConversationRenameDialog } from "@/features/home/conversation-rename-dialog"
@@ -525,6 +526,9 @@ export default function App() {
         onClose={() => {
           if (!rowActionPending) setArchiveTarget(null)
         }}
+      />
+      <PendingApprovalsDialog
+        onSelect={(id) => leaveSettings(() => selectConversation(id))}
       />
     </AppProviders>
   )

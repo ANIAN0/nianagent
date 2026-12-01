@@ -1,7 +1,9 @@
 import { MoreHorizontal } from "lucide-react"
-import { useRef, useState, type CSSProperties } from "react"
+import { useEffect, useRef, useState, type CSSProperties } from "react"
 import { playPetSound } from "./pet-sound"
 import {
+  HEAD_PAT_MS,
+  MAP_CYCLE_MS,
   PET_MOODS,
   PET_SIZE_PX,
   type DockSide,
@@ -11,6 +13,9 @@ import {
 import {
   isDesktopOverlay,
   snapWindowToEdge,
+  placePetCanvas,
+  beginCanvasDrag,
+  usesPetCanvas,
   startNativeDragging,
 } from "./pet-overlay-bridge"
 
@@ -52,6 +57,8 @@ export function PetAvatar({
   const [lean, setLean] = useState<{ deg: number; x: number }>({ deg: 0, x: 0 })
 
   const dragOrigin = useRef<{ x: number; y: number } | null>(null)
+  const grabPoint = useRef({ x: 0, y: 0 })
+  const canvasDrag = useRef<ReturnType<typeof beginCanvasDrag> | null>(null)
   const didDrag = useRef(false)
   const clickTimer = useRef<number | null>(null)
   const clickCount = useRef(0)
@@ -73,6 +80,14 @@ export function PetAvatar({
     cooldownUntil: 0,
   })
 
+  useEffect(
+    () => () => {
+      if (clickTimer.current !== null) window.clearTimeout(clickTimer.current)
+      void canvasDrag.current?.finish()
+    },
+    []
+  )
+
   const meta = PET_MOODS[mood]
   const px = PET_SIZE_PX[size]
   const flip = dockSide === "left" ? -1 : 1
@@ -82,6 +97,8 @@ export function PetAvatar({
     height: `${px}px`,
     "--pet-aura-color": meta.auraColor,
     "--pet-flip": String(flip),
+    "--pet-pat-duration": `${HEAD_PAT_MS}ms`,
+    "--pet-map-duration": `${MAP_CYCLE_MS}ms`,
     transform: !pressed && tilt !== 0 ? `rotate(${tilt}deg)` : undefined,
   } as CSSProperties
 
@@ -94,13 +111,19 @@ export function PetAvatar({
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
+    if (usesPetCanvas) event.currentTarget.setPointerCapture(event.pointerId)
+    grabPoint.current = { x: event.clientX, y: event.clientY }
     setPressed(true)
     playPetSound("press", muteSounds)
     didDrag.current = false
-    dragOrigin.current = { x: event.clientX, y: event.clientY }
+    dragOrigin.current = { x: event.screenX, y: event.screenY }
   }
 
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (canvasDrag.current) {
+      canvasDrag.current.move()
+      return
+    }
     const rect = event.currentTarget.getBoundingClientRect()
     const relX =
       (event.clientX - (rect.left + rect.width / 2)) / (rect.width / 2)
@@ -114,10 +137,15 @@ export function PetAvatar({
         x: clampedX * 3,
       })
 
-      // 2. 摸头（Rua 丸子头）检测：光标在头顶 44% 区域内连续左右轻扫
+      // 2. 摸头（Rua 丸子头）检测：光标在头部中央区域内连续左右轻扫
       const now = performance.now()
       const st = ruaState.current
-      if (relY >= 0 && relY <= 0.44 && now >= st.cooldownUntil) {
+      if (
+        Math.abs(relX) <= 0.5 &&
+        relY >= 0 &&
+        relY <= 0.4 &&
+        now >= st.cooldownUntil
+      ) {
         if (st.startedAt === 0 || now - st.startedAt > 1100) {
           st.startedAt = now
           st.lastX = event.clientX
@@ -139,7 +167,6 @@ export function PetAvatar({
               st.startedAt = 0
               st.reversals = 0
               st.travel = 0
-              playPetSound("rua", muteSounds)
               onRua()
             }
           }
@@ -150,15 +177,23 @@ export function PetAvatar({
     // 3. 拖拽判定
     const origin = dragOrigin.current
     if (!origin || didDrag.current) return
-    const dx = event.clientX - origin.x
-    const dy = event.clientY - origin.y
+    const dx = event.screenX - origin.x
+    const dy = event.screenY - origin.y
     if (Math.hypot(dx, dy) < 4) return
 
+    if (clickTimer.current !== null) window.clearTimeout(clickTimer.current)
+    clickCount.current = 0
     didDrag.current = true
     setPressed(false)
     setTilt(Math.max(-8, Math.min(8, dx * 0.4)))
 
-    if (isDesktopOverlay()) {
+    if (usesPetCanvas) {
+      canvasDrag.current = beginCanvasDrag(
+        grabPoint.current.x,
+        grabPoint.current.y
+      )
+      canvasDrag.current.move()
+    } else if (isDesktopOverlay()) {
       void startNativeDragging().finally(() => {
         dragOrigin.current = null
         setTilt(0)
@@ -169,6 +204,16 @@ export function PetAvatar({
     }
   }
 
+  const finishCanvasDrag = () => {
+    const drag = canvasDrag.current
+    canvasDrag.current = null
+    if (drag)
+      void drag
+        .finish()
+        .then(() => placePetCanvas(px, dockSide, true))
+        .then(onDockChange)
+  }
+
   const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
     if (pressed) playPetSound("release", muteSounds)
@@ -177,7 +222,10 @@ export function PetAvatar({
     const dragged = didDrag.current
     dragOrigin.current = null
     didDrag.current = false
-    if (dragged) return
+    if (dragged) {
+      finishCanvasDrag()
+      return
+    }
 
     clickCount.current += 1
     if (clickTimer.current !== null) window.clearTimeout(clickTimer.current)
@@ -219,7 +267,7 @@ export function PetAvatar({
           data-dock={dockSide}
           role="button"
           tabIndex={0}
-          aria-label="志摩凛气泡，点击切换台词或关闭"
+          aria-label={bubbleText}
           onClick={(event) => {
             event.stopPropagation()
             onBubbleClick()
@@ -265,6 +313,12 @@ export function PetAvatar({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onLostPointerCapture={() => {
+          finishCanvasDrag()
+          dragOrigin.current = null
+          setPressed(false)
+          setTilt(0)
+        }}
         onContextMenu={handleContextMenu}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
@@ -274,11 +328,19 @@ export function PetAvatar({
         }}
       >
         <div className="pet-ground-shadow" aria-hidden="true" />
-        <div className="pet-aura" aria-hidden="true" />
+        {(mood === "attention" || mood === "error") && (
+          <div className="pet-aura" aria-hidden="true" />
+        )}
         <div className="pet-lean-layer" style={leanStyle}>
           <div className="pet-motion-layer">
             <div key={mood} className="pet-mood-swap">
-              {meta.media.kind === "video" ? (
+              {meta.media.kind === "strip" ? (
+                <div
+                  className="pet-cutout-img pet-action-strip"
+                  style={{ backgroundImage: `url(${meta.media.src})` }}
+                  aria-hidden="true"
+                />
+              ) : meta.media.kind === "video" ? (
                 <video
                   src={meta.media.src}
                   poster={meta.media.poster}

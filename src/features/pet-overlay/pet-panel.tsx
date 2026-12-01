@@ -1,13 +1,4 @@
-import {
-  Activity,
-  AppWindow,
-  Check,
-  Copy,
-  ExternalLink,
-  MessageSquare,
-  RefreshCw,
-  X,
-} from "lucide-react"
+import { Activity, AppWindow, MessageSquare, RefreshCw, X } from "lucide-react"
 import { useState } from "react"
 import type { PetOverlayPerfSnapshot } from "@/contracts/desktop.generated"
 import type {
@@ -25,6 +16,8 @@ import {
 export type OverlayTab = "sessions" | "perf"
 
 interface PetPanelProps {
+  approvalText: string | null
+  onApprovals: () => void
   mood: PetMood
   activeTab: OverlayTab
   onTabChange: (tab: OverlayTab) => void
@@ -67,6 +60,8 @@ function formatSourceBadge(source: string): string {
 
 export function PetPanel({
   mood,
+  approvalText,
+  onApprovals,
   activeTab,
   onTabChange,
   sourceFilter,
@@ -84,10 +79,15 @@ export function PetPanel({
   onCollapse,
 }: PetPanelProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [failedId, setFailedId] = useState<string | null>(null)
   const meta = PET_MOODS[mood]
 
   const handleCopy = async (item: OverlaySessionItem) => {
-    if (!(await onCopySession(item, copyMode))) return
+    setFailedId(null)
+    if (!(await onCopySession(item, copyMode))) {
+      setFailedId(item.sessionId)
+      return
+    }
     setCopiedId(item.sessionId)
     window.setTimeout(() => {
       setCopiedId((prev) => (prev === item.sessionId ? null : prev))
@@ -169,6 +169,15 @@ export function PetPanel({
         </div>
       </header>
 
+      {approvalText && (
+        <button
+          type="button"
+          className="pet-approval-action"
+          onClick={onApprovals}
+        >
+          {approvalText}
+        </button>
+      )}
       {activeTab === "sessions" ? (
         <div className="flex min-h-0 flex-1 flex-col">
           {/* 筛选栏 */}
@@ -246,74 +255,40 @@ export function PetPanel({
               sessions.items.map((item) => {
                 const isCopied = copiedId === item.sessionId
                 return (
-                  <div
-                    key={item.sessionId}
-                    className="group flex items-center gap-2 rounded-xl px-2.5 py-2 transition-colors"
-                    style={{ backgroundColor: "var(--pet-surface-subtle)" }}
-                  >
+                  <div key={item.sessionId} className="pet-session-row">
+                    <button
+                      type="button"
+                      onClick={() => onOpenSession(item.sessionId)}
+                      className="min-w-0 flex-1 cursor-pointer text-left"
+                      title={`在工作台打开：${item.title}`}
+                    >
+                      <span className="line-clamp-2 text-xs font-medium break-all">
+                        {item.title || "未命名会话"}
+                      </span>
+                      <span className="mt-1 block truncate text-[11px] text-[var(--pet-muted)]">
+                        {[
+                          formatSourceBadge(item.source),
+                          item.project || item.shortId,
+                          item.updatedAt,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleCopy(item)}
-                      className="flex min-w-0 flex-1 cursor-pointer flex-col text-left"
-                      title={`点击复制${copyMode === "prompt" ? "交接提示词" : "会话 ID"}`}
+                      className="pet-copy-action"
+                      aria-live="polite"
                     >
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold"
-                          style={{
-                            backgroundColor: "var(--pet-surface-strong)",
-                            color: "var(--pet-primary)",
-                          }}
-                        >
-                          {formatSourceBadge(item.source)}
-                        </span>
-                        <span className="truncate text-xs font-medium">
-                          {item.title || "未命名会话"}
-                        </span>
-                      </div>
-                      <div
-                        className="mt-0.5 flex items-center gap-1.5 truncate text-[10.5px]"
-                        style={{ color: "var(--pet-muted)" }}
-                      >
-                        <span className="truncate">
-                          {item.project || item.shortId}
-                        </span>
-                        {item.updatedAt && (
-                          <>
-                            <span>·</span>
-                            <span className="shrink-0">{item.updatedAt}</span>
-                          </>
-                        )}
-                      </div>
+                      {failedId === item.sessionId
+                        ? "重试复制"
+                        : isCopied
+                          ? "已复制"
+                          : copyMode === "prompt"
+                            ? "复制交接词"
+                            : "复制 ID"}
                     </button>
-
-                    <div className="flex shrink-0 items-center gap-0.5">
-                      <button
-                        type="button"
-                        onClick={() => handleCopy(item)}
-                        aria-label="复制会话"
-                        className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md transition-colors"
-                        style={{
-                          color: isCopied ? "#3aa675" : "var(--pet-muted)",
-                        }}
-                      >
-                        {isCopied ? (
-                          <Check className="h-3.5 w-3.5" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onOpenSession(item.sessionId)}
-                        title="在工作台打开"
-                        aria-label="在工作台打开"
-                        className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md transition-colors"
-                        style={{ color: "var(--pet-muted)" }}
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
                   </div>
                 )
               })
@@ -328,7 +303,7 @@ export function PetPanel({
               color: "var(--pet-muted)",
             }}
           >
-            <span>左键复制</span>
+            <span>复制内容</span>
             <div className="flex items-center gap-1">
               <button
                 type="button"

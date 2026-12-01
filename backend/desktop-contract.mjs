@@ -305,6 +305,8 @@ export const desktopSchemas = {
     copyMode: nullable(str),
     sessionId: nullable(str),
   }),
+  PetRegionRect: object({ left: num, top: num, right: num, bottom: num }),
+  PetOverlayRegionInput: object({ rectangles: array(ref("PetRegionRect")) }),
   PetOverlayAvoidFullscreenInput: object({
     enabled: bool,
   }),
@@ -574,6 +576,11 @@ export const desktopCommands = {
       null,
       "仅桌面浮窗调用，停用桌面浮窗插件并释放窗口和后台监听。"
     ),
+    source: "src-tauri/src/pet_overlay.rs",
+  },
+  pet_overlay_set_region: {
+    ...command("桌面浮窗", "更新可见窗口区域", "PetOverlayRegionInput", null,
+      "按窗口物理像素矩形更新 Windows 浮窗区域。失败保留原区域。"),
     source: "src-tauri/src/pet_overlay.rs",
   },
   pet_overlay_set_avoid_fullscreen: {

@@ -1,7 +1,11 @@
 import { invoke, isTauri } from "@tauri-apps/api/core"
-import { listen, type UnlistenFn } from "@tauri-apps/api/event"
+import { emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event"
 import {
+  cursorPosition,
   currentMonitor,
+  availableMonitors,
+  PhysicalSize,
+  PhysicalPosition,
   getCurrentWindow,
   LogicalPosition,
   LogicalSize,
@@ -41,6 +45,7 @@ export interface AgentStatePayload {
   activeRuns: number
   runningTools: number
   pendingApprovals: number
+  snapshot?: boolean
   justFinished?: boolean
 }
 
@@ -110,7 +115,144 @@ export async function setOverlayAvoidFullscreen(
   await invoke("pet_overlay_set_avoid_fullscreen", { input: { enabled } })
 }
 
-export async function resizeOverlayWindow(
+export async function openPendingApprovals() {
+  if (!isTauri()) return
+  await showMainWindow()
+  await emitTo("main", "moon://open-pending-approvals")
+}
+
+export const usesPetCanvas = isTauri() && navigator.platform.startsWith("Win")
+
+const clamp = (value: number, min: number, max: number) =>
+  Math.max(min, Math.min(value, max))
+
+// The foot is a screen point in physical pixels. Only the final CSS offsets
+// are logical. In particular, a secondary monitor may have a negative origin.
+export function placePetCanvas(mascot: number, dock: DockSide, snap = false) {
+  let side = dock
+  resizeQueue = resizeQueue
+    .then(async () => {
+      const seat = document.querySelector<HTMLElement>(".pet-seat")
+      if (!seat || activeCanvasDrag !== null) return
+      const win = getCurrentWindow()
+      const [position, size, scale, monitors] = await Promise.all([
+        win.outerPosition(),
+        win.outerSize(),
+        win.scaleFactor(),
+        availableMonitors(),
+      ])
+      const seatBox = seat.getBoundingClientRect()
+      const x = position.x + (seatBox.left + seatBox.width / 2) * scale
+      const y = position.y + (seatBox.bottom - 12) * scale
+      const monitor =
+        monitors.find(
+          (m) =>
+            x >= m.position.x &&
+            x < m.position.x + m.size.width &&
+            y >= m.position.y &&
+            y < m.position.y + m.size.height
+        ) ?? (await currentMonitor())
+      if (!monitor) return
+      const work = monitor.workArea
+      const dpi = monitor.scaleFactor
+      const left = work.position.x
+      const top = work.position.y
+      const right = left + work.size.width
+      const bottom = top + work.size.height
+      const width = Math.min(Math.ceil((388 + mascot) * dpi), work.size.width)
+      const height = Math.min(Math.ceil(416 * dpi), work.size.height)
+      const inset = (12 + mascot / 2) * dpi
+      const footX = clamp(x, left + inset, right - inset)
+      const footY = clamp(y, top + (mascot + 12) * dpi, bottom - 12 * dpi)
+      side = footX < (left + right) / 2 ? "left" : "right"
+      let center = footX
+      if (snap && footX - inset - left <= 44 * dpi) center = left + inset
+      if (snap && right - footX - inset <= 44 * dpi) center = right - inset
+      const wx = Math.round(
+        clamp(
+          center - (side === "left" ? inset : width - inset),
+          left,
+          right - width
+        )
+      )
+      const wy = Math.round(
+        clamp(footY + 12 * dpi - height, top, bottom - height)
+      )
+      const root = document.documentElement
+      root.style.setProperty("--seat-x", `${(center - wx) / dpi}px`)
+      root.style.setProperty("--seat-y", `${(footY - wy) / dpi}px`)
+      root.toggleAttribute(
+        "data-bubble-below",
+        footY - wy < (mascot + 60) * dpi
+      )
+      if (size.width !== width || size.height !== height)
+        await win.setSize(new PhysicalSize(width, height))
+      if (position.x !== wx || position.y !== wy)
+        await win.setPosition(new PhysicalPosition(wx, wy))
+      window.dispatchEvent(new Event("pet-window-placed"))
+    })
+    .catch((error) => console.warn("桌宠定位失败", error))
+  return resizeQueue.then(() => side)
+}
+
+// Pointer capture supplies a real end-of-drag event. Windows' startDragging()
+// returns after posting WM_NCLBUTTONDOWN, before the native move loop ends.
+let activeCanvasDrag: symbol | null = null
+export function beginCanvasDrag(grabX: number, grabY: number) {
+  const id = Symbol()
+  activeCanvasDrag = id
+  const win = getCurrentWindow()
+  let pending = false
+  let writing: Promise<void> | null = null
+  let lastX = NaN
+  let lastY = NaN
+  async function flush() {
+    while (pending) {
+      pending = false
+      const [cursor, scale] = await Promise.all([
+        cursorPosition(),
+        win.scaleFactor(),
+      ])
+      const x = Math.round(cursor.x - grabX * scale)
+      const y = Math.round(cursor.y - grabY * scale)
+      if (x !== lastX || y !== lastY) {
+        await win.setPosition(new PhysicalPosition(x, y))
+        lastX = x
+        lastY = y
+      }
+    }
+  }
+  return {
+    move() {
+      pending = true
+      writing ??= flush()
+        .catch((error) => console.warn("无法移动桌宠", error))
+        .finally(() => {
+          writing = null
+        })
+    },
+    async finish() {
+      await writing
+      if (activeCanvasDrag === id) activeCanvasDrag = null
+    },
+  }
+}
+
+// Resizes must use the position left by the previous resize.
+let resizeQueue = Promise.resolve()
+let anchorY = 0
+export function resizeOverlayWindow(
+  width: number,
+  height: number,
+  dockSide: DockSide
+) {
+  resizeQueue = resizeQueue.then(() =>
+    applyOverlaySize(width, height, dockSide)
+  )
+  return resizeQueue
+}
+
+async function applyOverlaySize(
   width: number,
   height: number,
   dockSide: DockSide
@@ -125,8 +267,10 @@ export async function resizeOverlayWindow(
 
     const oldW = size.width / scale
     const oldX = pos.x / scale
-    let nextX = dockSide === "right" ? oldX + oldW - width : oldX
-    let nextY = pos.y / scale
+    const preferredX = oldX + (dockSide === "right" ? oldW - width : 0)
+    const preferredY = pos.y / scale + size.height / scale - height + anchorY
+    let nextX = preferredX
+    let nextY = preferredY
 
     if (monitor) {
       const mScale = monitor.scaleFactor
@@ -139,10 +283,13 @@ export async function resizeOverlayWindow(
       nextY = Math.max(minY, Math.min(nextY, maxY))
     }
 
+    anchorY = Math.round(preferredY - nextY)
+    document.documentElement.style.setProperty("--chair-y", `${anchorY}px`)
     await win.setSize(new LogicalSize(Math.round(width), Math.round(height)))
     await win.setPosition(
       new LogicalPosition(Math.round(nextX), Math.round(nextY))
     )
+    window.dispatchEvent(new Event("pet-window-placed"))
   } catch {
     // ignore transient window resize errors
   }

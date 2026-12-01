@@ -7,6 +7,10 @@ export type PetMood =
   | "error"
   | "sleep"
   | "poked"
+  | "petted"
+
+export const HEAD_PAT_MS = 2200
+export const MAP_CYCLE_MS = 5200
 
 export type PetSize = "sm" | "md" | "lg"
 export type DockSide = "left" | "right"
@@ -24,7 +28,7 @@ export interface PetPreferences {
 
 /** 角色包媒体项：既支持静态 WebP/PNG，也预留透明 WebM 循环动作无缝扩展 */
 export interface PetMediaAsset {
-  kind: "image" | "video"
+  kind: "image" | "video" | "strip"
   src: string
   poster?: string
 }
@@ -42,7 +46,6 @@ export interface PetCharacterPack {
   id: string
   name: string
   moods: Record<PetMood, PetMoodMeta>
-  ruaQuotes: string[]
   idleChatter: string[]
 }
 
@@ -55,12 +58,6 @@ export const PET_SIZE_PX: Record<PetSize, number> = {
 export const SHIMA_RIN_PACK: PetCharacterPack = {
   id: "shima-rin-chibi",
   name: "志摩凛（冬日露营）",
-  ruaQuotes: [
-    "……别揉丸子头了",
-    "嗯，手还挺暖和的",
-    "头发要被揉乱了啦",
-    "……就一下哦",
-  ],
   idleChatter: [
     "今天风不大，适合露营",
     "泡杯热茶再继续吧",
@@ -72,7 +69,7 @@ export const SHIMA_RIN_PACK: PetCharacterPack = {
     idle: {
       id: "idle",
       label: "待机",
-      media: { kind: "image", src: "/pet-rin/idle.webp" },
+      media: { kind: "strip", src: "/pet-rin/tea.webp" },
       ringColor: "#5e8c7a",
       auraColor: "rgba(255, 226, 186, 0.24)",
       quotes: ["今天也很安静呢", "泡杯热茶慢慢来", "风不大，适合独处"],
@@ -88,10 +85,10 @@ export const SHIMA_RIN_PACK: PetCharacterPack = {
     working: {
       id: "working",
       label: "忙碌",
-      media: { kind: "image", src: "/pet-rin/working.webp" },
+      media: { kind: "strip", src: "/pet-rin/map.webp" },
       ringColor: "#e6933a",
       auraColor: "rgba(246, 166, 78, 0.34)",
-      quotes: ["篝火生起来了", "正在削松果柴", "专心处理中"],
+      quotes: ["再核对一下地图", "正在标记路线", "专心处理中"],
     },
     attention: {
       id: "attention",
@@ -125,6 +122,14 @@ export const SHIMA_RIN_PACK: PetCharacterPack = {
       auraColor: "rgba(138, 148, 184, 0.22)",
       quotes: ["先眯一会儿……", "围巾好暖……"],
     },
+    petted: {
+      id: "petted",
+      label: "摸头",
+      media: { kind: "strip", src: "/pet-rin/pat.webp" },
+      ringColor: "#b85d6f",
+      auraColor: "rgba(229, 134, 152, 0.30)",
+      quotes: ["……别揉丸子头了", "嗯，手还挺暖和的", "头发要被揉乱了啦", "……就一下哦"],
+    },
     poked: {
       id: "poked",
       label: "互动",
@@ -147,6 +152,7 @@ export const PET_MOOD_LIST: PetMood[] = [
   "error",
   "sleep",
   "poked",
+  "petted",
 ]
 
 const PREFS_KEY = "moon.pet-overlay.prefs.v1"

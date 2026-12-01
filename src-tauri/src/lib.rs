@@ -98,6 +98,7 @@ pub fn run() -> Result<(), String> {
             pet_overlay::pet_overlay_action,
             pet_overlay::pet_overlay_show_main,
             pet_overlay::pet_overlay_close,
+            pet_overlay::pet_overlay_set_region,
             pet_overlay::pet_overlay_set_avoid_fullscreen
         ]);
     let app = builder
@@ -121,6 +122,7 @@ pub fn run() -> Result<(), String> {
                     | "pet_overlay_action"
                     | "pet_overlay_show_main"
                     | "pet_overlay_close"
+                    | "pet_overlay_set_region"
                     | "pet_overlay_set_avoid_fullscreen"
             );
             let allowed = (label == "main" && !overlay_command && (backend_ready || boot_command))

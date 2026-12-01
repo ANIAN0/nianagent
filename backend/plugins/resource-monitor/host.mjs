@@ -165,6 +165,9 @@ export async function activate(host) {
           ? msg.source
           : activeSource
       startRecentWatch(nextSource)
+      // A newly attached overlay may have missed the last change-only event.
+      const currentActivity = host.agentActivitySummary?.()
+      if (currentActivity) host.emit("agent-state", { ...currentActivity, snapshot: true })
     } else if (msg.action === "setCopyMode") {
       savingCopyMode = savingCopyMode.then(() =>
         handleSetCopyMode(msg.copyMode)
