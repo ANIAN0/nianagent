@@ -1,4 +1,5 @@
 import type { NextConfig } from "next"
+import { randomBytes } from "node:crypto"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -7,6 +8,7 @@ const repoRoot = resolve(appDir, "../..")
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  generateBuildId: () => randomBytes(12).toString("base64url"),
   // Keep the listener origin for the internal preview rewrite.
   skipProxyUrlNormalize: true,
   outputFileTracingRoot: repoRoot,

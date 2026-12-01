@@ -20,7 +20,7 @@ if ((await lstat(releases)).isSymbolicLink())
 const release = await mkdtemp(join(releases, "rel-"))
 const pending = join(release, "current.json")
 try {
-  await assembleWorkbench(release)
+  await assembleWorkbench(join(release, workbenchAppPath))
   await writeFile(
     pending,
     JSON.stringify({

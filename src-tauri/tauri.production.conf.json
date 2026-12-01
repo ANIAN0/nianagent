@@ -1,6 +1,6 @@
 {
   "build": {
-    "beforeBuildCommand": "pnpm build && pnpm backend:package"
+    "beforeBuildCommand": "pnpm backend:package && pnpm desktop:frontend"
   },
   "bundle": {
     "targets": ["nsis"],

@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "pnpm workbench:build && pnpm contract:check && pnpm typecheck && node scripts/build-frontend.mjs",
+    "build": "pnpm workbench:build && pnpm desktop:frontend",
+    "desktop:frontend": "pnpm contract:check && pnpm typecheck && node scripts/build-frontend.mjs",
     "lint": "node scripts/project-index.mjs && oxlint . && eslint .",
     "format": "oxfmt src backend scripts devtools && cargo fmt --manifest-path src-tauri/Cargo.toml && cargo fmt --manifest-path scripts/release-verifier/Cargo.toml",
     "format:check": "oxfmt --check src backend scripts devtools",

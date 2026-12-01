@@ -9,11 +9,14 @@ export async function GET() {
     const core = getSharedCore()
     return NextResponse.json({
       ok: true,
+      skillManagementVersion: 1,
+      projectDataRoot: core.projectDataRoot,
       app: "moon-workbench",
       pid: process.pid,
       port: core.port,
       dataDirs: core.dataDirs,
       version,
+      buildId: process.env.MOON_WORKBENCH_BUILD_ID,
     })
   } catch (error) {
     return NextResponse.json(

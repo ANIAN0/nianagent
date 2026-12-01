@@ -916,5 +916,6 @@
   "apps/workbench/src/skills/skill-controls.tsx": "提供技能工作台操作控件。",
   "apps/workbench/src/skills/skill-inspector.tsx": "展示技能条目详情与文件内容。",
   "apps/workbench/src/skills/skill-loading.tsx": "展示技能工作区加载状态。",
-  "apps/workbench/src/ui/workbench-shell.tsx": "组合工作台侧栏、主内容与空状态。"
+  "apps/workbench/src/ui/workbench-shell.tsx": "组合工作台侧栏、主内容与空状态。",
+  "backend/workbench-install.mjs": "切换已安装工作台版本并回收闲置旧版本。"
 }

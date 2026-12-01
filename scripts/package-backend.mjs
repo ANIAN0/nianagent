@@ -1,9 +1,13 @@
-import { rm, readFile, lstat } from "node:fs/promises"
+import { rm, readFile, lstat, writeFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { resolve, relative } from "node:path"
 import { spawnSync } from "node:child_process"
 import { backendSourceFiles } from "../backend/extensions/source-files.mjs"
-import { packagedWorkbenchPath } from "../backend/workbench-paths.mjs"
+import {
+  packagedReleaseFile,
+  workbenchAppPath,
+  workbenchReleasePath,
+} from "../backend/workbench-paths.mjs"
 import { packageNodeRuntime } from "./package-node-runtime.mjs"
 import { packagingEnvironment } from "./release-settings.mjs"
 import {
@@ -61,6 +65,10 @@ for (const file of sourceFiles) {
     throw new Error(`Backend deployment omitted or changed ${file}`)
 }
 await packageNodeRuntime(output)
-await assembleWorkbench(resolve(output, packagedWorkbenchPath))
+const buildId = (
+  await readFile(resolve(root, workbenchAppPath, ".next/BUILD_ID"), "utf8")
+).trim()
+await assembleWorkbench(resolve(output, workbenchReleasePath(buildId)))
+await writeFile(resolve(output, packagedReleaseFile), buildId, "utf8")
 await writeRuntimeInventory(output)
 await verifyRuntimeResources(output)

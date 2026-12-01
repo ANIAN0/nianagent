@@ -24,14 +24,16 @@ export function buildWorkbench() {
   workbenchPnpm(["exec", "next", "build"])
 }
 
-export async function assembleWorkbench(destination) {
+export async function assembleWorkbench(output) {
   const next = join(app, ".next")
   const compiled = join(next, "standalone", workbenchAppPath)
-  const output = join(destination, workbenchAppPath)
   await mkdir(output, { recursive: true })
   // 只收录可启动的应用与静态资源。Next 的追踪结果也可能包含本机数据和源码。
   for (const file of ["server.js", "package.json", ".next"])
-    await cp(join(compiled, file), join(output, file), { recursive: true })
+    await cp(join(compiled, file), join(output, file), {
+      recursive: true,
+      filter: (path) => path !== join(compiled, ".next/server/route-cache"),
+    })
   await cp(join(next, "static"), join(output, ".next/static"), {
     recursive: true,
   })

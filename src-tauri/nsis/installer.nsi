@@ -778,6 +778,10 @@ Section Uninstall
 
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
+  nsExec::ExecToStack '"$INSTDIR\runtime\node.exe" "$INSTDIR\runtime\workbench-install.mjs" uninstall'
+  Pop $0
+  Pop $1
+
   ; Delete the app directory and its content from disk
   ; Copy main executable
   Delete "$INSTDIR\${MAINBINARYNAME}.exe"

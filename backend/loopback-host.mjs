@@ -13,7 +13,11 @@ import {
   workbenchSettingsFile,
   readWorkbenchSettings,
 } from "./workbench-settings.mjs"
-import { packagedWorkbenchEntry, workbenchAppPath } from "./workbench-paths.mjs"
+import {
+  activeReleaseFile,
+  readWorkbenchRelease,
+  workbenchAppPath,
+} from "./workbench-paths.mjs"
 
 export const sendJson = (res, status, value) => {
   res.writeHead(status, {
@@ -71,6 +75,9 @@ export function createWorkbenchSupervisor(plugins, logs) {
   const dataDirs = workbenchDirectories(resolve(plugins))
   const settingsFile = workbenchSettingsFile(plugins)
   const label = "共享工作台"
+  const packaged = process.env.MOON_DESKTOP_PACKAGED === "1"
+  const installedRelease = () =>
+    readWorkbenchRelease(sharedDir, activeReleaseFile)
   let settings
   let loading
   const loadSettings = async () => {
@@ -137,6 +144,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
 
   const probeInstance = async (port, timeoutMs = 1500) => {
     try {
+      const release = packaged ? await installedRelease() : null
       const response = await fetch(`http://127.0.0.1:${port}/api/health`, {
         signal: AbortSignal.timeout(timeoutMs),
         redirect: "error",
@@ -146,6 +154,11 @@ export function createWorkbenchSupervisor(plugins, logs) {
       const matches =
         body?.ok === true &&
         body.app === "moon-workbench" &&
+        (!release || body.buildId === release.buildId) &&
+        (![...activeModules].some(token => token.description === "skills") ||
+          (body.skillManagementVersion === 1 &&
+            typeof body.projectDataRoot === "string" &&
+            relative(body.projectDataRoot, resolve(plugins, "..")) === "")) &&
         body.port === port &&
         Object.entries(dataDirs).every(([kind, directory]) => {
           const actual = body.dataDirs?.[kind]
@@ -170,7 +183,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
     // 默认走版本化 standalone 产物（支持运行中构建新版后「重启服务」无缝切换，无 Windows EBUSY 锁）；
     // 设置 MOON_WORKBENCH_DEV=1 可使用 Next 开发服务。
     const devEnv = (process.env.MOON_WORKBENCH_DEV || "").trim()
-    const packaged = process.env.MOON_DESKTOP_PACKAGED === "1"
+    const release = packaged ? await installedRelease() : null
     const devMode =
       !packaged &&
       devEnv
@@ -178,26 +191,26 @@ export function createWorkbenchSupervisor(plugins, logs) {
         .some((value) =>
           ["1", "notes", "skills", "sessions"].includes(value.trim())
         )
-    const packagedEntry = join(sharedDir, packagedWorkbenchEntry)
-    if (packaged && !(await exists(packagedEntry))) {
-      throw Object.assign(
-        new Error(`缺少随包工作台入口：${packagedWorkbenchEntry}`),
-        { category: "config_error" }
-      )
+    const packagedEntry = release
+      ? join(sharedDir, release.directory, "server.js")
+      : null
+    if (packagedEntry && !(await exists(packagedEntry))) {
+      throw Object.assign(new Error(`缺少随包工作台入口：${packagedEntry}`), {
+        category: "config_error",
+      })
     }
-    const standaloneEntry = packaged
-      ? packagedEntry
-      : devMode
-        ? null
-        : await resolveStandaloneEntry()
+    const standaloneEntry =
+      packagedEntry ?? (devMode ? null : await resolveStandaloneEntry())
     const sessionsEnabled = [...activeModules].some(
       (token) => token.description === "sessions"
     )
     const env = {
       ...process.env,
+      MOON_WORKBENCH_BUILD_ID: release?.buildId,
       PORT: String(port),
       HOSTNAME: "127.0.0.1",
       MOON_NOTES_DATA_DIR: dataDirs.notes,
+      MOON_PROJECT_DATA_DIR: resolve(plugins, ".."),
       MOON_SKILLS_DATA_DIR: dataDirs.skills,
       MOON_SESSIONS_DATA_DIR: dataDirs.sessions,
       MOON_CONVERSATIONS_DIR: join(resolve(plugins, ".."), "conversations"),
@@ -317,7 +330,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
     if (!(await portIsFree(port)))
       throw Object.assign(
         new Error(
-          `${label}端口 ${port} 已占用，无法确认工作台类型和数据目录。`
+          `${label}端口 ${port} 已占用，已有服务与当前工作台不匹配，请先退出占用端口的服务。`
         ),
         { category: "port_in_use" }
       )

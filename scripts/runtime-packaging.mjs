@@ -20,9 +20,8 @@ import {
 import { pathToFileURL } from "node:url"
 import { spawnSync } from "node:child_process"
 import {
-  packagedWorkbenchEntry,
-  packagedWorkbenchPath,
-  workbenchAppPath,
+  packagedReleaseFile,
+  readWorkbenchRelease,
 } from "../backend/workbench-paths.mjs"
 import {
   nodeVersion,
@@ -387,7 +386,10 @@ export async function verifyRuntimeResources(directory) {
   const { files, graph, packages, edges } =
     await verifyRuntimeDependencies(root)
   await verifyInventory(root, files)
-  const workbench = `${packagedWorkbenchPath}/${workbenchAppPath}`
+  const { directory: workbench } = await readWorkbenchRelease(
+    root,
+    packagedReleaseFile
+  )
   for (const name of [
     "NODE-LICENSE.txt",
     "rpc.mjs",
@@ -395,9 +397,12 @@ export async function verifyRuntimeResources(directory) {
     "runtime.mjs",
     "migration-worker.mjs",
     "migration-launcher.mjs",
-    packagedWorkbenchEntry,
+    "workbench-install.mjs",
+    packagedReleaseFile,
+    `${workbench}/server.js`,
     `${workbench}/.next/BUILD_ID`,
     `${workbench}/.next/server/app/notes/page.js`,
+    `${workbench}/.next/server/app/notes.html`,
     `${workbench}/.next/server/app/skills/page.js`,
     `${workbench}/node_modules/next/package.json`,
     "plugins/file-workbench/manifest.json",
@@ -409,6 +414,11 @@ export async function verifyRuntimeResources(directory) {
     "plugins/selection-translate/manifest.json",
     "plugins/screen-pin/manifest.json",
     "plugins/screen-pin/ScreenPin.cs",
+    "plugins/screen-pin/Capture.cs",
+    "plugins/screen-pin/Editor.cs",
+    "plugins/screen-pin/Markup.cs",
+    "plugins/screen-pin/Pin.cs",
+    "plugins/screen-pin/Backup.cs",
     "plugins/resource-monitor/ResourceMonitor.cs",
     "plugins/resource-monitor/host.mjs",
     "plugins/resource-monitor/manifest.json",
@@ -431,6 +441,17 @@ export async function verifyRuntimeResources(directory) {
     )
   )
     throw new Error("安装包缺少工作台静态资源")
+  const appPages = `${workbench}/.next/server/app/`
+  for (const name of files.keys()) {
+    if (!name.startsWith(appPages) || !name.endsWith(".html")) continue
+    const html = await readFile(resolve(root, name), "utf8")
+    for (const [, asset] of html.matchAll(
+      /(?:src|href)=["']\/_next\/(static\/[^"'?#]+)[^"']*["']/gi
+    )) {
+      if (!files.has(`${workbench}/.next/${decodeURIComponent(asset)}`))
+        throw new Error(`工作台页面 ${name} 引用了缺失的资源：${asset}`)
+    }
+  }
   const pluginEntries = []
   for (const name of [...files.keys()].filter((name) =>
     /^plugins\/[a-z][a-z0-9-]{0,63}\/manifest\.json$/.test(name)
