@@ -284,3 +284,220 @@
   border-radius: 6px;
   margin: 0.35rem 0;
 }
+
+@layer components {
+  .skill-panel {
+    @apply flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-5 shadow-sm sm:p-6;
+  }
+  .skill-heading {
+    @apply flex items-center gap-2 text-base font-semibold;
+  }
+  .skill-heading svg {
+    @apply size-5 text-muted-foreground;
+  }
+  .skill-path {
+    @apply rounded-md bg-muted/50 px-3 py-2 font-mono text-xs leading-relaxed break-all;
+  }
+  .skill-empty {
+    @apply flex min-h-56 flex-col items-center justify-center gap-4 rounded-xl border border-dashed bg-card p-6 text-sm text-muted-foreground;
+  }
+  .skill-label {
+    @apply text-sm font-medium leading-5;
+  }
+  .skill-choice {
+    @apply flex min-h-10 min-w-0 cursor-pointer items-center gap-2 rounded-md border bg-card px-3 py-2 text-sm break-all hover:bg-accent has-[button[aria-checked=true]]:border-primary/50 has-[button[aria-checked=true]]:bg-accent;
+  }
+}
+
+/* Shared L-frame Framed Sheet shell for /skills, /sessions, /notes */
+.wb-shell {
+  width: 100%;
+  min-height: 100dvh;
+  background: var(--background);
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+  caret-color: var(--primary);
+  display: grid;
+  grid-template-columns: var(--wb-mast-width, 232px) minmax(0, 1fr);
+  grid-template-rows: 48px minmax(0, 1fr);
+  grid-template-areas:
+    "mast topbar"
+    "mast sheet";
+}
+
+.wb-mast {
+  grid-area: mast;
+  background: var(--background);
+  min-width: 0;
+}
+
+.wb-mast-inner {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 10px 14px;
+}
+
+.wb-topbar {
+  grid-area: topbar;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-inline: 12px 16px;
+  background: var(--background);
+  min-width: 0;
+}
+
+.wb-sheet-wrap {
+  grid-area: sheet;
+  padding: 0 10px 10px 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.wb-sheet {
+  flex: 1;
+  min-width: 0;
+  min-height: calc(100dvh - 58px);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.03);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.wb-sheet-split {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.wb-main {
+  flex: 1;
+  width: 100%;
+  max-width: 1120px;
+  min-width: 0;
+  margin-inline: auto;
+  padding: 24px clamp(20px, 3vw, 28px) 48px;
+}
+
+.wb-sheet-split .wb-main {
+  max-width: none;
+  margin-inline: 0;
+}
+
+.wb-inspector {
+  width: 400px;
+  flex: none;
+  border-inline-start: 1px solid var(--border);
+  background: color-mix(in srgb, var(--sidebar) 45%, var(--card));
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+@media (max-width: 1120px) {
+  .wb-inspector {
+    position: fixed;
+    inset-block: 0;
+    inset-inline-end: 0;
+    z-index: 40;
+    width: min(100vw, 420px);
+    background: var(--card);
+    box-shadow: -8px 0 28px rgb(15 23 42 / 0.12);
+  }
+}
+
+@media (max-width: 760px) {
+  .wb-shell {
+    display: flex;
+    flex-direction: column;
+  }
+  .wb-mast {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    border-bottom: 1px solid var(--sidebar-border);
+  }
+  .wb-mast-inner {
+    position: static;
+    height: auto;
+    padding: 0;
+  }
+  .wb-topbar {
+    height: auto;
+    min-height: 44px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--sidebar-border);
+  }
+  .wb-sheet-wrap {
+    padding: 0;
+  }
+  .wb-sheet {
+    min-height: calc(100dvh - 96px);
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .wb-main {
+    padding: 16px 16px 40px;
+  }
+}
+
+.wb-loading {
+  display: grid;
+  gap: 12px;
+}
+.wb-loading-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+}
+.wb-loading-mark {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: var(--muted);
+  flex: none;
+}
+.wb-loading-copy {
+  flex: 1;
+  display: grid;
+  gap: 6px;
+}
+.wb-loading-copy > span {
+  display: block;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--muted);
+}
+.wb-loading-copy > span:first-child {
+  width: 42%;
+}
+.wb-loading-copy > span:last-child {
+  width: 68%;
+  opacity: 0.7;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wb-loading-mark,
+  .wb-loading-copy > span {
+    animation: wb-pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes wb-pulse {
+    0%, 100% { opacity: 0.55; }
+    50% { opacity: 1; }
+  }
+}

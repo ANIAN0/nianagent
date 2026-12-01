@@ -2,7 +2,6 @@
 
 // 左侧导航（T08）：项目 → 目录树 → 草稿；搜索/类型筛选/改名/移动/归档恢复。
 // 草稿元数据操作经 update_draft（metadataRevision 并发保护 + requestKey 幂等）。
-import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import {
   Search,
   Folder,
@@ -14,7 +13,8 @@ import {
 } from "lucide-react"
 import { Button } from "@/ui/button"
 import { Input } from "@/ui/input"
-import { ToggleGroup, ToggleGroupItem } from "@/ui/toggle-group"
+import { WorkbenchSegmented } from "@/ui/workbench-shell"
+import { cn } from "cn"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -188,63 +188,44 @@ export const NavigationSidebar = memo(function NavigationSidebar(
   return (
     <nav
       aria-label="项目与草稿"
-      className="flex w-full shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground lg:w-[280px]"
+      className="flex min-h-0 w-full flex-1 flex-col text-sidebar-foreground"
     >
-      <div className="flex h-14 items-center border-b px-4">
-        <ButtonPrimitive
-          type="button"
-          className="inline-flex items-center rounded-md px-1 py-1 text-left transition-colors hover:bg-sidebar-accent"
-          aria-label="返回工作台首页"
-          onClick={() => props.onSelectDraft(null)}
-        >
-          <span className="-translate-y-px text-lg leading-none font-semibold tracking-tight text-foreground">
-            moon
-          </span>
-        </ButtonPrimitive>
-      </div>
-      <div className="flex flex-col gap-3 p-3">
+      <div className="flex flex-col gap-2.5 pb-3">
         <div className="relative">
           <Search
             aria-hidden="true"
-            width={14}
-            height={14}
-            className="pointer-events-none absolute top-1/2 left-2.5 z-10 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+            className="pointer-events-none absolute top-1/2 left-2.5 z-10 size-3.5 -translate-y-1/2 text-muted-foreground"
           />
           <Input
             aria-label="搜索草稿"
-            className="pl-8"
+            className="h-8 bg-card pl-8 text-xs"
             placeholder="搜索草稿…"
             value={props.search}
             onChange={(event) => props.onSearch(event.target.value)}
           />
         </div>
-        <ToggleGroup
-          type="single"
-          size="sm"
+        <WorkbenchSegmented
+          ariaLabel="内容类型"
+          className="grid w-full grid-cols-4"
           value={props.kindFilter || "all"}
-          onValueChange={(value) => {
-            if (value)
-              props.onKindFilter(
-                value === "all" ? "" : (value as SidebarProps["kindFilter"])
-              )
-          }}
-          aria-label="内容类型"
-        >
-          {kinds.map((kind) => (
-            <ToggleGroupItem key={kind || "all"} value={kind || "all"}>
-              {kind === "" ? "全部" : kindLabel(kind)}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+          onChange={(value) =>
+            props.onKindFilter(
+              value === "all" ? "" : (value as SidebarProps["kindFilter"])
+            )
+          }
+          options={kinds.map((kind) => ({
+            value: kind || "all",
+            label: kind === "" ? "全部" : kindLabel(kind),
+          }))}
+        />
       </div>
-      <div className="min-h-0 flex-1 overflow-auto px-2 pb-4">
+      <div className="min-h-0 flex-1 overflow-y-auto pr-0.5 pb-4">
         <Button
           variant="ghost"
-          size="sm"
-          className="mb-1 w-full justify-start text-muted-foreground hover:text-foreground"
+          className="mb-1.5 h-8 w-full justify-start gap-2 rounded-lg px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground"
           onClick={() => setEditing({ kind: "createProject" })}
         >
-          <Plus />
+          <Plus className="size-3.5" />
           新建项目
         </Button>
         {editing && (
@@ -428,20 +409,32 @@ function DraftRow(
         className="group flex items-center gap-1 py-0.5 pr-1"
         style={{ paddingLeft: 6 + props.depth * 10 }}
       >
-        <Button
-          variant={props.draftId === draft.id ? "secondary" : "ghost"}
-          size="sm"
-          className="min-w-0 flex-1 justify-start font-normal"
+        <button
+          type="button"
           aria-current={props.draftId === draft.id ? "page" : undefined}
           onClick={() => props.onSelectDraft(draft.id)}
+          className={cn(
+            "flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 text-left text-[13px] transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+            props.draftId === draft.id
+              ? "bg-card font-medium text-foreground shadow-[0_1px_2px_rgb(15_23_42/0.04)] ring-1 ring-border/80"
+              : "font-normal text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+          )}
         >
-          <KindIcon data-icon="inline-start" />
+          <KindIcon
+            aria-hidden="true"
+            className={cn(
+              "size-3.5 shrink-0",
+              props.draftId === draft.id
+                ? "text-primary"
+                : "text-muted-foreground/80"
+            )}
+          />
           <span
-            className={`truncate ${draft.archivedAt ? "line-through" : ""}`}
+            className={cn("truncate", draft.archivedAt && "line-through")}
           >
             {draft.title}
           </span>
-        </Button>
+        </button>
         <DropdownMenu>
           <DropdownMenuTrigger
             render={

@@ -22,16 +22,23 @@ import {
   SelectValue,
 } from "@/ui/select"
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@/ui/dropdown-menu"
+import { WorkbenchEmptyState, WorkbenchShell } from "@/ui/workbench-shell"
+import {
   MessageSquare,
   ArrowLeft,
   GitCompareArrows,
   PanelLeft,
   Copy,
-  FileText,
-  Workflow,
-  PanelsTopLeft,
-  Sun,
-  Moon as MoonIcon,
+  MoreHorizontal,
   Pencil,
   Plus,
   Link2,
@@ -256,7 +263,7 @@ export function V2Workspace() {
     Record<string, { body: string; requestKey: string }>
   >({})
   const [archivedDrafts, setArchivedDrafts] = useState<V2Draft[]>([])
-  const [compareWith, setCompareWith] = useState<string>("")
+  const [, setCompareWith] = useState<string>("")
   // AC19-二轮：跳转定位目标（白板对象/页面+元素描述）；由 jumpToThread 设置，Reader 消费
   // AC19-七轮：定位请求由父层创建并持有（requestId 身份）；成功/失败/取消均按身份消费，
   // 比较进入、手动换版、换草稿时撤销 pending——阅读器重挂载不会复活已终态请求。
@@ -361,23 +368,6 @@ export function V2Workspace() {
     directoryId: string
     projectId: string
   } | null>(null)
-  const [theme, setTheme] = useState<"light" | "dark">(() =>
-    typeof document !== "undefined" &&
-    document.documentElement.classList.contains("dark")
-      ? "dark"
-      : "light"
-  )
-  const toggleTheme = () => {
-    const next = theme === "dark" ? "light" : "dark"
-    document.documentElement.classList.remove("light", "dark")
-    document.documentElement.classList.add(next)
-    try {
-      localStorage.setItem("moon-notes-theme", next)
-    } catch {
-      /* ignore storage errors */
-    }
-    setTheme(next)
-  }
 
   const refreshThreads = useCallback(
     async (targetDraftId: string, revision = navigationRevision.current) => {
@@ -1500,58 +1490,98 @@ export function V2Workspace() {
   if (loading)
     return <p className="p-6 text-sm text-muted-foreground">加载中…</p>
 
+  const sidebarEl = (
+    <NavigationSidebar
+      projects={projects}
+      directories={directories}
+      drafts={drafts}
+      archivedDrafts={archivedDrafts}
+      draftId={draftId}
+      kindFilter={kindFilter}
+      search={search}
+      onKindFilter={setKindFilter}
+      onSearch={setSearch}
+      onSelectDraft={(id) => {
+        selectDraft(id)
+        setNavigationOpen(false)
+      }}
+      onPatchDraft={patchDraft}
+      onDeleteDraft={deleteDraft}
+      onCopyDraftLink={copyDraftLink}
+      onRefresh={reloadNavigation}
+      onCreateDraft={(directoryId, projectId) =>
+        setCreateDraftTarget({ directoryId, projectId })
+      }
+    />
+  )
+
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-card text-foreground lg:flex-row">
-      <div className="border-b px-3 py-2 lg:hidden">
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-expanded={navigationOpen}
-          aria-controls="workbench-navigation"
-          onClick={() => setNavigationOpen((open) => !open)}
-        >
-          <PanelLeft />
-          项目与草稿
-        </Button>
-      </div>
-      <div
-        id="workbench-navigation"
-        className={`${navigationOpen ? "flex" : "hidden"} max-h-[40vh] shrink-0 lg:flex lg:max-h-none`}
-      >
-        <NavigationSidebar
-          projects={projects}
-          directories={directories}
-          drafts={drafts}
-          archivedDrafts={archivedDrafts}
-          draftId={draftId}
-          kindFilter={kindFilter}
-          search={search}
-          onKindFilter={setKindFilter}
-          onSearch={setSearch}
-          onSelectDraft={selectDraft}
-          onPatchDraft={patchDraft}
-          onDeleteDraft={deleteDraft}
-          onCopyDraftLink={copyDraftLink}
-          onRefresh={reloadNavigation}
-          onCreateDraft={(directoryId, projectId) =>
-            setCreateDraftTarget({ directoryId, projectId })
-          }
-        />
-      </div>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
-        <header className="flex min-h-14 flex-wrap items-center gap-2 border-b bg-card px-5 py-2.5">
-          <div className="mr-auto flex max-w-md min-w-0 flex-col">
-            {draft && (draftProject || draftDirectory) && (
-              <span className="truncate text-[11px] leading-tight text-muted-foreground">
-                {[draftProject?.name, draftDirectory?.name]
-                  .filter(Boolean)
-                  .join(" / ")}
-              </span>
-            )}
-            <strong className="truncate text-base leading-tight font-semibold">
-              {draft ? draft.title : "工作台"}
-            </strong>
-          </div>
+    <WorkbenchShell
+      title="笔记工作台"
+      mastWidth="260px"
+      sidebarBody={sidebarEl}
+      topbarLeft={
+        <div className="flex min-w-0 items-center gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="md:hidden"
+            aria-label="项目与草稿"
+            aria-expanded={navigationOpen}
+            aria-controls="workbench-navigation"
+            onClick={() => setNavigationOpen((open) => !open)}
+          >
+            <PanelLeft className="size-4" />
+          </Button>
+          {draft ? (
+            <div className="flex min-w-0 items-center gap-2">
+              {(draftProject || draftDirectory) && (
+                <span className="hidden truncate text-xs text-muted-foreground sm:inline">
+                  {[draftProject?.name, draftDirectory?.name]
+                    .filter(Boolean)
+                    .join(" / ")}
+                  <span className="mx-1.5 text-border">/</span>
+                </span>
+              )}
+              <strong className="truncate text-sm font-semibold tracking-tight text-foreground">
+                {draft.title}
+              </strong>
+            </div>
+          ) : (
+            <span className="text-sm font-medium text-muted-foreground">
+              审阅与协作
+            </span>
+          )}
+        </div>
+      }
+      topbarActions={
+        <>
+          {contentLoading && (
+            <span role="status" className="text-xs text-muted-foreground">
+              正在读取…
+            </span>
+          )}
+          {autoNotice && (
+            <span
+              role="status"
+              className="rounded-md bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-400"
+            >
+              {autoNotice}
+            </span>
+          )}
+          {staleNotice && (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-8 px-3 text-xs"
+              onClick={() =>
+                draftId && void reloadDraft(draftId, undefined, compare)
+              }
+            >
+              有新版本，点击刷新
+            </Button>
+          )}
           {draft && !compare && !editingContent && (
             <Select
               value={draft.consensusStatus ?? "discussing"}
@@ -1567,9 +1597,8 @@ export function V2Workspace() {
               }}
             >
               <SelectTrigger
-                size="sm"
                 aria-label="共识状态"
-                className="min-w-28"
+                className="h-8 min-w-26 bg-card text-xs"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -1580,20 +1609,6 @@ export function V2Workspace() {
               </SelectContent>
             </Select>
           )}
-          {draft &&
-            (draft.kind === "markdown" || draft.kind === "board") &&
-            !compare &&
-            !contentLoading &&
-            !editingContent && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setEditingContent(true)}
-              >
-                <Pencil data-icon="inline-start" />
-                {version ? "编辑" : "开始编写"}
-              </Button>
-            )}
           {draft && version && !compare && !editingContent && (
             <Select
               value={version.versionId}
@@ -1615,9 +1630,8 @@ export function V2Workspace() {
               }}
             >
               <SelectTrigger
-                size="sm"
                 aria-label="当前版本"
-                className="min-w-28"
+                className="h-8 min-w-24 bg-card text-xs"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -1632,192 +1646,193 @@ export function V2Workspace() {
             </Select>
           )}
           {draft &&
-            version &&
-            versions.length >= 2 &&
+            (draft.kind === "markdown" || draft.kind === "board") &&
             !compare &&
+            !contentLoading &&
             !editingContent && (
-              <>
-                <Select
-                  value={compareWith || "__none__"}
-                  onValueChange={(target) => {
-                    const nextTarget = target === "__none__" ? "" : target
-                    setCompareWith(nextTarget)
-                    if (nextTarget)
-                      void loadCompare(nextTarget, version.versionId)
-                  }}
-                >
-                  <SelectTrigger
-                    size="sm"
-                    aria-label="比较版本"
-                    className="min-w-28"
-                  >
-                    <SelectValue placeholder="对比版本…" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">对比版本…</SelectItem>
-                    {versions
-                      .filter((item) => item.id !== version.versionId)
-                      .map((item) => (
-                        <SelectItem key={item.id} value={item.id}>
-                          V{item.sequence}
-                          {item.summary ? ` · ${item.summary}` : ""}
-                        </SelectItem>
-                      ))}
-                  </SelectContent>
-                </Select>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    void loadCompare(versions[1].id, versions[0].id)
-                  }
-                >
-                  <GitCompareArrows data-icon="inline-start" />
-                  比较最近两版
-                </Button>
-              </>
+              <Button
+                type="button"
+                className="h-8 gap-1.5 px-3 text-xs"
+                onClick={() => setEditingContent(true)}
+              >
+                <Pencil className="size-3.5" />
+                {version ? "编辑" : "开始编写"}
+              </Button>
             )}
+          {draft && version && !compare && !editingContent && (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-8 gap-1.5 px-3 text-xs"
+              onClick={() => beginComment("reading", { kind: "document" })}
+            >
+              <MessageSquare className="size-3.5" />
+              整篇评论
+            </Button>
+          )}
           {compare && (
             <Button
+              type="button"
               variant="outline"
-              size="sm"
+              className="h-8 gap-1.5 px-3 text-xs"
               onClick={() => {
                 setCompare(null)
                 if (draftId && version) syncLocation(draftId, version.versionId)
               }}
             >
-              <ArrowLeft data-icon="inline-start" />
+              <ArrowLeft className="size-3.5" />
               返回阅读
             </Button>
           )}
-          {draft && version && !compare && !editingContent && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => beginComment("reading", { kind: "document" })}
-            >
-              <MessageSquare data-icon="inline-start" />
-              整篇评论
-            </Button>
-          )}
-          {markdownLinkText && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={async () => {
-                const revision = navigationRevision.current
-                try {
-                  await navigator.clipboard.writeText(markdownLinkText)
-                  if (revision === navigationRevision.current) {
-                    setCopiedLink(markdownLinkText)
-                    flashNotice(`已复制链接：${draft?.title ?? ""}`)
+          {draft &&
+            (versions.length >= 2 || markdownLinkText || referenceText) && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="outline"
+                      aria-label="更多草稿操作"
+                      title="更多草稿操作"
+                    />
                   }
-                } catch {
-                  if (revision === navigationRevision.current)
-                    setError("无法写入剪贴板，请允许浏览器访问剪贴板后重试。")
-                }
-              }}
-            >
-              {copiedLink === markdownLinkText ? (
-                <Check data-icon="inline-start" />
-              ) : (
-                <Link2 data-icon="inline-start" />
-              )}
-              {copiedLink === markdownLinkText ? "已复制链接" : "复制链接"}
-            </Button>
-          )}
-          {referenceText && (
-            <Button
-              variant="ghost"
-              size="sm"
-              title="复制供 Agent 使用的结构化引用 JSON"
-              onClick={async () => {
-                const revision = navigationRevision.current
-                try {
-                  await navigator.clipboard.writeText(referenceText)
-                  if (revision === navigationRevision.current)
-                    setCopiedReference(referenceText)
-                } catch {
-                  if (revision === navigationRevision.current)
-                    setError("无法写入剪贴板，请允许浏览器访问剪贴板后重试。")
-                }
-              }}
-            >
-              <Copy data-icon="inline-start" />
-              {copiedReference === referenceText ? "已复制引用" : "复制引用"}
-            </Button>
-          )}
-          {contentLoading && (
-            <span role="status" className="text-xs text-muted-foreground">
-              正在读取…
-            </span>
-          )}
-          {autoNotice && (
-            <span
-              role="status"
-              className="rounded-md bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-400"
-            >
-              {autoNotice}
-            </span>
-          )}
-          {staleNotice && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                draftId && void reloadDraft(draftId, undefined, compare)
-              }
-            >
-              有新版本，点击刷新
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={theme === "dark" ? "切换浅色主题" : "切换深色主题"}
-            title={theme === "dark" ? "切换浅色主题" : "切换深色主题"}
-            onClick={toggleTheme}
-          >
-            {theme === "dark" ? <Sun /> : <MoonIcon />}
-          </Button>
-        </header>
+                >
+                  <MoreHorizontal className="size-4" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {version &&
+                    versions.length >= 2 &&
+                    !compare &&
+                    !editingContent && (
+                      <>
+                        <DropdownMenuItem
+                          onClick={() =>
+                            void loadCompare(versions[1].id, versions[0].id)
+                          }
+                        >
+                          <GitCompareArrows className="size-4" />
+                          比较最近两版
+                        </DropdownMenuItem>
+                        <DropdownMenuSub>
+                          <DropdownMenuSubTrigger>
+                            对比指定版本
+                          </DropdownMenuSubTrigger>
+                          <DropdownMenuSubContent>
+                            {versions
+                              .filter((item) => item.id !== version.versionId)
+                              .map((item) => (
+                                <DropdownMenuItem
+                                  key={item.id}
+                                  onClick={() => {
+                                    setCompareWith(item.id)
+                                    void loadCompare(item.id, version.versionId)
+                                  }}
+                                >
+                                  V{item.sequence}
+                                  {item.summary ? ` · ${item.summary}` : ""}
+                                </DropdownMenuItem>
+                              ))}
+                          </DropdownMenuSubContent>
+                        </DropdownMenuSub>
+                        <DropdownMenuSeparator />
+                      </>
+                    )}
+                  {markdownLinkText && (
+                    <DropdownMenuItem
+                      onClick={async () => {
+                        const revision = navigationRevision.current
+                        try {
+                          await navigator.clipboard.writeText(markdownLinkText)
+                          if (revision === navigationRevision.current) {
+                            setCopiedLink(markdownLinkText)
+                            flashNotice(`已复制链接：${draft?.title ?? ""}`)
+                          }
+                        } catch {
+                          if (revision === navigationRevision.current)
+                            setError(
+                              "无法写入剪贴板，请允许浏览器访问剪贴板后重试。"
+                            )
+                        }
+                      }}
+                    >
+                      {copiedLink === markdownLinkText ? (
+                        <Check className="size-4" />
+                      ) : (
+                        <Link2 className="size-4" />
+                      )}
+                      {copiedLink === markdownLinkText
+                        ? "已复制链接"
+                        : "复制链接"}
+                    </DropdownMenuItem>
+                  )}
+                  {referenceText && (
+                    <DropdownMenuItem
+                      onClick={async () => {
+                        const revision = navigationRevision.current
+                        try {
+                          await navigator.clipboard.writeText(referenceText)
+                          if (revision === navigationRevision.current)
+                            setCopiedReference(referenceText)
+                        } catch {
+                          if (revision === navigationRevision.current)
+                            setError(
+                              "无法写入剪贴板，请允许浏览器访问剪贴板后重试。"
+                            )
+                        }
+                      }}
+                    >
+                      <Copy className="size-4" />
+                      {copiedReference === referenceText
+                        ? "已复制引用"
+                        : "复制引用 JSON"}
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+        </>
+      }
+    >
+      {navigationOpen && (
+        <div
+          id="workbench-navigation"
+          className="border-b bg-sidebar p-3 md:hidden"
+        >
+          <div className="max-h-[50vh] overflow-y-auto">{sidebarEl}</div>
+        </div>
+      )}
+      <div className="flex min-h-0 flex-1 flex-col overflow-auto">
         {syncIssue && (
           <p
             role="status"
-            className="border-b bg-amber-500/10 px-4 py-2 text-sm text-amber-700 dark:text-amber-300"
+            className="border-b bg-amber-500/10 px-4 py-2 text-xs text-amber-700 dark:text-amber-300"
           >
             {syncIssue}；连接恢复后自动同步。
           </p>
         )}
         {error && (
-          <div className="flex items-center justify-between border-b bg-destructive/10 px-4 py-1.5 text-sm text-destructive">
+          <div className="flex items-center justify-between border-b bg-destructive/10 px-4 py-2 text-xs text-destructive">
             <span>{error}</span>
-            <Button variant="ghost" size="sm" onClick={() => setError("")}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => setError("")}
+            >
               关闭
             </Button>
           </div>
         )}
         {!draft ? (
-          <section
-            className="flex flex-1 flex-col items-center justify-center gap-5 px-8 py-16 text-center"
-            aria-label="工作台首页"
-          >
-            <div
-              className="flex items-center gap-6 text-primary"
-              aria-hidden="true"
-            >
-              <FileText className="size-7" />
-              <Workflow className="size-7" />
-              <PanelsTopLeft className="size-7" />
+          <main className="wb-main flex flex-1 items-center justify-center">
+            <div className="w-full max-w-lg">
+              <WorkbenchEmptyState
+                title="选择一份草稿，开始审阅"
+                description="从左侧打开文档、白板或界面。还没有内容？新建项目，或让 Agent 发布准备好的产物。"
+              />
             </div>
-            <h1 className="text-xl font-semibold tracking-tight">
-              选择一份草稿，开始审阅
-            </h1>
-            <p className="max-w-md text-sm leading-7 text-muted-foreground">
-              从左侧打开文档、白板或界面。还没有内容？新建项目，让 Agent
-              发布准备好的产物。
-            </p>
-          </section>
+          </main>
         ) : editingContent &&
           draft &&
           (draft.kind === "markdown" || draft.kind === "board") ? (
@@ -2081,7 +2096,7 @@ export function V2Workspace() {
           />
         )}
       </div>
-    </div>
+    </WorkbenchShell>
   )
 }
 
@@ -2534,7 +2549,7 @@ function ThreadPanel(props: {
   return (
     <aside
       aria-label="讨论"
-      className="max-h-[35vh] w-full shrink-0 overflow-auto border-t bg-card p-5 lg:max-h-none lg:w-96 lg:border-t-0 lg:border-l xl:w-[420px]"
+      className="max-h-[35vh] w-full shrink-0 overflow-auto border-t bg-sidebar/40 p-5 lg:max-h-none lg:w-96 lg:border-t-0 lg:border-l xl:w-[400px]"
     >
       <div className="mb-4 flex items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-sm font-semibold">
