@@ -27,3 +27,34 @@ export function displayTime(value: string) {
       })
     : "时间未知"
 }
+
+export const sourceLabels: Record<string, string> = {
+  moon: "Moon",
+  codex: "Codex",
+  antigravity: "Antigravity",
+}
+
+// Codex can prepend attachment or chat references to the user's Markdown.
+export function requestParts(text: string) {
+  const framed =
+    /^(?:## Referenced chats with Codex:|# Files pasted by the user:|# Context from my IDE setup:|# AGENTS\.md instructions|<environment_context>)/i.test(
+      text.trimStart()
+    )
+  if (!framed) return { context: "", request: text }
+  const marker = /^#{1,2} My request(?: for Codex)?:[ \t]*\r?$/im.exec(text)
+  if (!marker) return { context: text, request: "" }
+  return {
+    context: text.slice(0, marker.index).trim(),
+    request: text.slice(marker.index + marker[0].length).trim(),
+  }
+}
+
+const dayFormat = new Intl.DateTimeFormat("zh-CN", {
+  year: "numeric",
+  month: "long",
+  day: "numeric",
+})
+export function archiveDay(value: string) {
+  const date = new Date(value)
+  return Number.isFinite(+date) ? dayFormat.format(date) : "日期未知"
+}

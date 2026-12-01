@@ -9,10 +9,35 @@ import {
   useState,
 } from "react"
 import { Button } from "@/ui/button"
+import {
+  WorkbenchSegmented,
+  WorkbenchStatusDot,
+} from "@/ui/workbench-shell"
+import { cn } from "cn"
+import {
+  MoreHorizontal,
+  ChevronRight,
+  Copy,
+  Pin,
+} from "lucide-react"
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuCheckboxItem,
+  DropdownMenuSeparator,
+} from "@/ui/dropdown-menu"
 import { Input } from "@/ui/input"
 import { renderTranscriptMarkdown } from "@/workbench/markdown-renderer"
 import type { LibraryEdit, TranscriptPage } from "./library-types"
-import { displayTime, localUrl, readJson } from "./library-client"
+import {
+  requestParts,
+  displayTime,
+  localUrl,
+  readJson,
+  sourceLabels,
+} from "./library-client"
 const Activity = lazy(() =>
   import("./SessionActivity").then((m) => ({ default: m.SessionActivity }))
 )
@@ -51,7 +76,10 @@ const Body = memo(function Body({
     if (query) {
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
       const nodes: Text[] = []
-      while (walker.nextNode()) nodes.push(walker.currentNode as Text)
+      while (walker.nextNode()) {
+        const node = walker.currentNode as Text
+        if (!node.parentElement?.closest("button")) nodes.push(node)
+      }
       const needle = query.toLocaleLowerCase()
       for (const node of nodes) {
         const original = node.data,
@@ -82,34 +110,62 @@ const Body = memo(function Body({
   return (
     <div
       ref={root}
-      className="v2-comment-md min-w-0 text-[15px] leading-7 break-words"
+      className="v2-comment-md min-w-0 text-[15px] leading-7 wrap-anywhere"
       dangerouslySetInnerHTML={html}
     />
   )
 })
 
+function ProcessReplies({
+  count,
+  initiallyOpen,
+  children,
+}: {
+  count: number
+  initiallyOpen: boolean
+  children: () => React.ReactNode
+}) {
+  const [open, setOpen] = useState(initiallyOpen)
+  return (
+    <details
+      className="session-progress"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary className="reader-disclosure">
+        <ChevronRight aria-hidden />
+        过程回复 · {count} 条
+      </summary>
+      {open && children()}
+    </details>
+  )
+}
+
 export function TranscriptReader({
   id,
   anchor,
-  initialPage,
-  onBack,
   onEdit,
 }: {
   id: string
   anchor: number
-  initialPage?: TranscriptPage
-  onBack: () => void
+  onBack?: () => void
   onEdit: (id: string, change: LibraryEdit) => Promise<void>
 }) {
-  const [page, setPage] = useState<TranscriptPage | undefined>(initialPage)
+  const [page, setPage] = useState<TranscriptPage>()
   const [start, setStart] = useState(anchor)
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    titleRef.current?.focus({ preventScroll: true })
+  }, [id])
   const [find, setFind] = useState("")
   const [search, setSearch] = useState("")
   const [rev, refresh] = useState(0)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState("")
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [completion, setCompletion] = useState({ key: "", error: "" })
   const [notice, setNotice] = useState("")
+  const [toolsOpen, setToolsOpen] = useState(false)
   const [activity, setActivity] = useState(false)
+  const [writing, setWriting] = useState(false)
   const [edit, setEdit] = useState(false)
   const [alias, setAlias] = useState("")
   const [follow, setFollow] = useState(false)
@@ -117,7 +173,9 @@ export function TranscriptReader({
   const req = useRef<AbortController | null>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const end = useRef(false)
-  const seed = useRef(initialPage)
+  const requestKey = JSON.stringify([id, start, anchor, search, rev, expanded])
+  const busy = completion.key !== requestKey || loadingMore
+  const error = completion.key === requestKey ? completion.error : ""
   const path = "/api/sessions/library"
   function exportUrl(format: string) {
     return localUrl(
@@ -135,8 +193,6 @@ export function TranscriptReader({
     return () => clearTimeout(t)
   }, [find])
   useEffect(() => {
-    if (seed.current && !rev && start === anchor && !search && !expanded) return
-    seed.current = undefined
     req.current?.abort()
     const c = new AbortController()
     req.current = c
@@ -147,12 +203,12 @@ export function TranscriptReader({
       mode: expanded ? "all" : "focus",
     })
     if (end.current) params.set("latest", "1")
-    setBusy(true)
-    setError("")
     void readJson<TranscriptPage>(localUrl(path, params), { signal: c.signal })
       .then((p) => {
         if (c.signal.aborted) return
         setPage(p)
+        setLoadingMore(false)
+        setCompletion({ key: requestKey, error: "" })
         requestAnimationFrame(() => {
           if (!c.signal.aborted && scroll.current)
             scroll.current.scrollTop = end.current
@@ -161,16 +217,16 @@ export function TranscriptReader({
         })
       })
       .catch((e) => {
-        if (!c.signal.aborted) setError(e.message)
-      })
-      .finally(() => {
-        if (!c.signal.aborted) setBusy(false)
+        if (!c.signal.aborted) {
+          setLoadingMore(false)
+          setCompletion({ key: requestKey, error: e.message })
+        }
       })
     return () => {
       c.abort()
       req.current?.abort()
     }
-  }, [id, path, start, anchor, search, rev, expanded])
+  }, [id, path, start, search, requestKey, expanded])
   useEffect(() => {
     if (!follow) return
     const t = setInterval(() => {
@@ -195,7 +251,7 @@ export function TranscriptReader({
     const c = new AbortController()
     req.current?.abort()
     req.current = c
-    setBusy(true)
+    setLoadingMore(true)
     try {
       const p = await readJson<TranscriptPage>(
         localUrl(
@@ -213,12 +269,14 @@ export function TranscriptReader({
       if (!c.signal.aborted)
         setPage({ ...p, messages: [...page.messages, ...p.messages] })
     } catch (e) {
-      if (!c.signal.aborted) setError(String(e))
+      if (!c.signal.aborted) setCompletion({ key: requestKey, error: String(e) })
     } finally {
-      if (!c.signal.aborted) setBusy(false)
+      if (!c.signal.aborted) setLoadingMore(false)
     }
   }
   async function change(op: LibraryEdit) {
+    if (writing) return
+    setWriting(true)
     try {
       await onEdit(id, op)
       if (op.field === "pin")
@@ -242,6 +300,8 @@ export function TranscriptReader({
       } else refresh((v) => v + 1)
     } catch (e) {
       setNotice(String(e))
+    } finally {
+      setWriting(false)
     }
   }
   async function copy(s: string) {
@@ -281,360 +341,496 @@ export function TranscriptReader({
       setNotice(String(e))
     }
   }
-  const s = page?.session
-  return (
-    <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className="border-b bg-card px-4 py-3 md:px-6">
-        <div className="flex items-center gap-3">
+  function renderMessage(page: TranscriptPage, i: number) {
+    const m = page.messages[i]
+    const { context, request } =
+      m.role === "user"
+        ? requestParts(m.text)
+        : { context: "", request: m.text }
+    return (
+      <article
+        key={m.ordinal}
+        data-role={m.role}
+        className={
+          "mb-4 rounded-lg px-4 py-3 " +
+          (m.role === "user" ? "bg-muted/45" : "bg-card") +
+          (search && page.matches.includes(m.ordinal)
+            ? " ring-2 ring-primary/50"
+            : "")
+        }
+      >
+        <div className="reader-byline">
+          <strong>{m.role === "user" ? "提问" : "回复"}</strong>
+          {(i === 0 || page.messages[i - 1].turn !== m.turn) && (
+            <span>第 {m.turn} 轮</span>
+          )}
+          <time className="text-muted-foreground" dateTime={m.timestamp}>
+            {displayTime(m.timestamp)}
+          </time>
+          <Button
+            size="xs"
+            variant="ghost"
+            className="ml-auto"
+            aria-label="复制消息"
+            title="复制消息"
+            onClick={() =>
+              void (m.clipped ? fullBody(m.ordinal, true) : copy(m.text))
+            }
+          >
+            <Copy />
+          </Button>
+          <Button
+            size="xs"
+            variant={m.pinned ? "secondary" : "ghost"}
+            disabled={writing}
+            title={m.pinned ? "取消固定" : "固定消息"}
+            aria-label={m.pinned ? "取消固定" : "固定消息"}
+            aria-pressed={!!m.pinned}
+            onClick={() =>
+              void change({
+                field: "pin",
+                ordinal: m.ordinal,
+                revision: page.revision,
+                value: !m.pinned,
+              })
+            }
+          >
+            <Pin />
+          </Button>
+        </div>
+        {context ? (
+          <>
+            {request && <Body text={request} query={search} />}
+            <details
+              open={
+                expanded ||
+                (!!search &&
+                  context.toLowerCase().includes(search.toLowerCase())) ||
+                undefined
+              }
+              className="mt-2"
+            >
+              <summary className="reader-disclosure">
+                <ChevronRight aria-hidden />
+                附带的会话上下文
+              </summary>
+              <Body text={context} query={search} />
+            </details>
+          </>
+        ) : m.activity ? (
+          <span className="text-sm text-muted-foreground">
+            <Button size="sm" variant="link" onClick={() => setActivity(true)}>
+              查看执行过程
+            </Button>
+          </span>
+        ) : (
+          <Body text={m.text} query={search} />
+        )}
+        {!!m.clipped && (
           <Button
             size="sm"
-            variant="ghost"
-            onClick={onBack}
-            className="md:hidden"
+            variant="outline"
+            onClick={() => void fullBody(m.ordinal)}
           >
-            返回列表
+            展开完整正文
           </Button>
+        )}
+        {!!m.tools?.length && (
+          <ul className="mt-2 border-l pl-3 text-xs text-muted-foreground">
+            {m.tools.map((tool, index) => (
+              <li key={index}>
+                {tool.name} ·{" "}
+                {tool.status === "error"
+                  ? "失败"
+                  : tool.status === "ok"
+                    ? "完成"
+                    : "已调用"}
+              </li>
+            ))}
+          </ul>
+        )}
+      </article>
+    )
+  }
+  const s = page?.session
+  return (
+    <section className="session-reader flex min-h-0 min-w-0 flex-1 flex-col bg-card">
+      <header className="session-masthead border-b bg-card px-5 py-4 sm:px-7">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <div className="text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2
+                ref={titleRef}
+                tabIndex={-1}
+                className="line-clamp-2 text-lg leading-tight font-semibold tracking-tight wrap-anywhere text-foreground outline-none sm:text-xl"
+                title={s?.title}
+              >
+                {s?.title || (error ? "无法读取会话" : "正在读取对话…")}
+              </h2>
+              {s?.partial ? (
+                <WorkbenchStatusDot
+                  tone="warning"
+                  label={`部分历史 · ${page?.partialReason || "已截断"}`}
+                />
+              ) : null}
+            </div>
+            <div
+              className="mt-1 truncate text-xs text-muted-foreground"
+              title={s?.project}
+            >
               {s
-                ? [s.source, s.project, displayTime(s.updated)]
+                ? [
+                    sourceLabels[s.source] || s.source,
+                    s.project,
+                    displayTime(s.updated),
+                  ]
                     .filter(Boolean)
                     .join(" · ")
                 : "会话"}
             </div>
-            <h2
-              className="mt-1 truncate text-lg font-semibold"
-              title={s?.title}
-            >
-              {s?.title || "正在读取对话…"}
-            </h2>
           </div>
-          {s && (
-            <details className="relative">
-              <summary className="cursor-pointer rounded-md border px-3 py-1.5 text-sm">
-                更多操作
-              </summary>
-              <div className="absolute right-0 z-20 grid w-48 gap-1 rounded-md border bg-card p-2 shadow-md">
-                <button
-                  onClick={() => {
-                    setAlias(s.alias)
-                    setEdit(true)
-                  }}
-                >
-                  设置别名
-                </button>
-                <button
-                  onClick={() =>
-                    void change({ field: "starred", value: !s.starred })
+
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <WorkbenchSegmented
+              ariaLabel="会话视图切换"
+              value={activity ? "activity" : "transcript"}
+              onChange={(v) => setActivity(v === "activity")}
+              options={[
+                { value: "transcript", label: "对话" },
+                { value: "activity", label: "执行详情" },
+              ]}
+            />
+            {!activity && (
+              <Button
+                type="button"
+                variant={toolsOpen ? "secondary" : "outline"}
+                className="h-8 gap-1.5 px-3 text-xs"
+                aria-expanded={toolsOpen}
+                onClick={() => setToolsOpen((v) => !v)}
+              >
+                <ChevronRight
+                  aria-hidden
+                  className={cn(
+                    "size-3.5 transition-transform",
+                    toolsOpen && "rotate-90"
+                  )}
+                />
+                查找与导航
+              </Button>
+            )}
+            {s && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="outline"
+                      aria-label="更多会话操作"
+                      title="更多会话操作"
+                    />
                   }
                 >
-                  {s.starred ? "取消收藏" : "收藏会话"}
-                </button>
-                <button
-                  onClick={() =>
-                    void change({ field: "hidden", value: !s.hidden })
-                  }
-                >
-                  {s.hidden ? "恢复会话" : "从列表隐藏"}
-                </button>
-                <a download href={exportUrl("md")}>
-                  导出 Markdown
-                </a>
-                <a download href={exportUrl("html")}>
-                  导出离线 HTML
-                </a>
-                <button
-                  onClick={() =>
-                    void copy(
-                      location.origin + "/sessions/" + encodeURIComponent(id)
-                    )
-                  }
-                >
-                  复制会话链接
-                </button>
-                <button onClick={() => void copy(id)}>复制 ID</button>
-                <button
-                  onClick={() =>
-                    void copy(
-                      "请通过 session-workbench 读取会话 " +
-                        id +
-                        " 的大纲与结论"
-                    )
-                  }
-                >
-                  复制交接短句
-                </button>
-              </div>
-            </details>
-          )}
+                  <MoreHorizontal className="size-4" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setAlias(s.alias)
+                      setEdit(true)
+                    }}
+                  >
+                    设置别名
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() =>
+                      void change({ field: "starred", value: !s.starred })
+                    }
+                  >
+                    {s.starred ? "取消收藏" : "收藏会话"}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() =>
+                      void change({ field: "hidden", value: !s.hidden })
+                    }
+                  >
+                    {s.hidden ? "恢复会话" : "从列表隐藏"}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    render={<a download href={exportUrl("md")} />}
+                  >
+                    导出 Markdown
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    render={<a download href={exportUrl("html")} />}
+                  >
+                    导出离线 HTML
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() =>
+                      void copy(
+                        location.origin + "/sessions/" + encodeURIComponent(id)
+                      )
+                    }
+                  >
+                    复制会话链接
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => void copy(id)}>
+                    复制 ID
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() =>
+                      void copy(
+                        "请通过 session-workbench 读取会话 " +
+                          id +
+                          " 的大纲与结论"
+                      )
+                    }
+                  >
+                    复制交接短句
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
         </div>
         {edit && (
           <form
-            className="mt-2 flex gap-2"
+            className="mt-3 flex items-end gap-2 border-t pt-3"
             onSubmit={(e) => {
               e.preventDefault()
               void change({ field: "alias", value: alias })
             }}
           >
-            <Input
-              aria-label="会话别名"
-              maxLength={120}
-              value={alias}
-              onChange={(e) => setAlias(e.target.value)}
-            />
-            <Button type="submit" size="sm">
-              保存
+            <label className="grid min-w-0 flex-1 gap-1 text-xs">
+              会话别名
+              <Input
+                autoFocus
+                disabled={writing}
+                aria-label="会话别名"
+                maxLength={120}
+                className="h-8 text-xs"
+                value={alias}
+                onChange={(e) => setAlias(e.target.value)}
+              />
+            </label>
+            <Button
+              disabled={writing}
+              type="submit"
+              className="h-8 px-3 text-xs"
+            >
+              {writing ? "正在保存…" : "保存"}
             </Button>
             <Button
               type="button"
-              size="sm"
               variant="ghost"
+              className="h-8 px-3 text-xs"
+              disabled={writing}
               onClick={() => setEdit(false)}
             >
               取消
             </Button>
           </form>
         )}
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            variant={activity ? "outline" : "default"}
-            onClick={() => setActivity(false)}
-          >
-            对话
-          </Button>
-          <Button
-            size="sm"
-            variant={activity ? "default" : "outline"}
-            onClick={() => setActivity(true)}
-          >
-            大纲、工具与产物
-          </Button>
-          {s?.partial ? (
-            <span className="text-xs">部分历史 · {page?.partialReason}</span>
-          ) : null}
-        </div>
       </header>
       {notice && (
-        <button
-          role="status"
-          onClick={() => setNotice("")}
-          className="bg-muted p-2 text-sm"
-        >
-          {notice}
-        </button>
+        <div className="flex items-center justify-between gap-2 bg-muted px-4 py-1 text-sm">
+          <span role="status" className="wrap-anywhere">
+            {notice}
+          </span>
+          <Button variant="ghost" size="sm" onClick={() => setNotice("")}>
+            关闭
+          </Button>
+        </div>
       )}
       {activity ? (
         <Suspense fallback={<p className="p-4">正在读取执行详情…</p>}>
-          <Activity selectedId={id} />
+          <Activity
+            selectedId={id}
+            onRead={(n) => {
+              setActivity(false)
+              jump(n)
+            }}
+          />
         </Suspense>
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 text-xs">
-            <Input
-              className="h-8 w-40"
-              placeholder="在对话中查找"
-              aria-label="在对话中查找"
-              value={find}
-              onChange={(e) => setFind(e.target.value)}
-            />
-            {search && page && (
-              <>
-                <span>{page.matches.length} 处匹配</span>
-                <button
-                  disabled={!page.matches.length}
-                  onClick={() =>
-                    jump(
-                      page.matches.filter((n) => n < start).at(-1) ??
-                        page.matches.at(-1)!
-                    )
-                  }
-                >
-                  上一处
-                </button>
-                <button
-                  disabled={!page.matches.length}
-                  onClick={() =>
-                    jump(page.matches.find((n) => n > start) ?? page.matches[0])
-                  }
-                >
-                  下一处
-                </button>
-              </>
-            )}
-            <select
-              aria-label="按提问跳转"
-              className="max-w-48"
-              value=""
-              onChange={(e) => jump(Number(e.target.value))}
-            >
-              <option value="">按提问跳转</option>
-              {page?.prompts.map((p, i) => (
-                <option key={p.ordinal} value={p.ordinal}>
-                  {i + 1}. {p.label}
-                </option>
-              ))}
-            </select>
-            {!!page?.pins.length && (
+          {toolsOpen && (
+            <div className="flex flex-wrap items-center gap-2 border-b bg-card px-4 py-2 text-xs md:px-6">
+              <Input
+                autoFocus
+                className="h-8 w-40 max-w-full"
+                placeholder="在对话中查找"
+                aria-label="在对话中查找"
+                value={find}
+                onChange={(e) => setFind(e.target.value)}
+              />
+              {search && page && (
+                <>
+                  <span>{page.matches.length} 条匹配消息</span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy || !page.matches.length}
+                    onClick={() =>
+                      jump(
+                        page.matches.filter((n) => n < start).at(-1) ??
+                          page.matches.at(-1)!
+                      )
+                    }
+                  >
+                    上一条
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy || !page.matches.length}
+                    onClick={() =>
+                      jump(
+                        page.matches.find((n) => n > start) ?? page.matches[0]
+                      )
+                    }
+                  >
+                    下一条
+                  </Button>
+                </>
+              )}
               <select
-                aria-label="已固定消息"
+                aria-label="按提问跳转"
+                disabled={!page?.prompts.length}
+                className="h-8 max-w-48 min-w-0 rounded-lg border bg-card px-2"
                 value=""
                 onChange={(e) => jump(Number(e.target.value))}
               >
-                <option value="">已固定消息</option>
-                {page.pins.map((n) => (
-                  <option value={n} key={n}>
-                    消息 #{n}
+                <option value="">按提问跳转</option>
+                {page?.prompts.map((p, i) => (
+                  <option key={p.ordinal} value={p.ordinal}>
+                    {i + 1}. {requestParts(p.label).request || "查看提问"}
                   </option>
                 ))}
               </select>
-            )}
-            <label>
-              <input
-                type="checkbox"
-                checked={expanded}
-                onChange={(e) => setExpanded(e.target.checked)}
-              />{" "}
-              显示过程记录
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={follow}
-                onChange={(e) => {
-                  setFollow(e.target.checked)
-                  if (e.target.checked) {
-                    end.current = true
-                    refresh((v) => v + 1)
-                  }
-                }}
-              />{" "}
-              跟随最新
-            </label>
-          </div>
+              {!!page?.pins.length && (
+                <select
+                  className="h-8 max-w-40 rounded-lg border bg-card px-2"
+                  aria-label="已固定消息"
+                  value=""
+                  onChange={(e) => jump(Number(e.target.value))}
+                >
+                  <option value="">已固定消息</option>
+                  {page.pins.map((n) => (
+                    <option value={n} key={n}>
+                      消息 #{n}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <DropdownMenu>
+                <DropdownMenuTrigger render={<Button variant="outline" />}>
+                  阅读选项
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuCheckboxItem
+                    value="expanded"
+                    checked={expanded}
+                    onCheckedChange={(value) => setExpanded(value === true)}
+                  >
+                    显示过程记录
+                  </DropdownMenuCheckboxItem>
+                  <DropdownMenuCheckboxItem
+                    value="follow"
+                    checked={follow}
+                    onCheckedChange={(value) => {
+                      const active = value === true
+                      setFollow(active)
+                      end.current = active
+                      if (active) refresh((v) => v + 1)
+                    }}
+                  >
+                    跟随最新
+                  </DropdownMenuCheckboxItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          )}
           {error && (
             <div role="alert" className="p-3 text-sm">
               {error}{" "}
-              <button onClick={() => refresh((v) => v + 1)}>重新读取</button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => refresh((v) => v + 1)}
+              >
+                重新读取
+              </Button>
             </div>
           )}
           <div
             ref={scroll}
-            className="min-h-0 flex-1 overflow-auto px-4 py-5 md:px-8"
+            className="min-h-0 flex-1 overflow-auto px-5 py-6 sm:px-8 sm:py-8"
             aria-busy={busy}
           >
-            <div className="mx-auto max-w-3xl">
+            <div className="session-paper mx-auto max-w-[48rem]">
               {start > 1 && (
                 <Button variant="ghost" size="sm" onClick={() => jump(1)}>
                   从头阅读
                 </Button>
               )}
-              {busy && !page && <p role="status">正在读取已索引的对话…</p>}
-              {page?.messages.map((m, i) => (
-                <article
-                  key={m.ordinal}
-                  className={
-                    "mb-4 rounded-lg px-4 py-3 " +
-                    (m.role === "user" ? "border bg-muted/55" : "bg-card") +
-                    (search && page.matches.includes(m.ordinal)
-                      ? " ring-2 ring-primary/50"
-                      : "")
-                  }
-                >
-                  {(i === 0 || page.messages[i - 1].turn !== m.turn) && (
-                    <div className="mb-2 text-xs text-muted-foreground">
-                      第 {m.turn} 轮
-                    </div>
-                  )}
-                  <div className="mb-2 flex items-center gap-2 text-xs">
-                    <strong>{m.role === "user" ? "用户" : "助手"}</strong>
-                    <time
-                      className="text-muted-foreground"
-                      dateTime={m.timestamp}
-                    >
-                      {displayTime(m.timestamp)}
-                    </time>
-                    <button
-                      className="ml-auto text-muted-foreground"
-                      onClick={() =>
-                        void (m.clipped
-                          ? fullBody(m.ordinal, true)
-                          : copy(m.text))
-                      }
-                    >
-                      复制
-                    </button>
-                    <button
-                      aria-pressed={!!m.pinned}
-                      onClick={() =>
-                        void change({
-                          field: "pin",
-                          ordinal: m.ordinal,
-                          revision: page.revision,
-                          value: !m.pinned,
-                        })
-                      }
-                    >
-                      {m.pinned ? "取消固定" : "固定"}
-                    </button>
-                  </div>
-                  {m.role === "user" &&
-                  !m.text.includes("## My request") &&
-                  /^(# AGENTS\.md instructions|<environment_context>|<task-notification>)/i.test(
-                    m.text
-                  ) ? (
-                    <details open={expanded || undefined}>
-                      <summary className="cursor-pointer text-sm">
-                        会话上下文
-                      </summary>
-                      <Body text={m.text} query={search} />
-                    </details>
-                  ) : m.activity ? (
-                    <span className="text-sm text-muted-foreground">
-                      执行过程 · 可在「大纲、工具与产物」查看
-                    </span>
-                  ) : !expanded &&
+              {!page && !error && (
+                <div role="status" className="reader-placeholder">
+                  <span className="sr-only">正在读取对话正文</span>
+                  <div aria-hidden />
+                  <div aria-hidden />
+                  <div aria-hidden />
+                </div>
+              )}
+              {page &&
+                page.messages.map((m, i) => {
+                  if (
+                    !expanded &&
                     !search &&
                     m.role === "assistant" &&
-                    page.messages[i + 1]?.turn === m.turn &&
-                    page.messages[i + 1]?.role === "assistant" ? (
-                    <details>
-                      <summary className="cursor-pointer truncate text-sm text-muted-foreground">
-                        先前回复 · {m.text.slice(0, 80)}
-                      </summary>
-                      <Body text={m.text} query={search} />
-                    </details>
-                  ) : (
-                    <Body text={m.text} query={search} />
-                  )}
-                  {!!m.clipped && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void fullBody(m.ordinal)}
-                    >
-                      展开完整正文
-                    </Button>
-                  )}
-                  {!!m.tools?.length && (
-                    <ul className="mt-2 border-l pl-3 text-xs text-muted-foreground">
-                      {m.tools.map((tool, index) => (
-                        <li key={index}>
-                          {tool.name} ·{" "}
-                          {tool.status === "error"
-                            ? "失败"
-                            : tool.status === "ok"
-                              ? "完成"
-                              : "已调用"}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </article>
-              ))}
+                    page.messages[i + 1]?.role === "assistant" &&
+                    page.messages[i + 1]?.turn === m.turn
+                  ) {
+                    if (
+                      i > 0 &&
+                      page.messages[i - 1].role === "assistant" &&
+                      page.messages[i - 1].turn === m.turn
+                    )
+                      return null
+                    let last = i + 1
+                    while (
+                      page.messages[last + 1]?.role === "assistant" &&
+                      page.messages[last + 1]?.turn === m.turn
+                    )
+                      last++
+                    return (
+                      <ProcessReplies
+                        key={m.ordinal}
+                        count={last - i}
+                        initiallyOpen={start === m.ordinal && start > 1}
+                      >
+                        {() =>
+                          page.messages
+                            .slice(i, last)
+                            .map((_, offset) => renderMessage(page, i + offset))
+                        }
+                      </ProcessReplies>
+                    )
+                  }
+                  return renderMessage(page, i)
+                })}
               {page && !page.messages.length && (
                 <p className="text-sm text-muted-foreground">
-                  此处暂无问答正文，可查看执行过程。
+                  此处暂无问答正文。
+                  <Button
+                    size="sm"
+                    variant="link"
+                    onClick={() => setActivity(true)}
+                  >
+                    查看执行过程
+                  </Button>
                 </p>
               )}
               {page?.messages.at(-1)?.role === "user" && !page?.next && (

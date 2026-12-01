@@ -2,9 +2,8 @@ import { useEffect, useRef, useState } from "react"
 import { invoke as tauriInvoke, isTauri } from "@tauri-apps/api/core"
 import { ExternalLink, RefreshCw, RotateCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert"
-import { notifyToast } from "@/components/ui/notification-toast"
 import { callPlugin } from "@/features/plugins/plugin-service"
 import type { PluginWebModule } from "@/features/plugins/plugin-api"
 import { isRemoteWeb } from "@/lib/rpc/remote-transport"
@@ -16,27 +15,6 @@ type WorkbenchStatus = {
   revision: number
   issue: string
   logIssue: string
-}
-
-type SessionConfigPayload = {
-  moduleEnabled: boolean
-  policyVersion: number
-  config: {
-    sources: { moon: boolean; codex: boolean; antigravity: boolean }
-    excludePaths: string[]
-    l3Visibility: {
-      allowToolDetail: boolean
-      allowArtifacts: boolean
-      allowThinking: boolean
-    }
-    overlayCopyMode: "id" | "prompt"
-  }
-  syncMeta: Array<{
-    source: string
-    lastScanAt: string
-    lastError: string
-    sessionCount: number
-  }>
 }
 
 const invoke = async <T,>(name: string, input: object, signal?: AbortSignal) =>
@@ -58,270 +36,154 @@ const message = (error: unknown) => {
 
 export function Page() {
   const [status, setStatus] = useState<WorkbenchStatus>()
-  const [cfg, setCfg] = useState<SessionConfigPayload>()
-  const [excludeInput, setExcludeInput] = useState("")
   const [error, setError] = useState("")
-  const [pending, setPending] = useState(false)
+  const [reading, setReading] = useState(true)
+  const [action, setAction] = useState("")
+  const [revision, refresh] = useState(0)
   const lifetime = useRef<AbortController | null>(null)
-
-  const [readRevision, setReadRevision] = useState(0)
-  const [readIssue, setReadIssue] = useState("")
-  const refresh = () => setReadRevision((value) => value + 1)
 
   useEffect(() => {
     const controller = new AbortController()
-    const { signal } = controller
     lifetime.current = controller
     let timer: ReturnType<typeof setTimeout>
-    let retryDelay = 1000
-    const read = async () => {
+    let delay = 1000
+    async function read() {
+      setReading(true)
       try {
-        const next = await invoke<WorkbenchStatus>("status", {}, signal)
-        if (signal.aborted) return
+        const next = await invoke<WorkbenchStatus>(
+          "status",
+          {},
+          controller.signal
+        )
+        if (controller.signal.aborted) return
         setStatus(next)
-        setReadIssue("")
-        if (next.running) {
-          const config = await invoke<SessionConfigPayload>(
-            "getConfig",
-            {},
-            signal
-          )
-          if (signal.aborted) return
-          setCfg(config)
-          return
-        }
-        setCfg(undefined)
-        if (next.issue) {
-          setReadIssue(next.issue)
-        }
-      } catch (err) {
-        if (signal.aborted) return
-        setReadIssue(message(err))
+        setError("")
+        if (next.running) return
+      } catch (reason) {
+        if (controller.signal.aborted) return
+        setError(message(reason))
+        setStatus(undefined)
+      } finally {
+        if (!controller.signal.aborted) setReading(false)
       }
-      timer = setTimeout(() => void read(), retryDelay)
-      retryDelay = Math.min(retryDelay * 2, 15000)
+      timer = setTimeout(read, delay)
+      delay = Math.min(delay * 2, 15000)
     }
     void read()
     return () => {
-      clearTimeout(timer)
       controller.abort()
-      lifetime.current = null
+      clearTimeout(timer)
     }
-  }, [readRevision])
+  }, [revision])
 
-  const run = async (fn: (signal: AbortSignal) => Promise<void>) => {
-    const controller = lifetime.current
-    if (!controller || controller.signal.aborted || pending) return
-    setPending(true)
+  async function act(name: "open" | "reload") {
+    const signal = lifetime.current?.signal
+    if (!signal || signal.aborted || action) return
+    setAction(name)
     setError("")
     try {
-      await fn(controller.signal)
-    } catch (err) {
-      if (!controller.signal.aborted) setError(message(err))
+      if (name === "reload") {
+        await invoke("reload", {}, signal)
+        if (!signal.aborted) refresh((v) => v + 1)
+      } else if (status?.running) {
+        if (isTauri()) await tauriInvoke("open_local_url", { url: status.url })
+        else window.open(status.url, "_blank", "noopener,noreferrer")
+      }
+    } catch (reason) {
+      if (!signal.aborted) setError(message(reason))
     } finally {
-      if (!controller.signal.aborted) setPending(false)
+      if (!signal.aborted) setAction("")
     }
   }
-
-  const updatePolicy = (patch: Record<string, unknown>) =>
-    run(async (signal) => {
-      await invoke("saveConfig", patch, signal)
-      refresh()
-      notifyToast("会话策略已更新", { tone: "success" })
-    })
-
-  const openSessionsPage = () => {
-    if (!status?.url) return
-    const target = status.url
-    if (isTauri() && !isRemoteWeb()) {
-      void tauriInvoke("open_local_url", { url: target }).catch(() => {
-        window.open(target, "_blank", "noopener,noreferrer")
-      })
-    } else {
-      window.open(target, "_blank", "noopener,noreferrer")
-    }
-  }
-
+  const restart = (
+    <Button
+      variant="outline"
+      disabled={!!action}
+      onClick={() => void act("reload")}
+    >
+      <RotateCw />
+      {action === "reload"
+        ? "正在重连…"
+        : status?.running
+          ? "重连共享服务"
+          : "恢复服务"}
+    </Button>
+  )
   return (
-    <div className="flex min-w-0 flex-col gap-4" aria-label="Moon 会话工作台">
-      {(error || readIssue) && (
-        <Alert>
-          <AlertTitle>操作未完成</AlertTitle>
-          <AlertDescription>{error || readIssue}</AlertDescription>
-        </Alert>
-      )}
-      <section className="flex flex-col gap-3 rounded-xl border bg-card p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-sm font-medium">
-            工作台服务：
-            {status?.running
-              ? `运行中 (${status.url})`
-              : status?.issue
-                ? "连接失败，稍后自动重试"
-                : "正在确认连接…"}
-          </div>
-          <div className="flex flex-wrap gap-2">
+    <section
+      aria-label="会话工作台服务"
+      className="mx-auto grid w-full max-w-3xl min-w-0 gap-6 py-4"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="grid gap-2">
+          <h2 className="text-lg font-semibold tracking-tight">会话工作台</h2>
+          {status ? (
+            <span className="flex items-center gap-2 text-sm font-medium">
+              <span
+                aria-hidden
+                className={
+                  status.running
+                    ? "size-2 rounded-full bg-[var(--status-success)]"
+                    : "size-2 rounded-full bg-muted-foreground"
+                }
+              />
+              {status.running ? "已连接" : "服务未连接"}
+            </span>
+          ) : error ? (
+            <span>连接状态未知</span>
+          ) : (
+            <Skeleton aria-label="正在读取连接状态" className="h-5 w-24" />
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="ghost"
+            size="icon"
+            title={reading ? "正在读取状态" : "刷新状态"}
+            aria-label={reading ? "正在读取状态" : "刷新状态"}
+            disabled={!!action || reading}
+            onClick={() => refresh((v) => v + 1)}
+          >
+            <RefreshCw
+              className={reading ? "motion-safe:animate-spin" : undefined}
+            />
+          </Button>
+          {status?.running ? (
             <Button
-              size="sm"
-              onClick={openSessionsPage}
-              disabled={!status?.running}
+              disabled={!!action || isRemoteWeb()}
+              onClick={() => void act("open")}
             >
-              <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
+              <ExternalLink />
               打开会话工作台
             </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={pending || !status?.running}
-              onClick={() =>
-                run(async (signal) => {
-                  await invoke("reindex", {}, signal)
-                  refresh()
-                  notifyToast("已触发全量索引重建", { tone: "success" })
-                })
-              }
-            >
-              <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-              重建索引
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={pending}
-              onClick={() =>
-                run(async (signal) => {
-                  await invoke("reload", {}, signal)
-                  refresh()
-                })
-              }
-            >
-              <RotateCw className="mr-1.5 h-3.5 w-3.5" />
-              重连工作台
-            </Button>
-          </div>
+          ) : (
+            (status || error) && restart
+          )}
         </div>
-      </section>
-
-      {cfg && status?.running && (
-        <section className="flex flex-col gap-4 rounded-xl border bg-card p-4">
-          <div className="text-sm font-medium">来源与可见性策略</div>
-          <div className="flex flex-wrap gap-3">
-            {(["moon", "codex", "antigravity"] as const).map((src) => (
-              <label key={src} className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={cfg.config.sources[src]}
-                  disabled={pending}
-                  onChange={(e) =>
-                    void updatePolicy({
-                      sources: {
-                        ...cfg.config.sources,
-                        [src]: e.target.checked,
-                      },
-                    })
-                  }
-                />
-                <span>{src}</span>
-              </label>
-            ))}
-          </div>
-          <div className="flex flex-wrap gap-4">
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={cfg.config.l3Visibility.allowToolDetail}
-                disabled={pending}
-                onChange={(e) =>
-                  void updatePolicy({
-                    l3Visibility: {
-                      ...cfg.config.l3Visibility,
-                      allowToolDetail: e.target.checked,
-                    },
-                  })
-                }
-              />
-              <span>L3 工具完整详情</span>
-            </label>
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={cfg.config.l3Visibility.allowArtifacts}
-                disabled={pending}
-                onChange={(e) =>
-                  void updatePolicy({
-                    l3Visibility: {
-                      ...cfg.config.l3Visibility,
-                      allowArtifacts: e.target.checked,
-                    },
-                  })
-                }
-              />
-              <span>L3 产物正文</span>
-            </label>
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={cfg.config.l3Visibility.allowThinking}
-                disabled={pending}
-                onChange={(e) =>
-                  void updatePolicy({
-                    l3Visibility: {
-                      ...cfg.config.l3Visibility,
-                      allowThinking: e.target.checked,
-                    },
-                  })
-                }
-              />
-              <span>L3 推理过程 (thinking)</span>
-            </label>
-          </div>
-          <div className="flex flex-col gap-2">
-            <div className="text-xs text-muted-foreground">排除目录</div>
-            <div className="flex gap-2">
-              <Input
-                value={excludeInput}
-                onChange={(e) => setExcludeInput(e.target.value)}
-                placeholder="输入要排除的绝对目录路径"
-                className="max-w-md"
-              />
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={pending || !excludeInput.trim()}
-                onClick={() => {
-                  const next = [...cfg.config.excludePaths, excludeInput.trim()]
-                  setExcludeInput("")
-                  void updatePolicy({ excludePaths: next })
-                }}
-              >
-                添加排除
-              </Button>
+      </div>
+      {(error || status?.issue || status?.logIssue) && (
+        <Alert>
+          <AlertTitle>服务需要处理</AlertTitle>
+          <AlertDescription className="break-all">
+            {error || status?.issue || status?.logIssue}
+          </AlertDescription>
+        </Alert>
+      )}
+      {status && (
+        <section className="grid gap-3 border-t pt-5">
+          <h3 className="text-sm font-semibold">本机服务</h3>
+          <div className="flex flex-wrap items-center justify-between gap-4 py-2">
+            <div className="min-w-0">
+              <p className="text-xs text-muted-foreground">工作台地址</p>
+              <p className="mt-1 font-mono text-sm break-all select-all">
+                {status.url}
+              </p>
             </div>
-            {cfg.config.excludePaths.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {cfg.config.excludePaths.map((p) => (
-                  <Button
-                    key={p}
-                    size="sm"
-                    variant="secondary"
-                    disabled={pending}
-                    onClick={() =>
-                      void updatePolicy({
-                        excludePaths: cfg.config.excludePaths.filter(
-                          (x) => x !== p
-                        ),
-                      })
-                    }
-                  >
-                    {p} ×
-                  </Button>
-                ))}
-              </div>
-            )}
+            {status.running && restart}
           </div>
         </section>
       )}
-    </div>
+    </section>
   )
 }
 
@@ -330,5 +192,4 @@ const module: PluginWebModule = {
   apiVersion: 1,
   pages: [{ id: "workbench", component: Page }],
 }
-
 export default module

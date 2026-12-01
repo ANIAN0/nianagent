@@ -891,6 +891,8 @@
   "backend/plugins/session-workbench/pi.mjs": "向 Moon 自身 Pi 会话暴露五个只读跨工具会话查询工具。",
   "backend/plugins/session-workbench/tool-catalog.mjs": "定义五个只读会话 MCP 共享工具 Schema 与显式安全审计摘要钩子。",
   "backend/plugins/session-workbench/web.tsx": "提供会话工作台状态、本地打开入口、来源/排除策略与索引重建管理界面。",
+  "apps/workbench/src/sessions/IndexSettings.tsx": "编辑会话索引的来源和排除规则。",
+  "apps/workbench/src/sessions/session-workbench.css": "定义会话工作台的列表与阅读布局。",
   "apps/workbench/src/ui/workbench-shell.tsx": "组合工作台侧栏、主内容与空状态。",
   "backend/plugins/skill-workbench/project-skills.mjs": "通过工作台 HTTP 获取版本，管理项目级 Skill 共享源和安装关系。",
   "backend/plugins/skill-workbench/package-tree.mjs": "以分块字节比较核对 Skill 包并合并版本差异。",

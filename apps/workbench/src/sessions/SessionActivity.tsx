@@ -1,17 +1,8 @@
 "use client"
 
-import { localUrl } from "./library-client"
+import { localUrl, readJson, requestParts } from "./library-client"
 import { useCallback, useEffect, useRef, useState } from "react"
-import {
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Copy,
-  FileText,
-  Layers,
-  RefreshCw,
-  Wrench,
-} from "lucide-react"
+import { ChevronRight, FileText, RefreshCw } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/ui/alert"
 import { Badge } from "@/ui/badge"
 import { Button } from "@/ui/button"
@@ -83,13 +74,22 @@ interface TurnToolsPage {
   error?: string
 }
 
-const SOURCE_LABELS: Record<SessionSource, string> = {
-  moon: "Moon",
-  codex: "Codex",
-  antigravity: "AGY",
+interface DetailBody {
+  content?: string
+  detail_cursor?: string
+  truncated?: boolean
+  total_chars?: number
+  incomplete?: boolean
+  incomplete_reason?: string
+  error?: string
 }
-
-export function SessionActivity({ selectedId }: { selectedId: string }) {
+export function SessionActivity({
+  selectedId,
+  onRead,
+}: {
+  selectedId: string
+  onRead: (ordinal: number) => void
+}) {
   const [outline, setOutline] = useState<SessionOutline | null>(null)
   const [messages, setMessages] = useState<SessionMessage[]>([])
   const [msgCursor, setMsgCursor] = useState<string | undefined>()
@@ -98,7 +98,8 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
 
   const detailRequest = useRef<AbortController | null>(null)
   const [outlinePageError, setOutlinePageError] = useState("")
-  const [showOutlinePanel, setShowOutlinePanel] = useState(true)
+  const [view, setView] = useState<"outline" | "messages" | "files">("outline")
+  const showOutlinePanel = view !== "messages"
   const [expandedTurnTools, setExpandedTurnTools] = useState<
     Record<number, TurnToolsPage>
   >({})
@@ -129,24 +130,15 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
     loadingMore?: boolean
     error?: string
   } | null>(null)
-  const [copiedKey, setCopiedKey] = useState("")
-
-  const copyText = async (text: string, key: string) => {
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopiedKey(key)
-      setTimeout(() => setCopiedKey((cur) => (cur === key ? "" : cur)), 1500)
-    } catch {
-      // ignore clipboard errors
-    }
-  }
-
+  const [loadingPart, setLoadingPart] = useState("")
+  const artifactRequest = useRef(0)
   const loadSessionDetail = useCallback(async (id: string) => {
     if (!id) return
     detailRequest.current?.abort()
     const controller = new AbortController()
     detailRequest.current = controller
     const { signal } = controller
+    setLoadingPart("")
     setOutlinePageError("")
     setOutline(null)
     setDetailLoading(true)
@@ -158,7 +150,12 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
       const enc = encodeURIComponent(id)
       const [outRes, msgRes] = await Promise.all([
         fetch(localUrl(`/api/sessions/${enc}/outline?limit=60`), { signal }),
-        fetch(localUrl(`/api/sessions/${enc}/messages?limit=20&max_chars_per_message=4000`), { signal }),
+        fetch(
+          localUrl(
+            `/api/sessions/${enc}/messages?limit=20&max_chars_per_message=4000`
+          ),
+          { signal }
+        ),
       ])
       const outData = (await outRes.json()) as SessionOutline & {
         error?: string
@@ -177,12 +174,14 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
         error?: string
       }
       if (signal.aborted) return
-      if (!msgRes.ok) throw new Error(msgData.error || `读取消息失败 (${msgRes.status})`)
+      if (!msgRes.ok)
+        throw new Error(msgData.error || `读取消息失败 (${msgRes.status})`)
       setOutline(outData)
       setMessages(msgData.messages ?? [])
       setMsgCursor(msgData.next_cursor)
     } catch (err) {
-      if (!signal.aborted) setDetailError(err instanceof Error ? err.message : String(err))
+      if (!signal.aborted)
+        setDetailError(err instanceof Error ? err.message : String(err))
     } finally {
       if (!signal.aborted) setDetailLoading(false)
     }
@@ -201,8 +200,10 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
 
   const lastVisibleTurn = messages.at(-1)?.turn_index ?? 0
   const outlineCursor = outline?.next_cursor
-  const needsOutlinePage = outline?.session_id === selectedId &&
-    (showOutlinePanel || lastVisibleTurn > (outline.turns.at(-1)?.turn_index ?? 0))
+  const needsOutlinePage =
+    outline?.session_id === selectedId &&
+    (showOutlinePanel ||
+      lastVisibleTurn > (outline.turns.at(-1)?.turn_index ?? 0))
 
   useEffect(() => {
     if (!needsOutlinePage || !outlineCursor || outlinePageError) return
@@ -210,62 +211,84 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
     const params = new URLSearchParams({ limit: "60", cursor: outlineCursor })
     const readPage = async () => {
       try {
-        const res = await fetch(localUrl(`/api/sessions/${encodeURIComponent(selectedId)}/outline?${params}`), {
-          signal: controller.signal,
-        })
-        const page = await res.json() as SessionOutline & { error?: string }
-        if (!res.ok) throw new Error(page.error || `读取大纲失败 (${res.status})`)
+        const res = await fetch(
+          localUrl(
+            `/api/sessions/${encodeURIComponent(selectedId)}/outline?${params}`
+          ),
+          {
+            signal: controller.signal,
+          }
+        )
+        const page = (await res.json()) as SessionOutline & { error?: string }
+        if (!res.ok)
+          throw new Error(page.error || `读取大纲失败 (${res.status})`)
         if (controller.signal.aborted) return
-        setOutline(prev => prev?.session_id === page.session_id && prev.next_cursor === outlineCursor
-          ? { ...page, turns: prev.turns.concat(page.turns),
-              artifacts: prev.artifacts.concat(page.artifacts),
-              edited_files: prev.edited_files.concat(page.edited_files) }
-          : prev)
+        setOutline((prev) =>
+          prev?.session_id === page.session_id &&
+          prev.next_cursor === outlineCursor
+            ? {
+                ...page,
+                turns: prev.turns.concat(page.turns),
+                artifacts: prev.artifacts.concat(page.artifacts),
+                edited_files: prev.edited_files.concat(page.edited_files),
+              }
+            : prev
+        )
       } catch (err) {
-        if (!controller.signal.aborted) setOutlinePageError(err instanceof Error ? err.message : String(err))
+        if (!controller.signal.aborted)
+          setOutlinePageError(err instanceof Error ? err.message : String(err))
       }
     }
     void readPage()
     return () => controller.abort()
   }, [selectedId, outlineCursor, needsOutlinePage, outlinePageError])
 
-  const loadMoreMessages = async () => {
-    if (!selectedId || !msgCursor) return
-    const enc = encodeURIComponent(selectedId)
-    const res = await fetch(
-      localUrl(`/api/sessions/${enc}/messages?cursor=${encodeURIComponent(msgCursor)}&max_chars_per_message=4000`)
-    )
-    if (!res.ok) return
-    const data = (await res.json()) as {
-      messages?: SessionMessage[]
-      next_cursor?: string
-    }
-    setMessages((prev) => [...prev, ...(data.messages ?? [])])
-    setMsgCursor(data.next_cursor)
-  }
-
-  const expandBodyCursor = async (ordinal: number, bodyCursor: string) => {
-    if (!selectedId) return
-    const enc = encodeURIComponent(selectedId)
-    const res = await fetch(
-      localUrl(`/api/sessions/${enc}/messages?body_cursor=${encodeURIComponent(bodyCursor)}&max_chars_per_message=6000`)
-    )
-    if (!res.ok) return
-    const data = (await res.json()) as { messages?: SessionMessage[] }
-    const part = data.messages?.[0]
-    if (!part) return
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.ordinal === ordinal
-          ? {
-              ...m,
-              content: m.content + part.content,
-              truncated: part.truncated,
-              body_cursor: part.body_cursor,
-            }
-          : m
+  async function readMessages(message?: SessionMessage) {
+    const signal = detailRequest.current?.signal
+    const cursor = message ? message.body_cursor : msgCursor
+    if (!signal || !cursor || loadingPart) return
+    setLoadingPart(message ? String(message.ordinal) : "next")
+    setOutlinePageError("")
+    try {
+      const params = new URLSearchParams({
+        [message ? "body_cursor" : "cursor"]: cursor,
+        max_chars_per_message: message ? "6000" : "4000",
+      })
+      const data = await readJson<{
+        messages: SessionMessage[]
+        next_cursor?: string
+      }>(
+        localUrl(
+          "/api/sessions/" + encodeURIComponent(selectedId) + "/messages",
+          params
+        ),
+        { signal }
       )
-    )
+      if (signal.aborted) return
+      if (message) {
+        const part = data.messages[0]
+        if (!part) throw new Error("未读取到后续正文")
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.ordinal === message.ordinal && m.body_cursor === cursor
+              ? {
+                  ...m,
+                  content: m.content + part.content,
+                  truncated: part.truncated,
+                  body_cursor: part.body_cursor,
+                }
+              : m
+          )
+        )
+      } else {
+        setMessages((prev) => prev.concat(data.messages))
+        setMsgCursor(data.next_cursor)
+      }
+    } catch (e) {
+      if (!signal.aborted) setOutlinePageError(String(e))
+    } finally {
+      if (!signal.aborted) setLoadingPart("")
+    }
   }
 
   const toggleTurnTools = async (turnIndex: number, more = false) => {
@@ -281,21 +304,50 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
     }
     const signal = detailRequest.current?.signal
     if (!selectedId || !signal || signal.aborted) return
-    const params = new URLSearchParams({ turn_index: String(turnIndex), limit: "50" })
+    const params = new URLSearchParams({
+      turn_index: String(turnIndex),
+      limit: "50",
+    })
     if (current?.nextCursor) params.set("cursor", current.nextCursor)
     const calls = current?.calls ?? []
-    setExpandedTurnTools(prev => ({ ...prev, [turnIndex]: { ...current, calls, loading: true, error: undefined } }))
+    setExpandedTurnTools((prev) => ({
+      ...prev,
+      [turnIndex]: { ...current, calls, loading: true, error: undefined },
+    }))
     try {
-      const res = await fetch(localUrl(`/api/sessions/${encodeURIComponent(selectedId)}/tools?${params}`), { signal })
-      const page = await res.json() as { tool_calls: SessionToolCall[]; next_cursor?: string; error?: string }
-      if (!res.ok) throw new Error(page.error || `读取工具调用失败 (${res.status})`)
-      if (!signal.aborted) setExpandedTurnTools(prev => ({
-        ...prev, [turnIndex]: { calls: calls.concat(page.tool_calls), nextCursor: page.next_cursor, loading: false },
-      }))
+      const res = await fetch(
+        localUrl(
+          `/api/sessions/${encodeURIComponent(selectedId)}/tools?${params}`
+        ),
+        { signal }
+      )
+      const page = (await res.json()) as {
+        tool_calls: SessionToolCall[]
+        next_cursor?: string
+        error?: string
+      }
+      if (!res.ok)
+        throw new Error(page.error || `读取工具调用失败 (${res.status})`)
+      if (!signal.aborted)
+        setExpandedTurnTools((prev) => ({
+          ...prev,
+          [turnIndex]: {
+            calls: calls.concat(page.tool_calls),
+            nextCursor: page.next_cursor,
+            loading: false,
+          },
+        }))
     } catch (err) {
-      if (!signal.aborted) setExpandedTurnTools(prev => ({
-        ...prev, [turnIndex]: { ...current, calls, loading: false, error: err instanceof Error ? err.message : String(err) },
-      }))
+      if (!signal.aborted)
+        setExpandedTurnTools((prev) => ({
+          ...prev,
+          [turnIndex]: {
+            ...current,
+            calls,
+            loading: false,
+            error: err instanceof Error ? err.message : String(err),
+          },
+        }))
     }
   }
 
@@ -312,7 +364,14 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
     if (cursor) {
       setToolDetails((prev) =>
         prev[callId]
-          ? { ...prev, [callId]: { ...prev[callId], loadingMore: true, error: undefined } }
+          ? {
+              ...prev,
+              [callId]: {
+                ...prev[callId],
+                loadingMore: true,
+                error: undefined,
+              },
+            }
           : prev
       )
     }
@@ -322,25 +381,23 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
       max_chars: "8000",
     })
     if (cursor) params.set("detail_cursor", cursor)
-    const res = await fetch(
-      localUrl(`/api/sessions/${encodeURIComponent(selectedId)}/detail?${params.toString()}`)
-    )
-    const data = (await res.json()) as {
-      content?: string
-      detail_cursor?: string
-      truncated?: boolean
-      total_chars?: number
-      incomplete?: boolean
-      incomplete_reason?: string
-      error?: string
-    }
+    const signal = detailRequest.current?.signal
+    if (!signal || signal.aborted) return
+    const data = await readJson<DetailBody>(
+      localUrl(
+        "/api/sessions/" + encodeURIComponent(selectedId) + "/detail",
+        params
+      ),
+      { signal }
+    ).catch((e): DetailBody => ({ error: String(e) }))
+    if (signal.aborted) return
     setToolDetails((prev) => {
       const existing = prev[callId]
-      if (!res.ok) {
+      if (data.error) {
         return {
           ...prev,
           [callId]: {
-            content: existing?.content || data.error || "无法读取工具详情",
+            content: existing?.content || "",
             detailCursor: existing?.detailCursor,
             truncated: Boolean(existing?.truncated),
             totalChars: existing?.totalChars ?? 0,
@@ -390,25 +447,25 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
       max_chars: "12000",
     })
     if (cursor) params.set("detail_cursor", cursor)
-    const res = await fetch(
-      localUrl(`/api/sessions/${encodeURIComponent(selectedId)}/detail?${params.toString()}`)
-    )
-    const data = (await res.json()) as {
-      content?: string
-      detail_cursor?: string
-      truncated?: boolean
-      total_chars?: number
-      incomplete?: boolean
-      incomplete_reason?: string
-      error?: string
-    }
+    const requestId = ++artifactRequest.current
+    const signal = detailRequest.current?.signal
+    if (!signal || signal.aborted) return
+    const data = await readJson<DetailBody>(
+      localUrl(
+        "/api/sessions/" + encodeURIComponent(selectedId) + "/detail",
+        params
+      ),
+      { signal }
+    ).catch((e): DetailBody => ({ error: String(e) }))
+    if (signal.aborted) return
+    if (requestId !== artifactRequest.current) return
     setArtifactPreview((prev) => {
       const same = prev && prev.artifactId === artifactId ? prev : null
-      if (!res.ok) {
+      if (data.error) {
         return {
           artifactId,
           name,
-          content: same?.content || data.error || "无法读取产物正文",
+          content: same?.content || "",
           detailCursor: same?.detailCursor,
           truncated: Boolean(same?.truncated),
           totalChars: same?.totalChars ?? 0,
@@ -419,7 +476,9 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
         }
       }
       const nextContent =
-        cursor && same ? same.content + (data.content ?? "") : data.content || ""
+        cursor && same
+          ? same.content + (data.content ?? "")
+          : data.content || ""
       return {
         artifactId,
         name,
@@ -436,7 +495,7 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <main className="flex min-h-0 flex-1 flex-col">
+      <section aria-label="执行详情" className="flex min-h-0 flex-1 flex-col">
         {detailLoading ? (
           <div className="flex flex-1 flex-col">
             <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
@@ -450,96 +509,83 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
                 <AlertTitle>无法读取会话</AlertTitle>
                 <AlertDescription>
                   {detailError}
-                  <Button size="sm" variant="outline" onClick={() => void loadSessionDetail(selectedId)}>重新读取</Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void loadSessionDetail(selectedId)}
+                  >
+                    重新读取
+                  </Button>
                 </AlertDescription>
               </Alert>
             </div>
           </div>
         ) : outline ? (
           <>
-            {/* Top Metadata Bar */}
-            <header className="flex flex-col gap-2 border-b bg-card/60 px-4 py-3 md:flex-row md:flex-wrap md:items-center md:justify-between">
-              <div className="flex min-w-0 flex-1 items-start gap-2">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="outline">{SOURCE_LABELS[outline.source]}</Badge>
-                    <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">
-                      {outline.title}
-                    </h2>
-                    {outline.partial_history && (
-                      <Badge variant="secondary" className="text-[10px]">
-                        部分历史 ({outline.partial_reason})
-                      </Badge>
-                    )}
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                    <span className="break-all font-mono text-[11px]">
-                      {outline.session_id}
-                    </span>
-                    {outline.cwd && (
-                      <span className="break-all">· {outline.cwd}</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void copyText(outline.session_id, "top:id")}
-                >
-                  {copiedKey === "top:id" ? (
-                    <Check className="mr-1 h-3.5 w-3.5 text-emerald-500" />
-                  ) : (
-                    <Copy className="mr-1 h-3.5 w-3.5" />
-                  )}
-                  复制 ID
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    void copyText(
-                      `请通过 session-workbench 读取会话 ${outline.session_id} 的大纲与结论`,
-                      "top:prompt"
-                    )
-                  }
-                >
-                  {copiedKey === "top:prompt" ? (
-                    <Check className="mr-1 h-3.5 w-3.5 text-emerald-500" />
-                  ) : (
-                    <Copy className="mr-1 h-3.5 w-3.5" />
-                  )}
-                  复制交接短句
-                </Button>
-                <Button
-                  size="sm"
-                  variant={showOutlinePanel ? "default" : "outline"}
-                  onClick={() => setShowOutlinePanel((v) => !v)}
-                >
-                  <Layers className="mr-1 h-3.5 w-3.5" />
-                  大纲与产物 ({outline.total_turns})
-                </Button>
+            <header className="activity-toolbar flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 md:px-6">
+              <span
+                className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground"
+                title={outline.cwd}
+              >
+                {outline.cwd}
+              </span>
+              <div className="flex items-center gap-2">
+                {(
+                  [
+                    ["outline", "轮次"],
+                    ["messages", "执行消息"],
+                    ["files", "文件与产物"],
+                  ] as const
+                ).map(([id, label]) => (
+                  <Button
+                    key={id}
+                    size="sm"
+                    aria-pressed={view === id}
+                    variant={view === id ? "secondary" : "ghost"}
+                    onClick={() => setView(id)}
+                  >
+                    {label}
+                  </Button>
+                ))}
                 <Button
                   size="sm"
                   variant="ghost"
                   onClick={() => void loadSessionDetail(outline.session_id)}
-                  title="刷新当前会话"
+                  aria-label="刷新执行详情"
+                  title="刷新执行详情"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                 </Button>
               </div>
             </header>
+            {outlinePageError && (
+              <Alert>
+                <AlertDescription>
+                  {outlinePageError}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => void loadSessionDetail(selectedId)}
+                  >
+                    重新读取会话
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            )}
 
             <div className="relative flex min-h-0 flex-1 overflow-hidden">
               {/* L1/L2/L3 Conversation Stream */}
-              <div className="flex-1 overflow-y-auto p-4 md:p-6">
+              <div
+                className={
+                  (showOutlinePanel ? "hidden " : "") +
+                  "min-w-0 flex-1 overflow-y-auto p-4 md:p-6"
+                }
+              >
                 <div className="mx-auto flex max-w-4xl flex-col gap-4">
-                  {outlinePageError && (
-                    <Alert><AlertDescription>
-                      {outlinePageError}
-                      <Button size="sm" variant="ghost" onClick={() => void loadSessionDetail(selectedId)}>重新读取会话</Button>
-                    </AlertDescription></Alert>
+                  {!messages.length && (
+                    <p className="text-sm text-muted-foreground">
+                      暂无执行消息
+                    </p>
                   )}
                   {messages.map((msg) => {
                     const turnInfo = outline.turns.find(
@@ -559,32 +605,26 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
                       <div key={msg.ordinal} className="flex flex-col gap-2">
                         <div
                           className={`rounded-xl border p-3.5 ${
-                            msg.role === "user"
-                              ? "bg-muted/40"
-                              : "bg-card"
+                            msg.role === "user" ? "bg-muted/40" : "bg-card"
                           }`}
                         >
-                          <div className="mb-1.5 flex items-center justify-between text-[11px] text-muted-foreground">
+                          <div className="mb-1.5 flex items-center justify-between text-xs text-muted-foreground">
                             <span className="font-medium uppercase">
-                              {msg.role === "user" ? "User" : "Assistant"} · #
+                              {msg.role === "user" ? "用户" : "助手"} · #
                               {msg.ordinal}
                             </span>
-                            <span>Turn {msg.turn_index}</span>
+                            <span>第 {msg.turn_index} 轮</span>
                           </div>
-                          <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+                          <div className="text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap">
                             {msg.content}
                           </div>
                           {msg.truncated && msg.body_cursor && (
                             <Button
                               size="sm"
                               variant="outline"
-                              className="mt-2 h-7 text-xs"
-                              onClick={() =>
-                                void expandBodyCursor(
-                                  msg.ordinal,
-                                  msg.body_cursor!
-                                )
-                              }
+                              disabled={!!loadingPart}
+                              className="mt-2"
+                              onClick={() => void readMessages(msg)}
                             >
                               继续读取剩余正文 ({msg.char_length} 字符)
                             </Button>
@@ -596,15 +636,18 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
                             <Button
                               size="sm"
                               variant="ghost"
-                              className="h-7 gap-1.5 text-xs text-muted-foreground"
-                              onClick={() => void toggleTurnTools(msg.turn_index)}
+                              aria-expanded={!!turnTools}
+                              className="min-h-8 w-full justify-start text-xs text-muted-foreground"
+                              onClick={() =>
+                                void toggleTurnTools(msg.turn_index)
+                              }
                             >
-                              {turnTools ? (
-                                <ChevronDown className="h-3.5 w-3.5" />
-                              ) : (
-                                <ChevronRight className="h-3.5 w-3.5" />
-                              )}
-                              <Wrench className="h-3 w-3" />
+                              <ChevronRight
+                                aria-hidden
+                                className={
+                                  turnTools ? "size-4 rotate-90" : "size-4"
+                                }
+                              />
                               <span>本轮工具调用 ({toolTotal})</span>
                             </Button>
                             {turnTools && (
@@ -615,7 +658,7 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
                                     className="rounded-lg border bg-card/70 p-2 text-xs"
                                   >
                                     <div className="flex flex-wrap items-center justify-between gap-2">
-                                      <div className="flex items-center gap-1.5">
+                                      <div className="flex min-w-0 flex-wrap items-center gap-1.5 wrap-anywhere">
                                         <Badge
                                           variant="outline"
                                           className="h-4 px-1 text-[10px]"
@@ -633,29 +676,44 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
                                           }
                                           className="h-4 px-1 text-[10px]"
                                         >
-                                          {tc.status}
+                                          {tc.status === "error"
+                                            ? "失败"
+                                            : tc.status === "ok"
+                                              ? "完成"
+                                              : "未知"}
                                         </Badge>
                                       </div>
                                       <Button
                                         size="sm"
                                         variant="ghost"
-                                        className="h-6 px-2 text-[11px]"
+
+                                        aria-expanded={
+                                          !!toolDetails[tc.call_id]
+                                        }
                                         onClick={() =>
                                           void loadToolDetail(tc.call_id)
                                         }
                                       >
+                                        <ChevronRight
+                                          aria-hidden
+                                          className={
+                                            toolDetails[tc.call_id]
+                                              ? "rotate-90"
+                                              : undefined
+                                          }
+                                        />
                                         {toolDetails[tc.call_id]
                                           ? "收起详情"
-                                          : "查看 L3 详情"}
+                                          : "查看工具详情"}
                                       </Button>
                                     </div>
-                                    <div className="mt-1 break-all font-mono text-[11px] text-muted-foreground">
+                                    <div className="mt-1 font-mono text-xs break-all text-muted-foreground">
                                       {tc.input_summary}
                                     </div>
                                     {toolDetails[tc.call_id] && (
                                       <div className="mt-2 flex flex-col gap-1.5">
                                         {toolDetails[tc.call_id].incomplete && (
-                                          <div className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-700 dark:text-amber-300">
+                                          <div className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-700 dark:text-amber-300">
                                             源内容不完整
                                             {toolDetails[tc.call_id]
                                               .incompleteReason
@@ -663,11 +721,11 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
                                               : ""}
                                           </div>
                                         )}
-                                        <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/60 p-2 font-mono text-[11px]">
+                                        <pre className="max-h-80 overflow-auto rounded bg-muted/60 p-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap">
                                           {toolDetails[tc.call_id].content}
                                         </pre>
                                         {toolDetails[tc.call_id].error && (
-                                          <div className="text-[11px] text-destructive">
+                                          <div className="text-xs text-destructive">
                                             {toolDetails[tc.call_id].error}
                                           </div>
                                         )}
@@ -675,7 +733,7 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
                                           toolDetails[tc.call_id]
                                             .detailCursor && (
                                             <div className="flex flex-wrap items-center justify-between gap-2">
-                                              <span className="text-[11px] text-muted-foreground">
+                                              <span className="text-xs text-muted-foreground">
                                                 已显示{" "}
                                                 {
                                                   toolDetails[tc.call_id]
@@ -691,7 +749,7 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
                                               <Button
                                                 size="sm"
                                                 variant="outline"
-                                                className="h-6 px-2 text-[11px]"
+
                                                 disabled={
                                                   toolDetails[tc.call_id]
                                                     .loadingMore
@@ -707,7 +765,7 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
                                                 {toolDetails[tc.call_id]
                                                   .loadingMore
                                                   ? "加载中…"
-                                                  : "继续加载 L3 详情"}
+                                                  : "继续读取工具详情"}
                                               </Button>
                                             </div>
                                           )}
@@ -715,11 +773,25 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
                                     )}
                                   </div>
                                 ))}
-                                {turnTools.error && <span role="alert">{turnTools.error}</span>}
-                                {(turnTools.loading || turnTools.nextCursor || turnTools.error) && (
-                                  <Button size="sm" variant="outline" disabled={turnTools.loading}
-                                    onClick={() => void toggleTurnTools(msg.turn_index, true)}>
-                                    {turnTools.loading ? "加载中…" : turnTools.error ? "重试" : "加载后续工具调用"}
+                                {turnTools.error && (
+                                  <span role="alert">{turnTools.error}</span>
+                                )}
+                                {(turnTools.loading ||
+                                  turnTools.nextCursor ||
+                                  turnTools.error) && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={turnTools.loading}
+                                    onClick={() =>
+                                      void toggleTurnTools(msg.turn_index, true)
+                                    }
+                                  >
+                                    {turnTools.loading
+                                      ? "加载中…"
+                                      : turnTools.error
+                                        ? "重试"
+                                        : "加载后续工具调用"}
                                   </Button>
                                 )}
                               </div>
@@ -733,7 +805,8 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
                   {msgCursor && (
                     <Button
                       variant="outline"
-                      onClick={() => void loadMoreMessages()}
+                      disabled={!!loadingPart}
+                      onClick={() => void readMessages()}
                     >
                       加载后续消息
                     </Button>
@@ -743,9 +816,48 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
 
               {/* Optional Right Drawer: L0 Outline, Edited Files & Artifacts */}
               {showOutlinePanel && (
-                <aside className="absolute inset-0 overflow-y-auto border-l bg-card p-3 md:static md:w-80 md:shrink-0 lg:w-96">
-                  <div className="flex flex-col gap-4">
-                    {outline.artifacts.length > 0 && (
+                <aside className="session-outline min-w-0 flex-1 overflow-y-auto bg-card px-5 py-6 sm:px-8">
+                  <div className="mx-auto flex max-w-3xl flex-col gap-4">
+                    {view === "outline" && (
+                      <section className="flex flex-col gap-1.5">
+                        <div className="text-xs font-semibold">
+                          轮次大纲{" "}
+                          {outline.turns.length < outline.total_turns
+                            ? `（已读 ${outline.turns.length}/${outline.total_turns}）`
+                            : ""}
+                        </div>
+                        {!outline.turns.length && (
+                          <p className="text-sm text-muted-foreground">
+                            暂无轮次记录
+                          </p>
+                        )}
+                        {outline.turns.map((t) => (
+                          <button
+                            type="button"
+                            onClick={() => onRead(t.start_ordinal)}
+                            key={t.turn_index}
+                            className="session-outline-turn grid min-w-0 grid-cols-[3.5rem_minmax(0,1fr)] items-baseline gap-3 border-b px-1 py-3 text-left hover:bg-muted"
+                          >
+                            <div className="text-xs font-medium text-muted-foreground tabular-nums">
+                              第 {t.turn_index} 轮
+                            </div>
+                            <div className="line-clamp-2 text-sm leading-6 wrap-anywhere">
+                              {requestParts(t.user_summary).request ||
+                                t.assistant_summary ||
+                                "查看本轮对话"}
+                            </div>
+                          </button>
+                        ))}
+                      </section>
+                    )}
+                    {view === "files" &&
+                      !outline.artifacts.length &&
+                      !outline.edited_files.length && (
+                        <p className="text-sm text-muted-foreground">
+                          本次会话没有记录文件改动或产物。
+                        </p>
+                      )}
+                    {view === "files" && outline.artifacts.length > 0 && (
                       <section className="flex flex-col gap-1.5">
                         <div className="text-xs font-semibold">
                           产物文档 ({outline.artifacts.length})
@@ -767,46 +879,53 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
                       </section>
                     )}
 
-                    {artifactPreview && (
+                    {view === "files" && artifactPreview && (
                       <section className="flex flex-col gap-1.5 rounded-lg border bg-background p-2.5">
                         <div className="flex items-center justify-between text-xs font-semibold">
-                          <span className="truncate">{artifactPreview.name}</span>
+                          <span className="truncate">
+                            <span title={artifactPreview.name}>
+                              {artifactPreview.name}
+                            </span>
+                          </span>
                           <Button
                             size="sm"
                             variant="ghost"
-                            className="h-5 px-1.5 text-[11px]"
-                            onClick={() => setArtifactPreview(null)}
+
+                            onClick={() => {
+                              artifactRequest.current++
+                              setArtifactPreview(null)
+                            }}
                           >
                             关闭
                           </Button>
                         </div>
                         {artifactPreview.incomplete && (
-                          <div className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-700 dark:text-amber-300">
+                          <div className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-700 dark:text-amber-300">
                             产物内容不完整
                             {artifactPreview.incompleteReason
                               ? ` (${artifactPreview.incompleteReason})`
                               : ""}
                           </div>
                         )}
-                        <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-[11px]">
+                        <pre className="max-h-96 overflow-auto text-xs wrap-anywhere whitespace-pre-wrap">
                           {artifactPreview.content}
                         </pre>
                         {artifactPreview.error && (
-                          <div className="text-[11px] text-destructive">
+                          <div className="text-xs text-destructive">
                             {artifactPreview.error}
                           </div>
                         )}
                         {artifactPreview.truncated &&
                           artifactPreview.detailCursor && (
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-[11px] text-muted-foreground">
+                              <span className="text-xs text-muted-foreground">
                                 已显示 {artifactPreview.content.length} /{" "}
                                 {artifactPreview.totalChars} 字符
                               </span>
                               <Button
                                 size="sm"
                                 variant="outline"
-                                className="h-6 px-2 text-[11px]"
+
                                 disabled={artifactPreview.loadingMore}
                                 onClick={() =>
                                   void loadArtifact(
@@ -825,7 +944,7 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
                       </section>
                     )}
 
-                    {outline.edited_files.length > 0 && (
+                    {view === "files" && outline.edited_files.length > 0 && (
                       <section className="flex flex-col gap-1.5">
                         <div className="text-xs font-semibold">
                           改动文件 ({outline.edited_files.length})
@@ -834,9 +953,11 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
                           {outline.edited_files.map((f) => (
                             <div
                               key={f.path}
-                              className="flex items-center justify-between gap-2 rounded border px-2 py-1 text-[11px]"
+                              className="flex items-center justify-between gap-2 rounded border px-2 py-1 text-xs"
                             >
-                              <span className="truncate font-mono">{f.path}</span>
+                              <span className="min-w-0 font-mono wrap-anywhere">
+                                {f.path}
+                              </span>
                               <Badge
                                 variant={
                                   f.status === "failed"
@@ -847,37 +968,24 @@ export function SessionActivity({ selectedId }: { selectedId: string }) {
                                 }
                                 className="h-4 shrink-0 px-1 text-[10px]"
                               >
-                                {f.status}
+                                {f.status === "failed"
+                                  ? "失败"
+                                  : f.status === "confirmed"
+                                    ? "已确认"
+                                    : "已尝试"}
                               </Badge>
                             </div>
                           ))}
                         </div>
                       </section>
                     )}
-
-                    <section className="flex flex-col gap-1.5">
-                      <div className="text-xs font-semibold">
-                        轮次大纲 ({outline.turns.length}/{outline.total_turns})
-                      </div>
-                      {outline.turns.map((t) => (
-                        <div
-                          key={t.turn_index}
-                          className="rounded border p-2 text-xs"
-                        >
-                          <div className="font-medium">Turn {t.turn_index}</div>
-                          <div className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">
-                            {t.user_summary || "-"}
-                          </div>
-                        </div>
-                      ))}
-                    </section>
                   </div>
                 </aside>
               )}
             </div>
           </>
         ) : null}
-      </main>
+      </section>
     </div>
   )
 }

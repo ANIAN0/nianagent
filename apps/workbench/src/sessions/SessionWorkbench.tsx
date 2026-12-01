@@ -1,15 +1,47 @@
 "use client"
+
+import "./session-workbench.css"
 import { useEffect, useRef, useState } from "react"
-import { Search, RefreshCw, Star } from "lucide-react"
+import {
+  ArrowLeft,
+  Check,
+  ChevronRight,
+  EyeOff,
+  Library,
+  RefreshCw,
+  Search,
+  Settings2,
+  Star,
+  X,
+} from "lucide-react"
+import { Alert, AlertDescription } from "@/ui/alert"
 import { Button } from "@/ui/button"
 import { Input } from "@/ui/input"
-import type {
-  LibraryEdit,
-  LibraryItem,
-  LibraryView,
-  TranscriptPage,
-} from "./library-types"
-import { displayTime, localUrl, readJson } from "./library-client"
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+} from "@/ui/select"
+import {
+  WorkbenchEmptyState,
+  WorkbenchLoading,
+  WorkbenchShell,
+  WorkbenchStatusDot,
+  type WorkbenchNavGroup,
+} from "@/ui/workbench-shell"
+import { cn } from "cn"
+import type { LibraryEdit, LibraryItem, LibraryView } from "./library-types"
+import {
+  archiveDay,
+  displayTime,
+  localUrl,
+  readJson,
+  requestParts,
+  sourceLabels as labels,
+} from "./library-client"
+import { IndexSettings } from "./IndexSettings"
 import { TranscriptReader } from "./TranscriptReader"
 
 const defaults = {
@@ -21,17 +53,26 @@ const defaults = {
 }
 type Filters = typeof defaults
 type Result = {
-  firstPage?: TranscriptPage
   items: LibraryItem[]
   next: string | null
   indexing: boolean
   sync: { source: string; lastScanAt: string; lastError: string }[]
 }
-const labels: Record<string, string> = {
-  moon: "Moon",
-  codex: "Codex",
-  antigravity: "Antigravity",
-}
+
+const navGroups: WorkbenchNavGroup[] = [
+  {
+    label: "会话库",
+    items: [
+      { id: "all", title: "全部会话", icon: Library },
+      { id: "starred", title: "收藏", icon: Star },
+      { id: "hidden", title: "已隐藏", icon: EyeOff },
+    ],
+  },
+  {
+    label: "工作台",
+    items: [{ id: "settings", title: "索引设置", icon: Settings2 }],
+  },
+]
 
 function fromUrl() {
   const p = new URLSearchParams(location.search)
@@ -47,11 +88,14 @@ function fromUrl() {
         : "all") as LibraryView,
   }
 }
+
 function filterParams(f: Filters) {
   const p = new URLSearchParams()
-  for (const [k, v] of Object.entries(f)) if (v && v !== "all") p.set(k, v)
+  for (const [k, v] of Object.entries(f))
+    if (v && !(k === "view" && v === "all")) p.set(k, v)
   return p
 }
+
 export function SessionWorkbench({
   initialSessionId = "",
 }: {
@@ -61,19 +105,46 @@ export function SessionWorkbench({
   const [ready, setReady] = useState(false)
   const [selected, select] = useState(initialSessionId)
   const [anchor, setAnchor] = useState(1)
-  const [mobile, setMobile] = useState(!!initialSessionId)
+  const [filterOpen, setFilterOpen] = useState(false)
   const [result, setResult] = useState<Result>()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [rev, refresh] = useState(0)
+  const [settings, setSettings] = useState(false)
+  const filtered = Boolean(
+    filters.q || filters.project || filters.since || filters.source
+  )
+  const activeFilterCount = [
+    filters.project,
+    filters.source,
+    filters.since,
+  ].filter(Boolean).length
+
+  const [bulkError, setBulkError] = useState("")
   const [batch, setBatch] = useState(false)
   const [checked, check] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
   const request = useRef<AbortController | null>(null)
   const selection = useRef(initialSessionId)
-  const explicit = useRef(!!initialSessionId)
+
   const scroll = useRef<HTMLDivElement>(null)
   const restoreScroll = useRef(0)
+  const lastRow = useRef<HTMLButtonElement | null>(null)
+  const searchBox = useRef<HTMLInputElement>(null)
+  const listHeading = useRef<HTMLHeadingElement>(null)
+  const activeFilters = useRef(filters)
+
+  useEffect(() => {
+    activeFilters.current = filters
+  }, [filters])
+
+  function focusList() {
+    requestAnimationFrame(() => {
+      const row = lastRow.current
+      if (row?.isConnected) row.focus({ preventScroll: true })
+      else listHeading.current?.focus({ preventScroll: true })
+    })
+  }
 
   function navigate(id: string, n: number, f: Filters, replace = false) {
     const params = filterParams(f)
@@ -100,20 +171,29 @@ export function SessionWorkbench({
     select(id)
     setAnchor(n)
   }
+
   useEffect(() => {
     const restore = () => {
       const id = decodeURIComponent(location.pathname.split("/")[2] || "")
-      explicit.current = !!id
+      setSettings(false)
       selection.current = id
       select(id)
-      setMobile(!!id)
       setAnchor(
         Math.max(
           1,
           Number(new URLSearchParams(location.search).get("message")) || 1
         )
       )
-      setFilters(fromUrl())
+      const next = fromUrl()
+      if (
+        filterParams(activeFilters.current).toString() !==
+        filterParams(next).toString()
+      ) {
+        setResult(undefined)
+        setLoading(true)
+        setFilters(next)
+      }
+      if (!id && lastRow.current) focusList()
       restoreScroll.current = history.state?.libraryScroll || 0
       check([])
       setReady(true)
@@ -122,16 +202,20 @@ export function SessionWorkbench({
     window.addEventListener("popstate", restore)
     return () => window.removeEventListener("popstate", restore)
   }, [])
+
   function filter(patch: Partial<Filters>) {
+    request.current?.abort()
+    setLoading(true)
+    setError("")
     const f = { ...filters, ...patch }
-    explicit.current = false
     restoreScroll.current = 0
     navigate("", 1, f, true)
+    setBulkError("")
     setFilters(f)
-    setMobile(false)
     check([])
     setResult(undefined)
   }
+
   useEffect(() => {
     if (!ready) return
     request.current?.abort()
@@ -143,23 +227,12 @@ export function SessionWorkbench({
       setError("")
       try {
         const params = filterParams(filters)
-        if (!explicit.current && matchMedia("(min-width: 768px)").matches)
-          params.set("open", "first")
         const data = await readJson<Result>(
           localUrl("/api/sessions/library", params),
           { signal: c.signal }
         )
         if (c.signal.aborted) return
         setResult(data)
-        if (
-          !explicit.current &&
-          !data.items.some((i) => i.id === selection.current)
-        ) {
-          const first = matchMedia("(min-width: 768px)").matches
-            ? data.items[0]
-            : undefined
-          navigate(first?.id || "", first?.hit || 1, filters, true)
-        }
         if (restoreScroll.current && scroll.current) {
           const pos = restoreScroll.current
           restoreScroll.current = 0
@@ -185,8 +258,10 @@ export function SessionWorkbench({
       c.abort()
     }
   }, [ready, filters, rev])
+
   async function more() {
     if (!result?.next || loading) return
+    setError("")
     const signal = request.current?.signal
     const params = filterParams(filters)
     params.set("cursor", result.next)
@@ -204,7 +279,9 @@ export function SessionWorkbench({
       if (!signal?.aborted) setLoading(false)
     }
   }
+
   async function update(ids: string[], change: LibraryEdit) {
+    const listRequest = request.current
     await readJson(localUrl("/api/sessions/library"), {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -214,16 +291,18 @@ export function SessionWorkbench({
     if (
       (change.field === "hidden" ||
         (change.field === "starred" && filters.view === "starred")) &&
+      listRequest === request.current &&
+      !listRequest?.signal.aborted &&
       ids.includes(selection.current)
     ) {
-      explicit.current = false
       navigate("", 1, filters, true)
-      setMobile(false)
     }
     refresh((v) => v + 1)
   }
+
   async function bulk(action: "md" | "starred" | "hidden") {
     if (!checked.length || saving) return
+    setBulkError("")
     setSaving(true)
     try {
       if (action === "md") {
@@ -255,254 +334,502 @@ export function SessionWorkbench({
         })
       check([])
     } catch (e) {
-      setError(String(e))
+      setBulkError(String(e))
     } finally {
       setSaving(false)
     }
   }
+
+  const viewTitle =
+    filters.view === "all"
+      ? "全部会话"
+      : filters.view === "starred"
+        ? "收藏"
+        : "已隐藏"
+
+  // Group items by day for clean card-grouped rendering
+  const dayGroups: { day: string; items: LibraryItem[] }[] = []
+  for (const item of result?.items ?? []) {
+    const day = archiveDay(item.updated)
+    const last = dayGroups.at(-1)
+    if (last && last.day === day) last.items.push(item)
+    else dayGroups.push({ day, items: [item] })
+  }
+
   return (
-    <div className="flex h-dvh min-w-0 overflow-hidden bg-background text-foreground">
-      <aside
-        className={
-          (mobile ? "hidden md:flex" : "flex") +
-          " min-h-0 w-full flex-col border-r bg-card md:w-80 md:shrink-0 xl:w-[22rem]"
+    <WorkbenchShell
+      title="会话工作台"
+      navGroups={navGroups}
+      activeNavId={settings ? "settings" : filters.view}
+      onSelectNav={(id) => {
+        if (id === "settings") {
+          setSettings(true)
+          return
         }
-      >
-        <div className="space-y-3 border-b px-4 py-4">
-          <div className="flex items-center justify-between">
-            <h1 className="text-lg font-semibold">会话记录</h1>
+        setSettings(false)
+        filter({ view: id as LibraryView })
+      }}
+      topbarLeft={
+        selected && !settings ? (
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-8 gap-1.5 px-2.5 text-xs"
+            onClick={() => {
+              navigate("", 1, filters)
+              focusList()
+            }}
+          >
+            <ArrowLeft className="size-3.5" />
+            返回会话库
+          </Button>
+        ) : settings ? (
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-8 gap-1.5 px-2.5 text-xs"
+            onClick={() => setSettings(false)}
+          >
+            <ArrowLeft className="size-3.5" />
+            返回
+          </Button>
+        ) : null
+      }
+      topbarActions={
+        !selected && !settings ? (
+          <>
             <Button
-              size="sm"
-              variant="ghost"
-              aria-label="刷新列表"
+              type="button"
+              variant="outline"
+              className="h-8 gap-1.5 px-3 text-xs"
+              disabled={loading}
+              aria-busy={loading}
+              aria-label="刷新"
               onClick={() => refresh((v) => v + 1)}
             >
-              <RefreshCw size={15} />
-            </Button>
-          </div>
-          <div className="relative">
-            <Search className="absolute top-2.5 left-3 size-4 text-muted-foreground" />
-            <Input
-              className="pl-9"
-              placeholder="搜索标题或对话内容"
-              aria-label="搜索全部会话"
-              value={filters.q}
-              onChange={(e) => filter({ q: e.target.value })}
-            />
-          </div>
-          <div className="flex gap-1">
-            {(
-              [
-                ["all", "全部"],
-                ["starred", "收藏"],
-                ["hidden", "已隐藏"],
-              ] as const
-            ).map(([v, label]) => (
-              <Button
-                key={v}
-                size="sm"
-                variant={filters.view === v ? "default" : "ghost"}
-                aria-pressed={filters.view === v}
-                onClick={() => filter({ view: v })}
-              >
-                {label}
-              </Button>
-            ))}
-          </div>
-          <details>
-            <summary className="cursor-pointer text-sm text-muted-foreground">
-              筛选
-              {[
-                filters.source && labels[filters.source],
-                filters.project,
-                filters.since,
-              ]
-                .filter(Boolean)
-                .map((x) => " · " + x)
-                .join("")}
-            </summary>
-            <div className="mt-2 grid gap-2">
-              <select
-                aria-label="来源"
-                value={filters.source}
-                onChange={(e) => filter({ source: e.target.value })}
-              >
-                <option value="">所有来源</option>
-                {Object.entries(labels).map(([v, l]) => (
-                  <option value={v} key={v}>
-                    {l}
-                  </option>
-                ))}
-              </select>
-              <Input
-                placeholder="项目或目录"
-                aria-label="项目或目录"
-                value={filters.project}
-                onChange={(e) => filter({ project: e.target.value })}
+              <RefreshCw
+                className={cn(
+                  "size-3.5",
+                  loading && "motion-safe:animate-spin"
+                )}
               />
-              <label className="text-xs">
-                更新自{" "}
-                <input
+              <span className="max-sm:hidden">刷新</span>
+            </Button>
+            <Button
+              type="button"
+              variant={batch ? "secondary" : "outline"}
+              className="h-8 px-3 text-xs"
+              disabled={saving || (!batch && !result?.items.length)}
+              onClick={() => {
+                setBulkError("")
+                setBatch(!batch)
+                check([])
+              }}
+            >
+              {batch ? "结束多选" : "多选"}
+            </Button>
+          </>
+        ) : null
+      }
+    >
+      {/* 会话列表 */}
+      {!selected && !settings && (
+        <main ref={scroll} className="wb-main overflow-y-auto">
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <h1
+                ref={listHeading}
+                tabIndex={-1}
+                className="text-xl font-semibold tracking-tight text-foreground outline-none"
+              >
+                {viewTitle}
+              </h1>
+              {result?.indexing && (
+                <WorkbenchStatusDot tone="info" label="正在索引…" />
+              )}
+            </div>
+          </div>
+
+          {/* 搜索与筛选栏 */}
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[200px] flex-1 max-w-md">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                ref={searchBox}
+                className="h-8 pr-8 pl-8 text-xs"
+                placeholder="搜索标题或对话内容…"
+                aria-label="搜索全部会话"
+                value={filters.q}
+                onChange={(e) => filter({ q: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && filters.q) filter({ q: "" })
+                }}
+              />
+              {filters.q && (
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  className="absolute top-1/2 right-1.5 -translate-y-1/2"
+                  title="清除搜索"
+                  aria-label="清除搜索"
+                  onClick={() => {
+                    filter({ q: "" })
+                    searchBox.current?.focus()
+                  }}
+                >
+                  <X className="size-3.5" />
+                </Button>
+              )}
+            </div>
+
+            <Button
+              type="button"
+              variant={filterOpen ? "secondary" : "outline"}
+              className="h-8 gap-1.5 px-3 text-xs"
+              aria-expanded={filterOpen}
+              aria-controls="session-filters"
+              onClick={() => setFilterOpen((v) => !v)}
+            >
+              <ChevronRight
+                aria-hidden
+                className={cn(
+                  "size-3.5 transition-transform",
+                  filterOpen && "rotate-90"
+                )}
+              />
+              筛选
+              {activeFilterCount > 0 && (
+                <span className="inline-flex size-4 items-center justify-center rounded-full bg-primary/15 text-[10px] font-semibold text-primary tabular-nums">
+                  {activeFilterCount}
+                </span>
+              )}
+            </Button>
+
+            {filtered && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-8 px-2.5 text-xs text-muted-foreground"
+                onClick={() => filter({ ...defaults, view: filters.view })}
+              >
+                清除筛选
+              </Button>
+            )}
+          </div>
+
+          {/* 展开筛选区 */}
+          {filterOpen && (
+            <div
+              id="session-filters"
+              className="mb-5 grid gap-3 rounded-xl border bg-muted/25 p-3.5 sm:grid-cols-3"
+            >
+              <div className="grid gap-1.5">
+                <label
+                  htmlFor="session-source-filter"
+                  className="text-xs font-medium text-muted-foreground"
+                >
+                  来源
+                </label>
+                <Select
+                  value={filters.source || "all"}
+                  onValueChange={(v) =>
+                    filter({ source: v === "all" ? "" : v })
+                  }
+                >
+                  <SelectTrigger
+                    id="session-source-filter"
+                    className="h-8 w-full bg-card text-xs"
+                  >
+                    {labels[filters.source] || "所有来源"}
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="all">所有来源</SelectItem>
+                      {Object.entries(labels).map(([key, name]) => (
+                        <SelectItem key={key} value={key}>
+                          {name}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </div>
+              <label className="grid gap-1.5">
+                <span className="text-xs font-medium text-muted-foreground">
+                  项目或目录
+                </span>
+                <Input
+                  className="h-8 bg-card text-xs"
+                  placeholder="输入项目名或路径"
+                  aria-label="项目或目录"
+                  value={filters.project}
+                  onChange={(e) => filter({ project: e.target.value })}
+                />
+              </label>
+              <label className="grid gap-1.5">
+                <span className="text-xs font-medium text-muted-foreground">
+                  更新自
+                </span>
+                <Input
                   type="date"
+                  className="h-8 bg-card text-xs"
                   value={filters.since}
                   onChange={(e) => filter({ since: e.target.value })}
                 />
               </label>
-              <button
-                className="text-left text-xs"
-                onClick={() => filter(defaults)}
-              >
-                清除筛选
-              </button>
             </div>
-          </details>
-        </div>
-        <div className="flex items-center justify-between px-4 py-2 text-xs text-muted-foreground">
-          <details>
-            <summary>{result?.indexing ? "正在同步历史" : "索引状态"}</summary>
-            {result?.sync.map((s) => (
-              <div key={s.source}>
-                {labels[s.source]} · {s.lastError || displayTime(s.lastScanAt)}
-              </div>
-            ))}
-          </details>
-          <button
-            onClick={() => {
-              setBatch(!batch)
-              check([])
-            }}
-          >
-            {batch ? "结束多选" : "多选"}
-          </button>
-        </div>
-        {batch && (
-          <div className="flex flex-wrap gap-2 px-4 pb-2 text-xs">
-            <span>已选 {checked.length}</span>
-            {(["starred", "hidden", "md"] as const).map((a, i) => (
-              <button
-                disabled={!checked.length || saving}
-                onClick={() => void bulk(a)}
-                key={a}
-              >
-                {
-                  [
-                    filters.view === "starred" ? "取消收藏" : "收藏",
-                    filters.view === "hidden" ? "恢复" : "隐藏",
-                    "导出 Markdown",
-                  ][i]
-                }
-              </button>
-            ))}
-          </div>
-        )}
-        {error && (
-          <div role="alert" className="p-3 text-sm">
-            {error} <button onClick={() => refresh((v) => v + 1)}>重试</button>
-          </div>
-        )}
-        <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-          {loading && !result && (
-            <p role="status" className="p-3 text-sm">
-              正在读取会话索引…
-            </p>
           )}
-          {result && !result.items.length && (
-            <p className="p-3 text-sm">
-              {result.indexing
-                ? "暂未找到会话，索引正在更新…"
-                : "没有匹配的会话"}
-            </p>
-          )}
-          {result?.items.map((s) => (
-            <div key={s.id} className="flex items-center">
-              {batch && (
-                <input
-                  aria-label={"选择 " + s.title}
-                  type="checkbox"
-                  checked={checked.includes(s.id)}
-                  onChange={(e) =>
-                    check((v) =>
-                      e.target.checked
-                        ? [...v, s.id]
-                        : v.filter((id) => id !== s.id)
-                    )
+
+          {/* 批量操作条 */}
+          {batch && (
+            <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-primary/25 bg-primary/5 px-3.5 py-2 text-xs">
+              <span role="status" className="mr-1 font-medium text-foreground">
+                {checked.length
+                  ? `已选 ${checked.length}${checked.length === 200 ? "（已达上限）" : ""} 项`
+                  : "请选择要操作的会话"}
+              </span>
+              {(["starred", "hidden", "md"] as const).map((a, i) => (
+                <Button
+                  key={a}
+                  type="button"
+                  variant="outline"
+                  className="h-7 bg-card px-2.5 text-xs"
+                  disabled={!checked.length || saving}
+                  onClick={() => void bulk(a)}
+                >
+                  {
+                    [
+                      filters.view === "starred" ? "取消收藏" : "收藏",
+                      filters.view === "hidden" ? "恢复" : "隐藏",
+                      "导出 Markdown",
+                    ][i]
                   }
-                />
-              )}
-              <button
-                type="button"
-                aria-current={s.id === selected ? "page" : undefined}
-                onClick={() => {
-                  explicit.current = true
-                  navigate(s.id, s.hit || 1, filters)
-                  setMobile(true)
-                }}
-                className={
-                  "flex min-w-0 flex-1 flex-col gap-1 rounded-lg border-l-2 px-3 py-3 text-left hover:bg-muted " +
-                  (s.id === selected
-                    ? "border-primary bg-accent"
-                    : "border-transparent")
-                }
-              >
-                <span className="line-clamp-2 text-sm font-semibold">
-                  {s.starred ? <Star className="mr-1 inline size-3" /> : null}
-                  {s.title}
-                </span>
-                {s.preview && s.preview !== s.title && (
-                  <span className="line-clamp-1 text-xs text-muted-foreground">
-                    {s.preview}
-                  </span>
-                )}
-                <span className="flex w-full min-w-0 gap-2 text-xs text-muted-foreground">
-                  <span>{labels[s.source]}</span>
-                  <span className="flex-1 truncate">{s.project}</span>
-                  <time>{displayTime(s.updated)}</time>
-                </span>
-              </button>
+                </Button>
+              ))}
             </div>
-          ))}
-          {result?.next && (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={loading}
-              onClick={() => void more()}
-            >
-              更多会话
-            </Button>
           )}
-        </div>
-      </aside>
-      <main
-        className={
-          (mobile ? "flex" : "hidden md:flex") +
-          " min-h-0 min-w-0 flex-1 flex-col"
-        }
-      >
-        {selected ? (
+
+          {batch && bulkError && (
+            <Alert className="mb-4 border-destructive/30 bg-destructive/5 text-destructive">
+              <AlertDescription className="wrap-anywhere">
+                {bulkError}
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {error && (
+            <Alert className="mb-4 border-destructive/30 bg-destructive/5 text-destructive">
+              <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                <span className="wrap-anywhere">{error}</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => refresh((v) => v + 1)}
+                >
+                  重新读取列表
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {loading && !result && (
+            <WorkbenchLoading label="正在读取会话索引…" rows={5} />
+          )}
+
+          {result && !result.items.length && (
+            <WorkbenchEmptyState
+              title={
+                result.indexing
+                  ? "正在索引会话…"
+                  : filtered
+                    ? "没有符合条件的会话"
+                    : filters.view === "starred"
+                      ? "还没有收藏的会话"
+                      : filters.view === "hidden"
+                        ? "没有已隐藏的会话"
+                        : "会话库为空"
+              }
+              description={
+                result.indexing
+                  ? "索引完成后会自动刷新列表。"
+                  : filtered
+                    ? "尝试调整搜索关键词或筛选条件。"
+                    : filters.view === "all"
+                      ? "前往「索引设置」配置要扫描的本地会话来源。"
+                      : undefined
+              }
+              action={
+                !result.indexing &&
+                (filtered ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-8 px-3 text-xs"
+                    onClick={() => filter({ ...defaults, view: filters.view })}
+                  >
+                    清除筛选
+                  </Button>
+                ) : filters.view === "all" ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-8 px-3 text-xs"
+                    onClick={() => setSettings(true)}
+                  >
+                    管理索引来源
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-8 px-3 text-xs"
+                    onClick={() => filter({ view: "all" })}
+                  >
+                    查看全部会话
+                  </Button>
+                ))
+              }
+            />
+          )}
+
+          {dayGroups.length > 0 && (
+            <div className="space-y-6">
+              {dayGroups.map(({ day, items }) => (
+                <section key={day}>
+                  <h2 className="mb-2 px-1 text-xs font-medium text-muted-foreground tabular-nums">
+                    {day}
+                  </h2>
+                  <div className="overflow-hidden rounded-xl border border-border bg-card divide-y divide-border/70">
+                    {items.map((s) => {
+                      const excerpt = requestParts(s.preview).request
+                      const isChecked = checked.includes(s.id)
+                      const isActive = !batch && s.id === selected
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          disabled={
+                            batch &&
+                            (saving || (checked.length >= 200 && !isChecked))
+                          }
+                          aria-pressed={batch ? isChecked : undefined}
+                          aria-current={isActive ? "page" : undefined}
+                          onClick={(event) => {
+                            if (batch) {
+                              check((ids) =>
+                                ids.includes(s.id)
+                                  ? ids.filter((id) => id !== s.id)
+                                  : [...ids, s.id]
+                              )
+                              return
+                            }
+                            lastRow.current = event.currentTarget
+                            navigate(s.id, s.hit || 1, filters)
+                          }}
+                          className={cn(
+                            "grid w-full cursor-pointer grid-cols-1 items-center gap-2 px-4 py-3 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:grid-cols-[minmax(0,1fr)_minmax(14rem,34%)] sm:gap-4",
+                            isChecked
+                              ? "bg-primary/5"
+                              : "hover:bg-muted/40"
+                          )}
+                        >
+                          <span className="grid min-w-0 gap-0.5">
+                            <span
+                              title={s.title}
+                              className="flex items-center gap-2 text-sm font-medium text-foreground"
+                            >
+                              {batch && (
+                                <span
+                                  aria-hidden
+                                  className={cn(
+                                    "inline-grid size-4 shrink-0 place-items-center rounded border bg-card",
+                                    isChecked
+                                      ? "border-primary bg-primary text-primary-foreground"
+                                      : "border-input"
+                                  )}
+                                >
+                                  {isChecked && <Check className="size-3" />}
+                                </span>
+                              )}
+                              {s.starred ? (
+                                <Star className="size-3.5 shrink-0 fill-status-warning text-status-warning" />
+                              ) : null}
+                              <span className="truncate">{s.title}</span>
+                            </span>
+                            {excerpt && excerpt !== s.title && (
+                              <span className="truncate text-xs text-muted-foreground">
+                                {excerpt}
+                              </span>
+                            )}
+                          </span>
+                          <span className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 text-xs text-muted-foreground tabular-nums">
+                            <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground/80">
+                              {labels[s.source] || s.source}
+                            </span>
+                            <span title={s.project} className="truncate">
+                              {s.project || "—"}
+                            </span>
+                            <time
+                              dateTime={s.updated}
+                              title={new Date(s.updated).toLocaleString("zh-CN")}
+                              className="shrink-0"
+                            >
+                              {displayTime(s.updated).split(" ").at(-1)}
+                            </time>
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </section>
+              ))}
+            </div>
+          )}
+
+          {result?.next && (
+            <div className="mt-6 flex justify-center">
+              <Button
+                type="button"
+                variant="outline"
+                className="h-8 px-4 text-xs"
+                disabled={loading}
+                onClick={() => void more()}
+              >
+                {loading ? "正在加载…" : "加载更多会话"}
+              </Button>
+            </div>
+          )}
+        </main>
+      )}
+
+      {/* 会话详情阅读器 */}
+      {selected && !settings && (
+        <div className="flex min-h-0 flex-1 flex-col">
           <TranscriptReader
             key={selected + ":" + anchor}
             id={selected}
             anchor={anchor}
-            initialPage={
-              result?.firstPage?.session.id === selected &&
-              anchor === (result.items[0]?.hit || 1)
-                ? result.firstPage
-                : undefined
-            }
             onBack={() => {
-              explicit.current = false
               navigate("", 1, filters)
-              setMobile(false)
+              focusList()
             }}
             onEdit={(id, change) => update([id], change)}
           />
-        ) : (
-          <div className="m-auto p-6 text-sm text-muted-foreground">
-            选择一条会话以阅读对话
-          </div>
-        )}
-      </main>
-    </div>
+        </div>
+      )}
+
+      {/* 索引设置 */}
+      {settings && (
+        <IndexSettings
+          sync={result?.sync ?? []}
+          indexing={!!result?.indexing}
+          onClose={() => setSettings(false)}
+          onScan={() => refresh((v) => v + 1)}
+          onSaved={() => filter({})}
+        />
+      )}
+    </WorkbenchShell>
   )
 }
