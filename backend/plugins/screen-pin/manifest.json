@@ -1,11 +1,13 @@
 {
   "id": "screen-pin",
   "name": "截图贴图",
-  "description": "在 Windows 桌面按 F1，拖选区域后松开即可置顶贴图。拖动贴图可移动，双击关闭，框选时按 Esc 取消。",
-  "version": "0.1.0",
+  "description": "F1 框选并编辑，在选区内双击复制、中键置顶、右键重选。F3 贴出剪贴板图片，Shift+F3 显隐贴图。右击贴图或截图工具栏的菜单可管理历史与分组。",
+  "version": "0.2.0",
   "apiVersion": 1,
   "defaultEnabled": false,
-  "entries": { "app": "host.mjs" },
+  "entries": {
+    "app": "host.mjs"
+  },
   "defaultConfiguration": {},
   "configurationSchema": {
     "type": "object",
@@ -14,7 +16,7 @@
   },
   "contributions": [],
   "effects": [
-    "启用期间占用 Windows 全局快捷键 F1",
-    "截图仅在本机内存中显示，停用插件或退出 Moon 时关闭全部贴图"
+    "启用期间注册 F1、F3、Shift+F3 和 Ctrl+Alt+F3（恢复鼠标交互）",
+    "成功输出的截图、贴图和窗口布局保存在插件数据目录，可从历史菜单清理。手动保存的文件独立保留。"
   ]
 }

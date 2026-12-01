@@ -1,111 +1,477 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
-using System.Threading;
 using System.Windows.Forms;
+using System.Runtime.Serialization;
 
-public sealed class MoonScreenPin : NativeWindow
+public class PinRecord
+{
+    public string ImageId, Group;
+    public Rectangle Bounds;
+    public double Opacity = 1, Zoom = 1;
+    public bool Through, Small, Closed;
+    public int Rotation;
+    public bool MirrorX, MirrorY;
+}
+public class PinSession
+{
+    public List<PinRecord> Pins = new List<PinRecord>();
+    public List<string> History = new List<string>();
+    public string Group = "默认";
+    public bool Hidden, AutoSave, WithCursor;
+    public Rectangle LastRegion;
+}
+
+public sealed partial class MoonScreenPin : NativeWindow
 {
     [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
+    static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint key);
     [DllImport("user32.dll")]
-    private static extern bool UnregisterHotKey(IntPtr window, int id);
+    static extern bool UnregisterHotKey(IntPtr h, int id);
     [DllImport("user32.dll")]
-    private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")]
-    private static extern bool PostMessage(IntPtr window, int message, IntPtr w, IntPtr l);
+    static extern bool PostMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")]
-    internal static extern bool SetForegroundWindow(IntPtr window);
-
-    private const int HotkeyMessage = 0x0312, ShutdownMessage = 0x8001;
-    private Selection selection;
-    private readonly List<Pin> pins = new List<Pin>();
-
+    internal static extern bool SetForegroundWindow(IntPtr h);
+    readonly Dictionary<PinRecord, Pin> windows = new Dictionary<PinRecord, Pin>();
+    readonly string root =
+        Path.Combine(Environment.GetEnvironmentVariable("MOON_SCREEN_PIN_DATA"), "screen-pin");
+    PinSession state = new PinSession();
+    Editor editor;
+    bool stopping;
+    readonly Timer delay = new Timer();
+    readonly Timer viewSave = new Timer { Interval = 250 };
+    void SaveViewSoon()
+    {
+        viewSave.Stop();
+        viewSave.Start();
+    }
+    internal static void Error(Exception ex)
+    {
+        MessageBox.Show(ex.Message, "Moon · 截图贴图", MessageBoxButtons.OK, MessageBoxIcon.Warning,
+                        MessageBoxDefaultButton.Button1, MessageBoxOptions.DefaultDesktopOnly);
+    }
     public static void Run()
     {
-        SetThreadDpiAwarenessContext(new IntPtr(-4)); // Per-monitor V2, physical desktop pixels.
-        var listener = new MoonScreenPin();
-        listener.CreateHandle(new CreateParams { Parent = new IntPtr(-3) });
-        var handle = listener.Handle;
+        if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero)
+            throw new InvalidOperationException("无法启用逐显示器 DPI 感知。");
+        var app = new MoonScreenPin();
+        app.CreateHandle(new CreateParams { Parent = new IntPtr(-3) });
+        var handle = app.Handle;
+        string[] names = { "F1", "F3", "Shift+F3", "Ctrl+Alt+F3" };
+        uint[] mods = { 0, 0, 4, 3 };
         try
         {
-            if (!RegisterHotKey(handle, 1, 0x4000, (uint)Keys.F1))
-            {
-                Console.WriteLine(Marshal.GetLastWin32Error() == 1409 ? "HOTKEY_BUSY" : "HOTKEY_FAILED");
-                return;
-            }
-            // Pipe EOF also covers an unexpected loss of the Moon host.
-            var watcher = new Thread(() => {
-                var input = Console.OpenStandardInput();
-                while (input.ReadByte() != -1) { }
-                PostMessage(handle, ShutdownMessage, IntPtr.Zero, IntPtr.Zero);
+            for (int i = 0; i < names.Length; i++)
+                if (!RegisterHotKey(handle, i + 1, 0x4000u | mods[i], (uint)(i == 0 ? Keys.F1 : Keys.F3)))
+                {
+                    Console.WriteLine(Marshal.GetLastWin32Error() == 1409 ? "HOTKEY_BUSY " + names[i]
+                                                                          : "HOTKEY_FAILED");
+                    return;
+                }
+            var watcher = new System.Threading.Thread(delegate() {
+                var stream = Console.OpenStandardInput();
+                while (stream.ReadByte() != -1)
+                {
+                }
+                PostMessage(handle, 0x8001, IntPtr.Zero, IntPtr.Zero);
             });
             watcher.IsBackground = true;
             watcher.Start();
+            app.viewSave.Tick += delegate { Safe(app.Save); };
+            app.LoadSession();
             Console.WriteLine("READY");
+            app.ApplyGroup();
             Application.Run();
         }
         finally
         {
-            listener.CloseAll();
-            UnregisterHotKey(handle, 1);
-            listener.DestroyHandle();
+            if (app.viewSave.Enabled) Safe(app.Save);
+            app.viewSave.Dispose();
+            app.stopping = true;
+            app.delay.Dispose();
+            if (app.editor != null)
+                app.editor.Close();
+            foreach (var pin in app.windows.Values.ToArray())
+                pin.Close();
+            for (int i = 1; i <= 4; i++)
+                UnregisterHotKey(handle, i);
+            app.DestroyHandle();
         }
     }
-
-    private void CloseAll()
+    protected override void WndProc(ref Message m)
     {
-        var currentSelection = selection;
-        selection = null;
-        if (currentSelection != null)
+        try
         {
-            currentSelection.Close();
-            currentSelection.Dispose();
+            if (m.Msg == 0x8001)
+            {
+                if (viewSave.Enabled) Safe(Save);
+                stopping = true;
+                Application.ExitThread();
+            }
+            if (m.Msg == 0x0312 && editor == null && !stopping)
+            {
+                switch (m.WParam.ToInt32())
+                {
+                case 1:
+                    delay.Stop();
+                    CaptureDesktop(Rectangle.Empty);
+                    break;
+                case 2:
+                    Paste();
+                    break;
+                case 3:
+                    state.Hidden = !state.Hidden;
+                    ApplyGroup();
+                    Save();
+                    break;
+                case 4:
+                    foreach (var p in windows.Values.ToArray())
+                        p.PassThrough(false);
+                    foreach (var r in state.Pins)
+                        r.Through = false;
+                    Save();
+                    break;
+                }
+            }
         }
-        foreach (var pin in pins.ToArray())
+        catch (Exception ex)
         {
-            pin.Close();
-            pin.Dispose();
+            Error(ex);
         }
-        pins.Clear();
+        base.WndProc(ref m);
     }
-
-    private void TrackPin(Pin pin)
+    string SessionPath
     {
-        pins.Add(pin);
-        pin.FormClosed += delegate { pins.Remove(pin); };
-    }
-
-    protected override void WndProc(ref Message message)
-    {
-        if (message.Msg == ShutdownMessage)
-        {
-            CloseAll();
-            Application.ExitThread();
+        get {
+            return Path.Combine(root, "session.xml");
         }
-        if (message.Msg == HotkeyMessage && selection == null)
+    }
+    string Asset(string id)
+    {
+        return Path.Combine(root, Guid.ParseExact(id, "N").ToString("N") + ".image");
+    }
+    void LoadSession()
+    {
+        Directory.CreateDirectory(root);
+        if (File.Exists(SessionPath))
+            try
+            {
+                using (var f = File.OpenRead(SessionPath)) state = ReadSession(f);
+            }
+            catch (Exception)
+            {
+                if (!File.Exists(SessionPath + ".bak"))
+                    throw;
+                using (var f = File.OpenRead(SessionPath + ".bak")) state = ReadSession(f);
+            }
+        delay.Tick += delegate
+        {
+            delay.Stop();
+            if (editor == null)
+                Safe(delegate { CaptureDesktop(Rectangle.Empty); });
+        };
+    }
+    void Save()
+    {
+        viewSave.Stop();
+        if (stopping)
+            return;
+        string tmp = SessionPath + ".tmp";
+        using (var f = File.Create(tmp))
+            WriteSession(f, state);
+        if (File.Exists(SessionPath))
+            File.Replace(tmp, SessionPath, SessionPath + ".bak");
+        else
+            File.Move(tmp, SessionPath);
+    }
+    void Sweep()
+    {
+        var used = new HashSet<string>(state.History.Concat(state.Pins.Select(p => p.ImageId)));
+        if (File.Exists(SessionPath + ".bak"))
         {
             try
             {
-                selection = new Selection(SystemInformation.VirtualScreen, TrackPin);
-                selection.FormClosed += delegate { selection = null; };
-                selection.Show();
-                SetForegroundWindow(selection.Handle);
+                using (var file = File.OpenRead(SessionPath + ".bak"))
+                    used.UnionWith(ImageIds(ReadSession(file)));
             }
-            catch (Exception error)
+            catch (SerializationException)
             {
-                if (selection != null) selection.Dispose();
-                selection = null;
-                Console.Error.WriteLine("MoonScreenPin capture failed: " + error.Message);
+                return;
+            }
+            catch (InvalidDataException)
+            {
+                return;
             }
         }
-        base.WndProc(ref message);
+        foreach (string file in Directory.GetFiles(root, "*.image"))
+        {
+            string id = Path.GetFileNameWithoutExtension(file);
+            Guid key;
+            if (Guid.TryParseExact(id, "N", out key) && !used.Contains(id))
+                File.Delete(file);
+        }
     }
-
-    private abstract class DesktopForm : Form
+    string Store(Image image)
     {
-        protected DesktopForm(Rectangle bounds)
+        string id = Guid.NewGuid().ToString("N");
+        if (image.FrameDimensionsList.Length > 0 && image.RawFormat.Guid == ImageFormat.Gif.Guid)
+            image.Save(Asset(id), ImageFormat.Gif);
+        else
+            image.Save(Asset(id), ImageFormat.Png);
+        return id;
+    }
+    void Remember(string id)
+    {
+        state.History.Remove(id);
+        state.History.Insert(0, id);
+        if (state.History.Count > 30)
+            state.History.RemoveRange(30, state.History.Count - 30);
+    }
+    void ApplyGroup()
+    {
+        foreach (var r in state.Pins.Where(r => !r.Closed).ToArray())
+        {
+            Pin p;
+            bool visible = !state.Hidden && r.Group == state.Group;
+            if (!windows.TryGetValue(r, out p))
+            {
+                if (!visible)
+                    continue;
+                try
+                {
+                    p = new Pin(this, r);
+                    windows.Add(r, p);
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine(ex.Message);
+                    continue;
+                }
+            }
+            if (visible && !p.Visible)
+                p.Show();
+            else if (!visible)
+                p.Hide();
+        }
+    }
+    void OpenPin(PinRecord record)
+    {
+        var pin = new Pin(this, record);
+        try
+        {
+            pin.Show();
+            windows.Add(record, pin);
+        }
+        catch
+        {
+            pin.Dispose();
+            throw;
+        }
+    }
+    void AddPin(string id, Rectangle bounds, double zoom = 1)
+    {
+        var record = new PinRecord { ImageId = id, Bounds = bounds, Group = state.Group, Zoom = zoom };
+        OpenPin(record);
+        state.Pins.Add(record);
+        state.Hidden = false;
+        ApplyGroup();
+    }
+    void Paste()
+    {
+        var clipboard = Clipboard.GetDataObject();
+        if (clipboard == null)
+        {
+            PasteFallback();
+            return;
+        }
+        // Some applications expose an animated image as GIF as well as a flattened DIB.
+        foreach (var format in new[] { "image/gif", "GIF", "PNG", "image/png" })
+        {
+            if (!clipboard.GetDataPresent(format, false))
+                continue;
+            object data = clipboard.GetData(format, false);
+            var stream = data as Stream;
+            if (stream == null && data is byte[])
+                stream = new MemoryStream((byte[])data);
+            if (stream == null)
+                continue;
+            using (stream)
+            {
+                if (stream.CanSeek)
+                    stream.Position = 0;
+                using (var image = Image.FromStream(stream))
+                {
+                    PasteImage(image);
+                    return;
+                }
+            }
+        }
+        using (var image = Clipboard.GetImage())
+        {
+            if (image != null)
+            {
+                PasteImage(image);
+                return;
+            }
+        }
+        PasteFallback();
+    }
+    void RestoreLast()
+    {
+        var record = state.Pins.Last(p => p.Closed);
+        OpenPin(record);
+        record.Closed = false;
+        state.Group = record.Group;
+        state.Hidden = false;
+        ApplyGroup();
+        Save();
+    }
+    void PasteFallback()
+    {
+        if (state.Pins.Any(p => p.Closed))
+            RestoreLast();
+        else
+            MessageBox.Show("剪贴板中没有图片。", "Moon · 贴图");
+    }
+    void PasteImage(Image image)
+    {
+
+        var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+        double zoom =
+            Math.Min(1, Math.Min((double)area.Width / image.Width, (double)area.Height / image.Height));
+        string id = Store(image);
+        var b = new Rectangle(area.Location, new Size(Math.Max(1, (int)(image.Width * zoom)),
+                                                      Math.Max(1, (int)(image.Height * zoom))));
+        b.Offset((area.Width - b.Width) / 2, (area.Height - b.Height) / 2);
+        AddPin(id, b, zoom);
+        Save();
+    }
+    internal static void Safe(Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception ex)
+        {
+            Error(ex);
+        }
+    }
+    static ToolStripMenuItem Item(ToolStripItemCollection items, string label, Action action)
+    {
+        var item = new ToolStripMenuItem(label);
+        items.Add(item);
+        item.Click += delegate
+        {
+            Safe(action);
+        };
+        return item;
+    }
+    static string Prompt(string title, string initial)
+    {
+        using (var f =
+                   new Form {
+                       Text = title, StartPosition = FormStartPosition.CenterScreen, TopMost = true,
+                       FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false,
+                       MaximizeBox = false, ClientSize = new Size(300, 76)
+                   }) using (var input = new TextBox { Left = 10, Top = 10, Width = 280,
+                                                       Text = initial }) using (var ok = new Button {
+            Text = "确定", Left = 214, Top = 40, DialogResult = DialogResult.OK
+        })
+        {
+            f.Controls.Add(input);
+            f.Controls.Add(ok);
+            f.AcceptButton = ok;
+            return f.ShowDialog() == DialogResult.OK ? input.Text.Trim() : null;
+        }
+    }
+    void Manage(ToolStripItemCollection menu, PinRecord current)
+    {
+        var groups = new ToolStripMenuItem("贴图分组");
+        menu.Add(groups);
+        foreach (string group in state.Pins.Select(p => p.Group)
+                     .Concat(new[] { state.Group, "默认" })
+                     .Distinct())
+        {
+            string g = group;
+            Item(groups.DropDownItems, g, delegate {
+                state.Group = g;
+                state.Hidden = false;
+                ApplyGroup();
+                Save();
+            }).Checked = g == state.Group;
+        }
+        Item(groups.DropDownItems, current == null ? "新建分组" : "移至分组…", delegate {
+            string g = Prompt("分组名称", state.Group);
+            if (String.IsNullOrWhiteSpace(g))
+                return;
+            if (current != null)
+                current.Group = g;
+            state.Group = g;
+            ApplyGroup();
+            Save();
+        });
+        Item(menu, "恢复最近关闭的贴图", RestoreLast).Enabled = state.Pins.Any(p => p.Closed);
+        Item(menu, "导出贴图与历史备份…", ExportBackup);
+        Item(menu, "从备份合并恢复…", ImportBackup);
+        Item(menu, "清空截图历史与已关闭贴图…", delegate {
+            if (MessageBox.Show("清除截图历史和已关闭贴图？打开的贴图会保留。", "清空历史",
+                                MessageBoxButtons.OKCancel) != DialogResult.OK)
+                return;
+            state.History.Clear();
+            state.Pins.RemoveAll(r => r.Closed);
+            Save();
+            if (File.Exists(SessionPath + ".bak"))
+                File.Delete(SessionPath + ".bak");
+            Sweep();
+        });
+    }
+    static void SaveFile(Image image, bool quick)
+    {
+        string name = "Moon-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + "-" +
+                      Guid.NewGuid().ToString("N").Substring(0, 6) + ".png";
+        if (quick)
+        {
+            string dir =
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Moon");
+            Directory.CreateDirectory(dir);
+            image.Save(Path.Combine(dir, name), ImageFormat.Png);
+            return;
+        }
+        using (var d =
+                   new SaveFileDialog { Filter = "PNG 图像|*.png", FileName = name, DefaultExt = "png" })
+        {
+            if (d.ShowDialog() != DialogResult.OK)
+                throw new OperationCanceledException();
+            image.Save(d.FileName, ImageFormat.Png);
+        }
+    }
+    internal class DesktopForm : Form
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct TrackBounds
+        {
+            public Point Reserved, MaxSize, MaxPosition, MinTrack, MaxTrack;
+        }
+        protected override void WndProc(ref Message message)
+        {
+            base.WndProc(ref message);
+            if (message.Msg != 0x24 || message.LParam == IntPtr.Zero)
+                return;
+            var limits = (TrackBounds)Marshal.PtrToStructure(message.LParam, typeof(TrackBounds));
+            var desktop = SystemInformation.VirtualScreen;
+            limits.MinTrack = new Point(1, 1);
+            limits.MaxTrack = this is Pin ? new Point(32760,32760) : new Point(Math.Max(limits.MaxTrack.X, desktop.Width),
+                                        Math.Max(limits.MaxTrack.Y, desktop.Height));
+            Marshal.StructureToPtr(limits, message.LParam, false);
+        }
+        public DesktopForm(Rectangle b)
         {
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
@@ -113,135 +479,8 @@ public sealed class MoonScreenPin : NativeWindow
             ShowInTaskbar = false;
             TopMost = true;
             DoubleBuffered = true;
-            Bounds = bounds;
-        }
-
-        protected override void OnKeyDown(KeyEventArgs e)
-        {
-            if (e.KeyCode == Keys.Escape) Close();
-            base.OnKeyDown(e);
-        }
-    }
-
-    private sealed class Selection : DesktopForm
-    {
-        private readonly Bitmap desktop;
-        private readonly Action<Pin> onPinCreated;
-        private Point anchor;
-        private Rectangle region;
-        private bool selecting;
-
-        public Selection(Rectangle bounds, Action<Pin> onPinCreated) : base(bounds)
-        {
-            this.onPinCreated = onPinCreated;
-            Text = "Moon · 框选截图";
-            Cursor = Cursors.Cross;
-            desktop = new Bitmap(bounds.Width, bounds.Height);
-            try
-            {
-                using (var g = Graphics.FromImage(desktop))
-                    g.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size);
-            }
-            catch { desktop.Dispose(); throw; }
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics;
-            g.DrawImageUnscaled(desktop, Point.Empty);
-            using (var shade = new SolidBrush(Color.FromArgb(95, Color.Black)))
-                g.FillRectangle(shade, ClientRectangle);
-            if (region.Width > 0 && region.Height > 0)
-            {
-                g.DrawImage(desktop, region, region, GraphicsUnit.Pixel);
-                g.DrawRectangle(Pens.DeepSkyBlue, region.X, region.Y, region.Width - 1, region.Height - 1);
-            }
-        }
-
-        protected override void OnMouseDown(MouseEventArgs e)
-        {
-            if (e.Button == MouseButtons.Right) { Close(); return; }
-            if (e.Button != MouseButtons.Left) return;
-            selecting = Capture = true;
-            anchor = e.Location;
-        }
-
-        private Rectangle Selected(Point end)
-        {
-            return Rectangle.Intersect(ClientRectangle, Rectangle.FromLTRB(
-                Math.Min(anchor.X, end.X), Math.Min(anchor.Y, end.Y),
-                Math.Max(anchor.X, end.X), Math.Max(anchor.Y, end.Y)));
-        }
-
-        protected override void OnMouseMove(MouseEventArgs e)
-        {
-            if (!selecting) return;
-            region = Selected(e.Location);
-            Invalidate();
-        }
-
-        protected override void OnMouseUp(MouseEventArgs e)
-        {
-            if (!selecting || e.Button != MouseButtons.Left) return;
-            selecting = Capture = false;
-            region = Selected(e.Location);
-            if (region.Width > 0 && region.Height > 0)
-            {
-                var pin = new Pin(new Rectangle(PointToScreen(region.Location), region.Size),
-                    desktop.Clone(region, desktop.PixelFormat));
-                onPinCreated(pin);
-                pin.Show();
-            }
-            Close();
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing && desktop != null) desktop.Dispose();
-            base.Dispose(disposing);
-        }
-    }
-
-    private sealed class Pin : DesktopForm
-    {
-        private readonly Bitmap image;
-        private Point grip;
-
-        public Pin(Rectangle bounds, Bitmap bitmap) : base(bounds)
-        {
-            image = bitmap;
-            Text = "Moon · 桌面贴图";
-            Cursor = Cursors.SizeAll;
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            e.Graphics.DrawImageUnscaled(image, Point.Empty);
-        }
-
-        protected override void OnMouseDown(MouseEventArgs e)
-        {
-            if (e.Button != MouseButtons.Left) return;
-            grip = e.Location;
-            Capture = true;
-        }
-
-        protected override void OnMouseMove(MouseEventArgs e)
-        {
-            if (Capture && e.Button == MouseButtons.Left)
-                Location = new Point(Cursor.Position.X - grip.X, Cursor.Position.Y - grip.Y);
-        }
-
-        protected override void OnMouseUp(MouseEventArgs e) { Capture = false; }
-        protected override void OnMouseDoubleClick(MouseEventArgs e)
-        {
-            if (e.Button == MouseButtons.Left) Close();
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing && image != null) image.Dispose();
-            base.Dispose(disposing);
+            KeyPreview = true;
+            Bounds = b;
         }
     }
 }

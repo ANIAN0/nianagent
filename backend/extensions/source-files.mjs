@@ -1,5 +1,5 @@
 import { readdir, lstat, realpath } from "node:fs/promises"
-import { basename, join, relative, resolve, isAbsolute } from "node:path"
+import { basename, join, relative, resolve, isAbsolute, dirname } from "node:path"
 
 // 枚举可打包源码，与 backend/package.json 的发布范围一致；本地说明和用户数据不打包。
 // 宿主使用固定通信协议版本，修改源码后须重启 dev 宿主才能加载。
@@ -32,7 +32,8 @@ export async function backendSourceFiles(directory) {
         path === join(root, "plugin-app.d.mts") ||
         (kind === "plugin-sdk" && path.endsWith(".d.mts")) ||
         (kind === "plugins" && basename(path) === "manifest.json") ||
-        path === join(root, "plugins", "screen-pin", "ScreenPin.cs") ||
+        (dirname(path) === join(root, "plugins", "screen-pin") &&
+          path.endsWith(".cs")) ||
         path ===
           join(root, "plugins", "resource-monitor", "ResourceMonitor.cs")) &&
       !basename(path).endsWith(".test.mjs")
