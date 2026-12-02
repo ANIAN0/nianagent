@@ -1,0 +1,587 @@
+import { fileURLToPath } from "node:url"
+import { setTimeout as delay } from "node:timers/promises"
+import { bounded } from "./plugin-scope.mjs"
+import { operationError } from "./operation-issue.mjs"
+import { check } from "./plugin-primitives.mjs"
+import { requestContext, withRequestContext } from "./request-context.mjs"
+
+const worker = fileURLToPath(
+  new URL("./plugin-app-worker.mjs", import.meta.url)
+)
+const protocolPrefix = "moon-app/1 "
+const transportLimit = 16 * 1024 * 1024
+const allowed = {
+  storage: new Set(["readJson", "writeJson"]),
+  secrets: new Set(["getGroup", "setGroup", "deleteGroup", "migrateGroupOnce"]),
+  processes: new Set(["exec", "supervise", "stop"]),
+  projects: new Set(["list", "register", "unregister"]),
+  workspaces: new Set(["pickDirectory"]),
+  materials: new Set(["selection", "prepare"]),
+  mcp: new Set([
+    "cleanupEvidence",
+    "definitions",
+    "personal",
+    "removeVerified",
+    "saveDefinition",
+    "trust",
+    "verify",
+  ]),
+  host: new Set(["dispatch"]),
+}
+
+export function canCallAppHost(caps, group, key) {
+  return (
+    Object.hasOwn(allowed, group) &&
+    allowed[group].has(key) &&
+    typeof (group === "host" ? caps : caps[group])?.[
+      group === "processes" && key === "stop" ? "supervise" : key
+    ] === "function"
+  )
+}
+
+export function createProcessApplication(build, runtime, options) {
+  const spec = build.manifest
+  const caps = runtime.capabilities
+  const allowedForBuild = (group, key) =>
+    canCallAppHost(caps, group, key) &&
+    ((group !== "host" && group !== "mcp") || spec.id === "project-manager")
+  const calls = new Map()
+  let sequence = 0
+  let processHandle,
+    booting,
+    idle,
+    closing,
+    closed = false,
+    paused = false,
+    keepAlive = false
+  let status = "按需启动"
+  const hostWork = new Set()
+  const hostCalls = new Map()
+  const services = new Map()
+  let taskSummary = []
+  let lastContext
+
+  function failPending(error) {
+    for (const call of calls.values()) call.reject(error)
+    calls.clear()
+  }
+
+  function scheduleIdle() {
+    clearTimeout(idle)
+    if (
+      !processHandle ||
+      calls.size ||
+      hostWork.size ||
+      taskSummary.some((item) => !item.terminal) ||
+      services.size ||
+      keepAlive ||
+      paused ||
+      closing
+    )
+      return
+    idle = setTimeout(() => {
+      if (
+        calls.size ||
+        hostWork.size ||
+        taskSummary.some((item) => !item.terminal) ||
+        services.size ||
+        keepAlive ||
+        paused
+      )
+        return
+      void release().catch(() => {
+        status = "子进程退出未确认"
+      })
+    }, spec.appIdleMs ?? 30_000)
+    idle.unref()
+  }
+
+  function send(handle, packet) {
+    const data = protocolPrefix + JSON.stringify(packet)
+    check(Buffer.byteLength(data) <= transportLimit, "插件子进程消息超过限制。")
+    check(handle.stdin?.writable, "插件子进程通道关闭。")
+    handle.stdin.write(`${data}\n`)
+  }
+
+  async function request(handle, method, value, signal, onProgress) {
+    clearTimeout(idle)
+    signal?.throwIfAborted()
+    const id = String(++sequence)
+    let onAbort
+    try {
+      return await new Promise((resolve, reject) => {
+        let owner
+        try {
+          owner = lastContext = requestContext()
+        } catch {
+          // Process disposal can be initiated outside an authenticated transport.
+        }
+        calls.set(id, {
+          method,
+          resolve,
+          reject,
+          signal,
+          onProgress,
+          context: owner ?? (method !== "execute" ? lastContext : undefined),
+        })
+        onAbort = () => {
+          try {
+            send(handle, { type: "cancel", id })
+          } catch {
+            // The process may already have exited during cancellation.
+          }
+        }
+        signal?.addEventListener("abort", onAbort, { once: true })
+        send(handle, { type: "request", method, id, value })
+      })
+    } finally {
+      signal?.removeEventListener("abort", onAbort)
+      calls.delete(id)
+      scheduleIdle()
+    }
+  }
+
+  async function supervise(workerHandle, spec) {
+    const child = await caps.processes.supervise(spec)
+    services.set(child.id, child)
+    const publicHandle = { id: child.id, pid: child.pid, state: child.state }
+    const forward = (channel, chunk) => {
+      try {
+        send(workerHandle, {
+          type: "processData",
+          id: child.id,
+          channel,
+          data: Buffer.from(chunk).toString("base64"),
+        })
+      } catch {
+        // Output is best-effort after worker shutdown.
+      }
+    }
+    child.stdout?.on("data", (chunk) => forward("stdout", chunk))
+    child.stderr?.on("data", (chunk) => forward("stderr", chunk))
+    void child.done.then(
+      (result) => {
+        const state = child.state
+        services.delete(child.id)
+        try {
+          send(workerHandle, {
+            type: "processExit",
+            id: child.id,
+            state,
+            result,
+          })
+        } catch {
+          // A closed worker cannot consume the exit notification.
+        }
+        scheduleIdle()
+      },
+      () => {
+        services.delete(child.id)
+        try {
+          send(workerHandle, {
+            type: "processExit",
+            id: child.id,
+            state: "crashed",
+            result: { code: null, signal: null },
+          })
+        } catch {
+          // A closed worker cannot consume the crash notification.
+        }
+        scheduleIdle()
+      }
+    )
+    return publicHandle
+  }
+
+  function receive(handle, line) {
+    if (
+      !line.startsWith(protocolPrefix) ||
+      Buffer.byteLength(line) > transportLimit
+    )
+      return
+    let packet
+    try {
+      packet = JSON.parse(line.slice(protocolPrefix.length))
+    } catch {
+      return
+    }
+    if (!packet || typeof packet.type !== "string") return
+    if (packet.type === "response") {
+      const call = calls.get(packet.id)
+      if (packet.error) {
+        const issue = packet.issue
+        const structured =
+          issue &&
+          typeof issue.code === "string" &&
+          /^[a-z][a-z0-9_]{0,63}$/.test(issue.code) &&
+          typeof issue.summary === "string" &&
+          ["retry", "none", "reload", "check", "settings", "restart"].includes(
+            issue.recovery
+          )
+        const failure = () =>
+          structured
+            ? operationError(
+                issue.code,
+                issue.summary.slice(0, 3000),
+                issue.recovery,
+                typeof issue.details === "string"
+                  ? issue.details.slice(0, 3000)
+                  : undefined
+              )
+            : new Error(packet.error)
+        if (call)
+          call.reject(
+            call.context ? withRequestContext(call.context, failure) : failure()
+          )
+      } else call?.resolve(packet.value)
+    } else if (packet.type === "progress") {
+      try {
+        calls.get(packet.id)?.onProgress?.(packet.value)
+      } catch {
+        // Progress callbacks do not own the request result.
+      }
+    } else if (packet.type === "keepAlive") {
+      keepAlive = packet.value === true
+      scheduleIdle()
+    } else if (packet.type === "taskSummary" && Array.isArray(packet.value)) {
+      taskSummary = packet.value
+        .slice(-128)
+        .filter((item) => item && typeof item === "object")
+      scheduleIdle()
+    } else if (packet.type === "hostCancel") {
+      hostCalls.get(packet.id)?.abort()
+    } else if (packet.type === "event" && !closed) {
+      caps.emit(packet.event, packet.value)
+    } else if (packet.type === "hostCall") {
+      if (hostCalls.has(packet.id)) return
+      const controller = new AbortController()
+      hostCalls.set(packet.id, controller)
+      const handleCall = async () => {
+        try {
+          check(
+            allowedForBuild(packet.group, packet.key),
+            "插件未获授所请求的宿主能力。"
+          )
+          const original = calls.get(packet.requestId)
+          const cleanup =
+            original?.method === "close" &&
+            ["android-control", "desktop-control"].includes(spec.id)
+          const signal = AbortSignal.any([
+            controller.signal,
+            original?.signal ??
+              (cleanup ? controller.signal : runtime.scope.signal),
+          ])
+          if (packet.group !== "processes" || packet.key !== "stop")
+            signal.throwIfAborted()
+          const requiresLocal = [
+            "projects",
+            "workspaces",
+            "mcp",
+            "host",
+          ].includes(packet.group)
+          check(
+            !requiresLocal || original?.context?.source === "local",
+            "此宿主能力需要本机操作上下文。"
+          )
+          const revive = (value) => {
+            if (Array.isArray(value)) return value.map(revive)
+            if (!value || typeof value !== "object") return value
+            if (value.$moonSignal === true && Object.keys(value).length === 1)
+              return signal
+            return Object.fromEntries(
+              Object.entries(value).map(([key, member]) => [
+                key,
+                revive(member),
+              ])
+            )
+          }
+          let args = revive(packet.args)
+          const processExec =
+            packet.group === "processes" && packet.key === "exec"
+          if (processExec) {
+            const onOutput =
+              packet.hasOutput === true
+                ? (chunk, channel) => {
+                    try {
+                      send(handle, {
+                        type: "hostOutput",
+                        id: packet.id,
+                        chunk,
+                        channel,
+                      })
+                    } catch {
+                      // The worker may exit while a host command is streaming.
+                    }
+                  }
+                : undefined
+            args = [{ ...args[0], signal, onOutput }]
+          }
+          if (packet.group === "host") {
+            check(
+              args[0] === "pluginCall" &&
+                ["agents-md", "skill-workbench"].includes(args[1]?.id),
+              "插件间调用超出项目管理能力范围。"
+            )
+          }
+          if (packet.group === "secrets" && packet.key === "migrateGroupOnce") {
+            check(packet.hasCallback === true, "缺少凭据迁移转换方法。")
+            args = [
+              {
+                ...args[0],
+                transform: (value) =>
+                  request(
+                    handle,
+                    "capability-callback",
+                    { id: packet.id, value },
+                    signal
+                  ),
+              },
+            ]
+          }
+          const receiver = packet.group === "host" ? caps : caps[packet.group]
+          const invoke = () => {
+            if (packet.group === "processes") {
+              if (packet.key === "stop") return services.get(args[0])?.stop()
+              if (packet.key === "supervise") return supervise(handle, args[0])
+              if (args[0].onQuiesce === "keep")
+                return runtime.processes.execForTask(args[0])
+            }
+            return receiver[packet.key](...args)
+          }
+          const value = await (original?.context
+            ? withRequestContext(original.context, invoke)
+            : invoke())
+          const result =
+            processExec && Buffer.isBuffer(value?.stdout)
+              ? {
+                  ...value,
+                  stdout: undefined,
+                  encodedStdout: value.stdout.toString("base64"),
+                }
+              : value
+          send(handle, { type: "hostResult", id: packet.id, value: result })
+        } catch (error) {
+          try {
+            send(handle, {
+              type: "hostResult",
+              id: packet.id,
+              error: String(error.message || error).slice(0, 3000),
+            })
+          } catch {
+            // The worker may exit before the host error is delivered.
+          }
+        }
+      }
+      const running = handleCall()
+      hostWork.add(running)
+      void running.finally(() => {
+        hostWork.delete(running)
+        hostCalls.delete(packet.id)
+        scheduleIdle()
+      })
+    }
+  }
+
+  async function start() {
+    check(!closed && !paused, "插件执行进程已经暂停或停止。")
+    await closing
+    check(!closed && !paused, "插件执行进程已经暂停或停止。")
+    if (processHandle) return processHandle
+    if (booting) return booting
+    status = "正在唤醒"
+    const launch = async () => {
+      try {
+        const instance = await caps.processes.supervise({
+          name: "plugin-app",
+          binary: process.execPath,
+          args: [worker],
+          cwd: build.root,
+          stdinMode: "pipe",
+          onQuiesce: "stop",
+          startupTimeoutMs: options.timeout,
+          async ready(handle, signal) {
+            handle.stdin?.on("error", () => {})
+            handle.onLine((line) => receive(handle, line))
+            void handle.done.then(() =>
+              failPending(
+                operationError(
+                  "result_unknown",
+                  "插件子进程已退出，请核对操作结果。",
+                  "none"
+                )
+              )
+            )
+            await bounded(
+              request(
+                handle,
+                "activate",
+                {
+                  url: options.url,
+                  pluginId: build.id,
+                  configuration: caps.configuration,
+                  generation: caps.generation,
+                  directory: caps.directory,
+                  operations: Object.keys(spec.operations),
+                  grants: Object.fromEntries(
+                    Object.entries(allowed).map(([group, methods]) => [
+                      group,
+                      [...methods].filter((method) =>
+                        allowedForBuild(group, method)
+                      ),
+                    ])
+                  ),
+                },
+                signal
+              ),
+              options.timeout,
+              "插件子进程激活超时。"
+            )
+          },
+        })
+        processHandle = instance
+        status = "进程已就绪"
+        void instance.done.finally(() => {
+          if (processHandle !== instance) return
+          processHandle = undefined
+          keepAlive = false
+          taskSummary = []
+          for (const controller of hostCalls.values()) controller.abort()
+          for (const child of services.values())
+            void child.stop().catch(() => {})
+          if (!closed && !closing) status = "进程已退出，可重试"
+        })
+        return instance
+      } catch (error) {
+        status = "启动失败，可重试"
+        throw error
+      }
+    }
+    booting = launch().finally(() => {
+      booting = undefined
+    })
+    return booting
+  }
+
+  function release() {
+    if (closing) return closing
+    clearTimeout(idle)
+    const pending = (async () => {
+      await booting?.catch(() => {})
+      const instance = processHandle
+      if (!instance) return
+      try {
+        await bounded(request(instance, "close"), spec.appCloseMs ?? 2000)
+      } catch {
+        // The process supervisor still owns forced cleanup.
+      } finally {
+        await instance.stop()
+      }
+      status = "按需启动"
+    })()
+    closing = pending.finally(() => {
+      closing = undefined
+    })
+    return closing
+  }
+
+  const operations = Object.fromEntries(
+    Object.entries(spec.operations).map(([name, definition]) => [
+      name,
+      {
+        ...definition,
+        async execute(input, context, signal) {
+          const handle = await start()
+          try {
+            return await bounded(
+              request(
+                handle,
+                "execute",
+                { name, input, context },
+                signal,
+                context?.onUpdate
+              ),
+              definition.timeoutMs ?? 60_000,
+              "插件操作超时。"
+            )
+          } catch (error) {
+            if (signal?.aborted) throw signal.reason
+            if (error.message === "插件操作超时。") {
+              await Promise.race([release(), delay(4000)]).catch(() => {})
+              throw operationError(
+                "result_unknown",
+                "插件操作超时，请核对实际结果。",
+                "none"
+              )
+            }
+            throw error
+          }
+        },
+      },
+    ])
+  )
+  return {
+    operations,
+    sharedTools: (spec.piTools || [])
+      .filter((tool) => tool.shareable === true)
+      .map((tool) => ({
+        name: tool.sharedName || tool.name,
+        description: tool.description,
+        inputSchema: operations[tool.operation].input,
+        shareable: true,
+        annotations: {
+          ...tool.annotations,
+          readOnlyHint: tool.effect === "read",
+        },
+        execute: operations[tool.operation].execute,
+      })),
+    status: () => status,
+    ...(operations.captureTarget?.toolOnly === true && {
+      async captureTarget(context, sessionId) {
+        if (!processHandle || paused || closed) return null
+        const signal = AbortSignal.timeout(500)
+        const response = await bounded(
+          request(
+            processHandle,
+            "execute",
+            {
+              name: "captureTarget",
+              input: { sessionId },
+              context,
+            },
+            signal
+          ),
+          550,
+          "文件查看会话已变化。"
+        )
+        return response?.value ?? null
+      },
+    }),
+    async warm() {
+      await start()
+      scheduleIdle()
+    },
+    get keepAlive() {
+      return (
+        keepAlive ||
+        hostWork.size > 0 ||
+        services.size > 0 ||
+        taskSummary.some((item) => !item.terminal)
+      )
+    },
+    async close() {
+      closed = true
+      await release()
+    },
+    taskSummary: () => taskSummary,
+    async quiesce() {
+      paused = true
+      clearTimeout(idle)
+      if (processHandle) await bounded(request(processHandle, "quiesce"), 7000)
+    },
+    async resume() {
+      if (processHandle) await bounded(request(processHandle, "resume"), 7000)
+      paused = false
+      scheduleIdle()
+    },
+  }
+}

@@ -21,6 +21,8 @@ import {
   refreshPluginRegistry,
   usePluginRegistry,
   reportPluginLifecycleFailure,
+  reportPluginRenderFailure,
+  pluginWebGeneration,
 } from "./plugin-web"
 import { callPlugin, subscribePluginEvent } from "./plugin-service"
 import { isRemoteWeb } from "@/lib/rpc/remote-transport"
@@ -396,7 +398,8 @@ export function PluginSessionWorkspace({
                   signal
                     ? AbortSignal.any([signal, lifetimeSignal])
                     : lifetimeSignal,
-                  descriptor.generation
+                  descriptor.generation,
+                  descriptor.webGeneration
                 )
               : Promise.reject(new Error("插件身份尚未确认，请重新加载。")),
           onEvent: (event, listener) => {
@@ -412,29 +415,47 @@ export function PluginSessionWorkspace({
       },
     [sessionId, cwd, active, lifetime, registry.entries, update, call]
   )
+  const sessionConnections = useRef(
+    new Map<string, { module: PluginWebModule; dispose?: () => void }>()
+  )
   useEffect(() => {
-    if (!lifetime || lifetime.aborted) return
-    const disposers: { id: string; dispose: () => void }[] = []
-    if (active)
-      for (const entry of registry.entries) {
-        if (entry.descriptor.state !== "active") continue
-        try {
-          const dispose = entry.module?.connectSession?.(
-            context(entry.descriptor.id)
-          )
-          if (dispose) disposers.push({ id: entry.descriptor.id, dispose })
-        } catch {
-          reportPluginLifecycleFailure(entry.descriptor.id, "连接")
-        }
-      }
+    const connections = sessionConnections.current
     return () => {
-      disposers.reverse().forEach(({ id, dispose }) => {
+      for (const [id, connection] of [...connections].reverse()) {
         try {
-          dispose()
+          connection.dispose?.()
         } catch {
           reportPluginLifecycleFailure(id, "释放")
         }
-      })
+      }
+      connections.clear()
+    }
+  }, [lifetime])
+  useEffect(() => {
+    const connections = sessionConnections.current
+    const wanted = new Map<string, PluginWebModule>()
+    if (active && lifetime && !lifetime.aborted) {
+      for (const { descriptor, module } of registry.entries)
+        if (descriptor.state === "active" && module?.connectSession)
+          wanted.set(descriptor.id, module)
+    }
+    for (const [id, connection] of connections) {
+      if (wanted.get(id) === connection.module) continue
+      connections.delete(id)
+      try {
+        connection.dispose?.()
+      } catch {
+        reportPluginLifecycleFailure(id, "释放")
+      }
+    }
+    for (const [id, module] of wanted) {
+      if (connections.has(id)) continue
+      try {
+        const dispose = module.connectSession?.(context(id))
+        connections.set(id, { module, dispose: dispose || undefined })
+      } catch {
+        reportPluginLifecycleFailure(id, "连接")
+      }
     }
   }, [context, active, lifetime, registry.entries])
   const requests =
@@ -468,18 +489,28 @@ export function PluginSessionWorkspace({
               visible: boolean
             ) => (
               <PageErrorBoundary
-                key={`${entry.descriptor.id}:${entry.descriptor.generation}`}
+                key={`${entry.descriptor.id}:${pluginWebGeneration(entry.descriptor)}`}
+                onError={(error) =>
+                  reportPluginRenderFailure(entry.descriptor, error)
+                }
               >
                 {Content ? (
-                  <PluginSessionTab
-                    getContext={context}
-                    pluginId={entry.descriptor.id}
-                    tabId={contribution.id}
-                    resource={openedTab.resource}
-                    Content={Content}
-                    visible={visible}
-                    payload={openedTab.payload}
-                  />
+                  <div
+                    className="contents"
+                    data-moon-plugin-root={
+                      entry.descriptor.webPluginId || entry.descriptor.id
+                    }
+                  >
+                    <PluginSessionTab
+                      getContext={context}
+                      pluginId={entry.descriptor.id}
+                      tabId={contribution.id}
+                      resource={openedTab.resource}
+                      Content={Content}
+                      visible={visible}
+                      payload={openedTab.payload}
+                    />
+                  </div>
                 ) : (
                   <PluginTabUnavailable
                     message={
@@ -742,11 +773,18 @@ export function PluginDelivery({
     .map((record) => record.summary || "已有交付记录，当前无法加载专用展示。")
     .join("\n")
   return (
-    <div className="plugin-delivery" data-plugin={delivery.pluginId}>
+    <div
+      className="plugin-delivery"
+      data-plugin={delivery.pluginId}
+      data-moon-plugin-root={entry?.descriptor.webPluginId || delivery.pluginId}
+    >
       {Component && host && delivery.pluginId && entry ? (
         <DeliveryBoundary
-          key={`${delivery.pluginId}:${entry.descriptor.generation}:${delivery.kind}:${delivery.version}`}
+          key={`${delivery.pluginId}:${pluginWebGeneration(entry.descriptor)}:${delivery.kind}:${delivery.version}`}
           fallback={summary}
+          onError={(error) =>
+            reportPluginRenderFailure(entry.descriptor, error)
+          }
         >
           <Component
             delivery={delivery}
@@ -762,12 +800,15 @@ export function PluginDelivery({
 }
 import { Component as ReactComponent } from "react"
 class DeliveryBoundary extends ReactComponent<
-  { children: ReactNode; fallback: string },
+  { children: ReactNode; fallback: string; onError?: (error: Error) => void },
   { failed: boolean }
 > {
   state = { failed: false }
   static getDerivedStateFromError() {
     return { failed: true }
+  }
+  componentDidCatch(error: Error) {
+    this.props.onError?.(error)
   }
   render() {
     return this.state.failed ? (

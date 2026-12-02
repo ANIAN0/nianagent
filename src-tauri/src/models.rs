@@ -284,6 +284,9 @@ impl ModelBackend {
             if cfg!(debug_assertions) && std::env::var_os("MOON_WORKBENCH_DEV").is_none() {
                 command.env("MOON_WORKBENCH_DEV", "1");
             }
+            if std::env::args_os().any(|argument| argument == "--plugin-safe-mode") {
+                command.env("MOON_PLUGIN_SAFE_MODE", "1");
+            }
             command
                 // Tauri's release resource_dir is canonical on Windows. Node
                 // cannot use its verbatim drive prefix as the entry script.
@@ -310,13 +313,13 @@ impl ModelBackend {
                 use std::os::windows::process::CommandExt;
                 command.creation_flags(0x08000000);
             }
-            let mut child = command.spawn().map_err(|error| match error.kind() {
-                std::io::ErrorKind::NotFound => {
-                    if cfg!(debug_assertions) {
             if request_id == "$startup" {
                 command.env("MOON_BOOT_ATTEMPT", trace_id.unwrap_or_default());
             }
             let spawn_started = std::time::Instant::now();
+            let mut child = command.spawn().map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => {
+                    if cfg!(debug_assertions) {
                         "开发运行需要Node.js >=22.19。"
                     } else {
                         "Moon内置Node运行时缺失，请修复程序安装。"
@@ -325,9 +328,6 @@ impl ModelBackend {
                 std::io::ErrorKind::PermissionDenied => "没有权限启动 Node.js 模型服务。",
                 _ => "无法创建模型服务进程，请检查程序安装。",
             })?;
-            let input: SharedInput = Arc::new(Mutex::new(Some(
-                child.stdin.take().ok_or("模型输入通道不可用。")?,
-            )));
             if request_id == "$startup" {
                 crate::diagnostics::log_step(
                     "boot.backend_spawn",
@@ -338,6 +338,9 @@ impl ModelBackend {
                     "",
                 );
             }
+            let input: SharedInput = Arc::new(Mutex::new(Some(
+                child.stdin.take().ok_or("模型输入通道不可用。")?,
+            )));
             let output = child.stdout.take().ok_or("模型输出通道不可用。")?;
             let stderr = child.stderr.take().ok_or("模型诊断通道不可用。")?;
             // Only retain known classifications; stderr can contain credentials or URLs.

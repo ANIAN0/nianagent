@@ -271,6 +271,18 @@ export async function activate(host) {
     const dispatch = async (packet) => {
       if (packet?.type === "ping") return send({ type: "pong" })
       if (packet?.type === "pong") return
+      if (packet?.type === "plugins-subscribe") {
+        peer.notifyPluginChange = () => {
+          if (!context || !trustedClients.has(context.clientId)) return
+          if (socket.readyState !== WebSocket.OPEN) return
+          try {
+            void send({ type: "plugins-changed" })
+          } catch {
+            peer.close("plugin-event-error")
+          }
+        }
+        return
+      }
       if (packet?.type === "cancel") {
         controllers.get(packet.id)?.abort()
         return
@@ -400,6 +412,7 @@ export async function activate(host) {
             clearTimeout(handshakeTimer)
             void send({
               type: "ready",
+              pluginEvents: true,
               version: wireVersion,
               profileId: profile.dataSetId,
             })
@@ -562,6 +575,9 @@ export async function activate(host) {
       return pending
     }
   return {
+    notifyPluginChange() {
+      for (const peer of peers.values()) peer.notifyPluginChange?.()
+    },
     operations: {
       ...uploadOperations(host),
       connection: {

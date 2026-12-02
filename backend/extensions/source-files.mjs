@@ -1,5 +1,12 @@
 import { readdir, lstat, realpath } from "node:fs/promises"
-import { basename, join, relative, resolve, isAbsolute, dirname } from "node:path"
+import {
+  basename,
+  join,
+  relative,
+  resolve,
+  isAbsolute,
+  dirname,
+} from "node:path"
 
 // 枚举可打包源码，与 backend/package.json 的发布范围一致；本地说明和用户数据不打包。
 // 宿主使用固定通信协议版本，修改源码后须重启 dev 宿主才能加载。
@@ -20,8 +27,9 @@ export async function backendSourceFiles(directory) {
       // 测试夹具只服务单测，不进入运行时源码清单；依赖目录由 deploy 按清单安装，
       // 且其内部符号链接指向工作区 .pnpm 存储，不属于正式源码。
       if (
-        basename(path) === "test-fixtures" ||
-        basename(path) === "node_modules"
+        ["test-fixtures", "node_modules", ".moon-builds"].includes(
+          basename(path)
+        )
       )
         return
       for (const child of (await readdir(path)).sort())

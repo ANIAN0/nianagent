@@ -1,10 +1,11 @@
 import { createPluginRuntime } from "./plugin-capabilities.mjs"
+import { createProcessApplication } from "./plugin-app-process.mjs"
 import { bounded } from "./plugin-scope.mjs"
 import { createProjectRegistry } from "./project-registry.mjs"
 import { setTranslationEnabled } from "./native-translation.mjs"
 import { setOverlayEnabled, onOverlayAction } from "./native-overlay.mjs"
 import { loadPiSdk } from "./pi-sdk.mjs"
-import { existsSync } from "node:fs"
+import { existsSync, watch } from "node:fs"
 import {
   mkdir,
   readFile,
@@ -31,10 +32,22 @@ import { ActivityLog } from "./activity-log.mjs"
 import { operationError } from "./operation-issue.mjs"
 import { check, identifier, safeError, samePath } from "./plugin-primitives.mjs"
 import { createSharedToolGateway } from "./plugin-shared-tools.mjs"
+import { PluginCli } from "./plugin-cli.mjs"
+import { PluginStaticServices } from "./plugin-static.mjs"
+import {
+  buildDiagnostic,
+  developmentPackages,
+  diagnosticFile,
+  PluginBuildStore,
+  pruneDevelopmentBuilds,
+  readPluginBuild,
+  readyFile,
+} from "./plugin-builds.mjs"
 import {
   requestContext,
   currentTraceId,
   registerRemoteContextResolver,
+  withRequestContext,
 } from "./request-context.mjs"
 
 const root = fileURLToPath(new URL("./plugins/", import.meta.url))
@@ -56,6 +69,13 @@ export class PluginHost {
     this.ports = ports
     this.projects = createProjectRegistry(directory, ports.workspaces)
     this.entries = new Map()
+    this.webGeneration = Date.now()
+    this.builds = new PluginBuildStore(join(directory, "plugin-packages"))
+    this.cli = new PluginCli(this.directory)
+    this.staticServices = new PluginStaticServices()
+    this.buildWatchers = new Map()
+    this.publicationQueue = Promise.resolve()
+    this.safeMode = process.env.MOON_PLUGIN_SAFE_MODE === "1"
     this.toolOwners = new Map()
     this.closed = false
     this.frozen = false
@@ -82,6 +102,8 @@ export class PluginHost {
         "插件配置损坏，原文件保留；内置能力仍可使用。"
       )
       value.imports ??= []
+      value.development ??= {}
+      value.aliases ??= {}
       check(
         Array.isArray(value.imports) &&
           value.imports.every(
@@ -92,10 +114,38 @@ export class PluginHost {
           ),
         "已导入插件记录损坏，原文件保留。"
       )
+      check(
+        value.development &&
+          typeof value.development === "object" &&
+          !Array.isArray(value.development) &&
+          Object.entries(value.development).every(
+            ([id, record]) =>
+              identifier.test(id) &&
+              record &&
+              isAbsolute(record.directory || "") &&
+              (!record.dataDirectory || isAbsolute(record.dataDirectory))
+          ),
+        "开发插件关联记录损坏，原文件保留。"
+      )
+      check(
+        value.aliases &&
+          typeof value.aliases === "object" &&
+          !Array.isArray(value.aliases) &&
+          Object.entries(value.aliases).every(
+            ([id, instance]) => identifier.test(id) && identifier.test(instance)
+          ),
+        "插件稳定身份映射损坏，原文件保留。"
+      )
       return value
     } catch (error) {
       if (error.code === "ENOENT")
-        return { version: 1, entries: {}, imports: [] }
+        return {
+          version: 1,
+          entries: {},
+          imports: [],
+          development: {},
+          aliases: {},
+        }
       throw error
     }
   }
@@ -115,6 +165,7 @@ export class PluginHost {
       enabled: false,
       revision: 0,
       generation: 0,
+      webGeneration: ++this.webGeneration,
       state: "disabled",
       error: "",
       configuration: "{}",
@@ -132,7 +183,7 @@ export class PluginHost {
       configuration = await this.document()
     } catch (error) {
       this.storageError = safeError(error)
-      configuration = { entries: {}, imports: [] }
+      configuration = { entries: {}, imports: [], development: {}, aliases: {} }
     }
     const directories = await readdir(this.root, { withFileTypes: true }).catch(
       (error) => {
@@ -183,6 +234,12 @@ export class PluginHost {
         )
         this.validateContributions(manifest.contributions || [])
         entry.manifest = manifest
+        entry.bundledBuild = {
+          root: source,
+          webRoot: source,
+          manifest,
+          buildId: "bundled",
+        }
         let saved = configuration.entries[entry.id]
         if (!saved && manifest.migrateFrom?.legacyModule) {
           try {
@@ -260,7 +317,1103 @@ export class PluginHost {
         entry.error = safeError(error)
       })
     }
+    await this.loadOfficialBuilds()
+    if (!this.storageError)
+      await this.restoreBuildSelections(configuration).catch((error) =>
+        this.logs
+          .append({
+            source: "plugin-builds",
+            status: "read_failed",
+            error: safeError(error),
+          })
+          .catch(() => {})
+      )
   }
+
+  assertLocalManagement() {
+    check(
+      requestContext().source === "local",
+      "forbidden：插件管理仅本机可用。"
+    )
+  }
+
+  dataDirectory(entry) {
+    return entry.activeDataDirectory || join(this.directory, entry.id)
+  }
+
+  notifyBuildChange() {
+    this.ports.notify?.({ operation: "$notify", event: "plugins-changed" })
+    this.entries.get("remote-access")?.application?.notifyPluginChange?.()
+  }
+
+  managedEntry(id) {
+    const entry = this.entry(id, "", "local")
+    entry.managed = true
+    entry.installed = false
+    return entry
+  }
+
+  validateBuild(build, entry) {
+    this.validateContributions(build.manifest.contributions || [])
+    check(
+      !(build.manifest.contributions || []).some(
+        (item) => item.kind === "session-tab" && item.id === "pi-interaction"
+      ),
+      "插件不能占用宿主交互入口。"
+    )
+    check(
+      !entry || build.id === entry.id || build.id === entry.declaredId,
+      "开发包的稳定 ID 与当前插件不匹配。"
+    )
+  }
+
+  baseBuild(entry) {
+    return (
+      (entry.publishedBuild?.manifest.frontendOnly !== true &&
+        entry.publishedBuild) ||
+      entry.officialBackend ||
+      entry.originalBuild ||
+      entry.bundledBuild
+    )
+  }
+
+  baseWebBuild(entry) {
+    const base = this.baseBuild(entry)
+    return (
+      entry.publishedFrontendBuild ||
+      (entry.publishedBuild?.manifest.webEntry && entry.publishedBuild) ||
+      entry.officialFrontend ||
+      (base?.manifest.webEntry && base)
+    )
+  }
+
+  async loadOfficialBuilds() {
+    for (const [directory, kind] of [
+      ["official-plugins", "web"],
+      ["official-plugin-backends", "app"],
+    ]) {
+      const path = join(dirname(this.root), directory)
+      const folders = await readdir(path, { withFileTypes: true }).catch(
+        (error) => {
+          if (error.code === "ENOENT") return []
+          throw error
+        }
+      )
+      for (const folder of folders) {
+        if (!folder.isDirectory() || !identifier.test(folder.name)) continue
+        const entry = this.entries.get(folder.name)
+        if (!entry?.bundledBuild) continue
+        try {
+          const build = await readPluginBuild(join(path, folder.name))
+          this.validateBuild(build, entry)
+          if (kind === "web") {
+            check(
+              build.manifest.frontendOnly === true,
+              "随包前端目录只接受独立 Web 制品。"
+            )
+            entry.officialFrontend = build
+          } else {
+            check(
+              build.manifest.appRuntime === "on-demand-process" &&
+                !build.manifest.webEntry,
+              "随包后台须声明按需应用及操作契约。"
+            )
+            entry.officialBackend = build
+            this.useBackendBuild(entry, build)
+          }
+          this.useWebBuild(entry, build)
+        } catch (error) {
+          entry.buildError = safeError(error)
+        }
+      }
+    }
+  }
+
+  rememberBase(entry) {
+    if (entry.managed || entry.bundledBuild || entry.originalBuild) return
+    entry.originalBuild = {
+      root: entry.packageRoot || entry.source,
+      manifest: entry.manifest,
+      buildId: "imported",
+      paths: entry.paths,
+    }
+  }
+
+  entryForIdentity(id) {
+    const direct = this.entries.get(id)
+    if (direct) return direct
+    const aliases = [...this.entries.values()].filter(
+      (entry) => entry.declaredId === id
+    )
+    check(
+      aliases.length < 2,
+      "同一稳定 ID 有多条旧导入记录，请先处理重复来源。"
+    )
+    return aliases[0]
+  }
+
+  useWebBuild(entry, build) {
+    entry.webBuild = build
+      ? (build.manifest.webEntry ? build : this.baseWebBuild(entry)) ||
+        undefined
+      : undefined
+    entry.webGeneration = ++this.webGeneration
+  }
+
+  useBackendBuild(entry, build, dataDirectory) {
+    if (build?.manifest.frontendOnly === true) {
+      build = this.baseBuild(entry)
+      check(build, "前端制品需要对应的已安装应用。")
+    }
+    entry.backendBuild = build
+    entry.packageRoot = build?.root
+    entry.manifest = build?.manifest
+    entry.paths = build?.paths ?? []
+    entry.activeDataDirectory = dataDirectory
+    entry.restartRequired = false
+    entry.installed = !!build
+  }
+
+  async restoreFrontendSelection(id, selection) {
+    if (!selection?.frontendBuildId) return
+    const entry = this.entryForIdentity(id)
+    if (!entry || !this.baseBuild(entry)) return
+    const load = async (buildId) => {
+      const build = await readPluginBuild(this.builds.release(id, buildId))
+      this.validateBuild(build, entry)
+      check(build.manifest.frontendOnly === true, "已安装前端制品类型无效。")
+      return build
+    }
+    try {
+      const frontend = await load(selection.frontendBuildId).catch((error) => {
+        entry.buildError = safeError(error)
+        if (!selection.previousFrontendBuildId) throw error
+        return load(selection.previousFrontendBuildId)
+      })
+      entry.publishedFrontendBuild = frontend
+      entry.previousFrontendBuildId =
+        frontend.buildId === selection.frontendBuildId
+          ? selection.previousFrontendBuildId
+          : undefined
+      this.useWebBuild(entry, frontend)
+    } catch (error) {
+      entry.buildError = safeError(error)
+    }
+  }
+
+  async restoreBuildSelections(configuration) {
+    for (const [id, instance] of Object.entries(configuration.aliases)) {
+      const entry = this.entries.get(instance)
+      if (entry) entry.declaredId = id
+    }
+    for (const [id, savedSelection] of await this.builds.selections()) {
+      let selection = savedSelection
+      if (id === "moon-workbench" && selection?.pendingTarget) {
+        try {
+          await this.reconcileWorkbenchUpgrade(selection)
+          selection = await this.builds.selection(id)
+        } catch (error) {
+          this.workbench.blockUnverifiedData()
+          const entry = this.entryForIdentity(id) || this.managedEntry(id)
+          entry.buildError = safeError(error)
+          this.entries.set(entry.id, entry)
+        }
+      }
+      if (selection?.issue) {
+        const entry = this.entryForIdentity(id) || this.managedEntry(id)
+        entry.buildError = selection.issue
+        this.entries.set(entry.id, entry)
+        continue
+      }
+      if (!selection?.buildId) {
+        await this.restoreFrontendSelection(id, selection)
+        continue
+      }
+      try {
+        const entry = this.entryForIdentity(id) || this.managedEntry(id)
+        const load = async (buildId) => {
+          const build = await readPluginBuild(this.builds.release(id, buildId))
+          this.validateBuild(build, entry)
+          return build
+        }
+        const build = await load(selection.buildId).catch(async (error) => {
+          entry.buildError = safeError(error)
+          if (selection.previousBuildId) return load(selection.previousBuildId)
+          throw error
+        })
+        this.rememberBase(entry)
+        const saved = configuration.entries[entry.id]
+        if (saved) Object.assign(entry, saved)
+        else if (entry.managed)
+          entry.configuration = JSON.stringify(
+            build.manifest.defaultConfiguration ?? {}
+          )
+        entry.publishedBuild = build
+        entry.previousBuildId =
+          build.buildId === selection.buildId
+            ? selection.previousBuildId
+            : undefined
+        this.useBackendBuild(entry, build)
+        this.useWebBuild(entry, build)
+        if (build.standalone && entry.enabled)
+          await this.workbench.selectRelease(build.standalone, {
+            startup: true,
+          })
+        this.entries.set(entry.id, entry)
+      } catch (error) {
+        const entry = this.entries.get(id) || this.managedEntry(id)
+        entry.buildError = safeError(error)
+        this.entries.set(id, entry)
+      }
+      await this.restoreFrontendSelection(id, selection)
+    }
+    for (const [id, record] of Object.entries(configuration.development)) {
+      const entry = this.entries.get(id) || this.managedEntry(id)
+      this.rememberBase(entry)
+      entry.development = record
+      entry.declaredId = record.id
+      this.entries.set(id, entry)
+      if (this.safeMode) continue
+      try {
+        const build = await readPluginBuild(record.directory, {
+          development: true,
+          pinned: record.applied,
+        })
+        this.validateBuild(build, entry)
+        const saved = configuration.entries[id]
+        if (saved) Object.assign(entry, saved)
+        else if (!this.baseBuild(entry))
+          entry.configuration = JSON.stringify(
+            build.manifest.defaultConfiguration ?? {}
+          )
+        entry.development = record
+        this.useBackendBuild(entry, build, record.dataDirectory)
+        this.useWebBuild(entry, build)
+        this.watchDevelopment(entry)
+      } catch (error) {
+        entry.buildError = safeError(error)
+      }
+    }
+    await this.builds.pending()
+    this.watchBuildFiles(
+      "inbox",
+      this.builds.inbox,
+      (name) => name.endsWith(".ready.json"),
+      () => this.consumeDeliveries()
+    )
+    this.queueBuildAction(() => this.consumeDeliveries())
+  }
+
+  watchBuildFiles(key, directory, matches, inspect) {
+    this.buildWatchers.get(key)?.()
+    let watcher
+    let timer
+    try {
+      watcher = watch(directory, { persistent: false }, (_event, name) => {
+        if (name && !matches(String(name))) return
+        clearTimeout(timer)
+        timer = setTimeout(() => this.queueBuildAction(inspect), 150)
+        timer.unref()
+      })
+      watcher.on("error", () => {
+        this.buildWatchers.get(key)?.()
+        this.queueBuildAction(inspect)
+      })
+      this.buildWatchers.set(key, () => {
+        clearTimeout(timer)
+        watcher.close()
+        this.buildWatchers.delete(key)
+      })
+    } catch {
+      this.queueBuildAction(inspect)
+    }
+  }
+
+  queueBuildAction(action) {
+    const task = setTimeout(() => {
+      if (this.closed) return
+      if (this.changing || this.frozen) {
+        this.queueBuildAction(action)
+        return
+      }
+      void withRequestContext(
+        { source: "local", clientId: "plugin-build-watcher" },
+        async () => action()
+      ).catch(() => {})
+    }, 200)
+    task.unref()
+  }
+
+  watchDevelopment(entry) {
+    const record = entry.development
+    this.watchBuildFiles(
+      `development:${entry.id}`,
+      record.directory,
+      (name) => [readyFile, diagnosticFile].includes(name),
+      () =>
+        entry.development?.directory === record.directory &&
+        this.refreshDevelopment(entry, entry.development)
+    )
+  }
+
+  async developmentCatalog(source) {
+    this.assertLocalManagement()
+    return developmentPackages(source)
+  }
+
+  async pickBuildDirectory(signal) {
+    this.assertLocalManagement()
+    return (await this.ports.workspaces.pickDirectory(signal)) || null
+  }
+
+  checkBuildExpectation(entry, generation, webGeneration) {
+    if (
+      (entry?.generation ?? 0) !== generation ||
+      (entry?.webGeneration ?? 0) !== webGeneration
+    )
+      throw operationError(
+        "plugin_build_conflict",
+        "插件版本已变化，请刷新后重新提交。",
+        "reload"
+      )
+  }
+
+  async changeBuild(
+    action,
+    id,
+    generation,
+    webGeneration,
+    directory,
+    dataDirectory,
+    signal
+  ) {
+    this.assertLocalManagement()
+    await this.discover()
+    const input = { generation, webGeneration }
+    let entry = this.entries.get(id)
+    if (action === "attach") {
+      const build = await readPluginBuild(directory, { development: true })
+      if (!entry)
+        entry = [...this.entries.values()].find(
+          (item) =>
+            item.sourceKind === "local" &&
+            samePath(item.packageRoot || item.source, build.root)
+        )
+      this.checkBuildExpectation(entry, generation, webGeneration)
+      entry ??= this.managedEntry(id)
+      check(
+        build.id === id ||
+          (entry.id === id &&
+            (!entry.declaredId || entry.declaredId === build.id) &&
+            entry.id.startsWith("pi-")),
+        "插件声明 ID 与选择项不一致。"
+      )
+      const duplicate = [...this.entries.values()].find(
+        (item) =>
+          item !== entry &&
+          (item.id === build.id || item.declaredId === build.id)
+      )
+      check(!duplicate, "该稳定 ID 已关联到另一个插件实例。")
+      check(
+        !this.safeMode,
+        "安全模式仅允许解除开发关联，请正常启动 Moon 后关联。"
+      )
+      if (dataDirectory)
+        check(
+          isAbsolute(dataDirectory) &&
+            !samePath(dataDirectory, join(this.directory, entry.id)),
+          "请选择独立数据目录的绝对路径。"
+        )
+      const record = {
+        id: build.id,
+        directory: build.root,
+        dataDirectory: dataDirectory || undefined,
+        applied: build.marker,
+      }
+      await this.applyDevelopment(entry, record, build, input, signal)
+      if (entry.development) this.watchDevelopment(entry)
+    } else {
+      check(entry, "未找到插件。")
+      this.checkBuildExpectation(entry, generation, webGeneration)
+      if (action === "detach") {
+        check(entry.development, "插件没有关联开发目录。")
+        await this.applyDevelopment(
+          entry,
+          undefined,
+          this.baseBuild(entry),
+          input,
+          signal
+        )
+        this.buildWatchers.get(`development:${entry.id}`)?.()
+      } else if (action === "reload") {
+        check(entry.development && !this.safeMode, "插件没有可加载的开发关联。")
+        await this.refreshDevelopment(entry, entry.development, input, signal)
+      } else if (action === "cancel") {
+        check(entry.waitingBuild, "当前没有等待中的开发更新。")
+        this.checkBuildExpectation(entry, generation, webGeneration)
+        entry.cancelledBuildId = entry.candidateBuildId
+        entry.waitingBuild = undefined
+        entry.candidateBuildId = undefined
+        entry.buildError = ""
+      } else if (action === "rollback") {
+        const previous = entry.previousFrontendBuildId || entry.previousBuildId
+        const published = entry.previousFrontendBuildId
+          ? entry.publishedFrontendBuild
+          : entry.publishedBuild
+        check(
+          !entry.development && previous && published,
+          "请先解除开发覆盖，且须有可回退构建。"
+        )
+        const build = await readPluginBuild(
+          this.builds.release(published.id, previous)
+        )
+        await this.queuePublication(() =>
+          this.applyPublication(build, signal, input)
+        )
+      }
+    }
+    this.notifyBuildChange()
+    return this.descriptor(entry)
+  }
+
+  async refreshDevelopment(entry, record, expectation, signal) {
+    if (this.safeMode || entry.development !== record) return
+    try {
+      const build = await readPluginBuild(record.directory, {
+        development: true,
+      })
+      entry.buildError = await buildDiagnostic(record.directory)
+      if (entry.cancelledBuildId === build.buildId && !expectation) return
+      if (expectation) entry.cancelledBuildId = undefined
+      if (
+        build.buildId === entry.webBuild?.buildId ||
+        (build.buildId === entry.candidateBuildId && !entry.waitingBuild)
+      ) {
+        if (expectation && build.buildId === entry.webBuild?.buildId)
+          entry.webGeneration = ++this.webGeneration
+      } else {
+        await this.applyDevelopment(
+          entry,
+          { ...record, applied: build.marker },
+          build,
+          expectation,
+          signal,
+          record
+        )
+      }
+    } catch (error) {
+      entry.buildError = safeError(error)
+      if (expectation) throw error
+    } finally {
+      this.notifyBuildChange()
+    }
+  }
+
+  async applyDevelopment(
+    entry,
+    record,
+    build,
+    expectation,
+    signal,
+    previous = entry.development
+  ) {
+    if (build)
+      this.validateBuild(build, {
+        id: entry.id,
+        declaredId: record?.id ?? entry.declaredId,
+      })
+    this.rememberBase(entry)
+    if (build?.manifest.frontendOnly === true)
+      check(
+        entry.backendBuild || entry.bundledBuild || entry.originalBuild,
+        "前端制品需要对应的已安装应用。"
+      )
+    const targetData = record?.dataDirectory
+    const nextConfiguration =
+      !this.baseBuild(entry) &&
+      entry.configuration === "{}" &&
+      entry.revision === 0
+        ? JSON.stringify(build?.manifest.defaultConfiguration ?? {})
+        : entry.configuration
+    if (build && entry.enabled) {
+      const { validatePluginValue } = await import("./plugin-helpers.mjs")
+      if (build.manifest.configurationSchema)
+        validatePluginValue(
+          build.manifest.configurationSchema,
+          JSON.parse(nextConfiguration)
+        )
+    }
+    const purelyWeb =
+      !!entry.manifest &&
+      targetData === entry.activeDataDirectory &&
+      ((record &&
+        build.changedEntries?.length === 1 &&
+        build.changedEntries[0] === "web" &&
+        (build.manifest.frontendOnly === true ||
+          (Boolean(build.manifest.entries.app) ===
+            Boolean(entry.manifest.entries.app) &&
+            Boolean(build.manifest.entries.pi) ===
+              Boolean(entry.manifest.entries.pi)))) ||
+        (!record &&
+          (entry.backendBuild || entry.bundledBuild || entry.originalBuild) ===
+            build))
+    const restart = !purelyWeb && this.requiresRestart(entry)
+    const hot =
+      !purelyWeb &&
+      !restart &&
+      !!record &&
+      entry.state === "active" &&
+      build?.manifest.appRuntime === "on-demand-process"
+    if (hot) {
+      const reason = this.buildWaitReason(entry)
+      if (reason) {
+        check(
+          previous && samePath(previous.directory, record.directory),
+          reason
+        )
+        entry.waitingBuild = reason
+        entry.candidateBuildId = build.buildId
+        this.queueBuildAction(() => this.refreshDevelopment(entry, previous))
+        return
+      }
+    }
+    // A frontend-only build may be applied while a chat is running.
+    if (
+      !purelyWeb &&
+      !restart &&
+      entry.state === "active" &&
+      entry.manifest?.piTools?.length
+    )
+      this.ports.assertIdle()
+    const oldBackend = entry.backendBuild
+    const oldWeb = entry.webBuild
+    const oldData = entry.activeDataDirectory
+    const oldConfiguration = entry.configuration
+    let displaced = false
+    try {
+      await this.mutate(
+        async (document) => {
+          if (expectation)
+            this.checkBuildExpectation(
+              this.entries.get(entry.id),
+              expectation.generation,
+              expectation.webGeneration
+            )
+          check(
+            entry.development === previous,
+            "开发关联已变化，请刷新后重试。"
+          )
+          if (hot)
+            check(
+              !this.buildWaitReason(entry),
+              "插件刚收到新调用，请稍后重试。"
+            )
+          if (record) {
+            document.development[entry.id] = record
+            if (record.id !== entry.id) document.aliases[record.id] = entry.id
+          } else delete document.development[entry.id]
+          if (!this.baseBuild(entry) && !record) {
+            document.entries[entry.id] = {
+              enabled: false,
+              configuration: entry.configuration,
+              revision: entry.revision,
+            }
+          }
+          if (!purelyWeb && !restart && entry.state !== "disabled")
+            await this.stop(entry)
+          if (hot) {
+            displaced = true
+            entry.switching = true
+            entry.configuration = nextConfiguration
+            this.useBackendBuild(entry, build, targetData)
+            entry.warmBuild = true
+            try {
+              await this.start(entry)
+            } finally {
+              entry.warmBuild = false
+            }
+            check(
+              entry.state === "active",
+              entry.error || "候选后台未通过激活。"
+            )
+          }
+        },
+        signal,
+        false
+      )
+    } catch (error) {
+      if (displaced) {
+        if (entry.state !== "disabled") await this.stop(entry)
+        entry.configuration = oldConfiguration
+        this.useBackendBuild(
+          entry,
+          oldBackend || this.baseBuild(entry),
+          oldData
+        )
+        this.useWebBuild(entry, oldWeb)
+        await this.start(entry)
+      }
+      throw error
+    } finally {
+      entry.switching = false
+    }
+    entry.development = record
+    if (record) entry.declaredId = record.id
+    entry.waitingBuild = undefined
+    entry.buildError = ""
+    entry.candidateBuildId = undefined
+    this.entries.set(entry.id, entry)
+    if (restart) {
+      entry.candidateBuildId = build?.buildId || "disabled"
+      entry.buildError = "原生 Pi 或进程内入口将在重启 Moon 后应用。"
+      return
+    }
+    if (!purelyWeb && !hot) {
+      entry.configuration = nextConfiguration
+      if (!build) entry.enabled = false
+      this.useBackendBuild(entry, build, targetData)
+    }
+    this.useWebBuild(entry, record ? build : this.baseWebBuild(entry) || build)
+    if (!purelyWeb) await this.staticServices.retire(entry.id, build?.buildId)
+    if (!purelyWeb && !hot && entry.enabled) await this.start(entry)
+    if (record) {
+      const cliBuilds = [...this.cli.running.values()]
+        .filter((item) => item.pluginId === entry.id)
+        .map((item) => item.build.buildRoot)
+      await pruneDevelopmentBuilds(record.directory, [
+        entry.backendBuild?.buildRoot,
+        entry.webBuild?.buildRoot,
+        ...cliBuilds,
+      ]).catch(() => {})
+    }
+  }
+
+  async installBuild(directory, signal) {
+    this.assertLocalManagement()
+    check(isAbsolute(directory), "请选择插件产物目录的绝对路径。")
+    await this.discover()
+    return this.queuePublication(async () => {
+      const build = await this.builds.stage(directory, undefined, (candidate) =>
+        this.validateBuild(candidate)
+      )
+      signal?.throwIfAborted()
+      return this.applyPublication(build, signal)
+    })
+  }
+
+  queuePublication(action) {
+    const result = this.publicationQueue.then(action)
+    this.publicationQueue = result.catch(() => {})
+    return result
+  }
+
+  async runCli(id, name, args, callId, generation, webGeneration, signal) {
+    this.assertLocalManagement()
+    await this.initialize()
+    const entry = this.entries.get(id)
+    const build = entry?.backendBuild
+    const validate = () => {
+      this.checkBuildExpectation(entry, generation, webGeneration)
+      check(
+        entry?.state === "active" &&
+          entry.backendBuild === build &&
+          !this.closed &&
+          !this.frozen,
+        "插件已停用或切换，请重新读取后发起调用。"
+      )
+    }
+    validate()
+    check(build, "插件没有可执行构建。")
+    return this.cli.run(entry, build, name, args, callId, validate, signal)
+  }
+
+  async cliStatus(callId) {
+    this.assertLocalManagement()
+    return this.cli.status(callId)
+  }
+
+  async openStatic(id, generation, webGeneration) {
+    this.assertLocalManagement()
+    await this.initialize()
+    const entry = this.entries.get(id)
+    const build = entry?.backendBuild
+    this.checkBuildExpectation(entry, generation, webGeneration)
+    check(
+      entry?.state === "active" &&
+        build?.staticRoot &&
+        !this.closed &&
+        !this.frozen,
+      "请启用包含静态站点的插件。"
+    )
+    const url = await this.staticServices.open(
+      id,
+      build.buildId,
+      build.staticRoot
+    )
+    this.checkBuildExpectation(entry, generation, webGeneration)
+    return { url, buildId: build.buildId }
+  }
+
+  async workbenchDevelopment(action, port, identity, token) {
+    this.assertLocalManagement()
+    await this.discover()
+    if (action === "connect") {
+      check(
+        Number.isInteger(port) &&
+          port >= 1024 &&
+          port <= 65535 &&
+          typeof identity === "string" &&
+          typeof token === "string" &&
+          /^[A-Za-z0-9_-]{24,128}$/.test(token),
+        "请选择有效的本机端口、开发实例标识和连接凭据。"
+      )
+      await this.workbench.connectDevelopment({ port, identity, token })
+    } else await this.workbench.connectDevelopment(null)
+    this.notifyBuildChange()
+    return this.workbench.runtimeSnapshot()
+  }
+
+  async consumeDeliveries() {
+    return this.queuePublication(() => this.consumeQueuedDeliveries())
+  }
+
+  async consumeQueuedDeliveries() {
+    for (const delivery of await this.builds.pending()) {
+      const receipt = await this.builds.receipt(delivery)
+      if (["done", "failed", "cancelled"].includes(receipt?.phase)) continue
+      try {
+        const build = await this.builds.stage(
+          join(this.builds.inbox, delivery),
+          delivery,
+          (candidate) => this.validateBuild(candidate)
+        )
+        if (this.entries.get(build.id)?.cancelledBuildId === build.buildId) {
+          await this.builds.record(delivery, {
+            phase: "cancelled",
+            id: build.id,
+            buildId: build.buildId,
+          })
+          continue
+        }
+        await this.applyPublication(build)
+        await this.builds.record(delivery, {
+          phase: "done",
+          id: build.id,
+          buildId: build.buildId,
+        })
+      } catch (error) {
+        if (
+          this.changing ||
+          this.frozen ||
+          error.issue?.code === "plugin_build_waiting"
+        ) {
+          this.queueBuildAction(() => this.consumeDeliveries())
+          return
+        }
+        const current = await this.builds.receipt(delivery)
+        const entry = this.entries.get(current?.id)
+        if (entry) entry.buildError = safeError(error)
+        await this.builds.record(delivery, {
+          ...current,
+          phase: "failed",
+          error: safeError(error),
+        })
+        this.notifyBuildChange()
+      }
+    }
+  }
+
+  workbenchJournal(buildId, previousBuildId, signal) {
+    return {
+      set: (intent, expected) =>
+        this.builds.updatePending("moon-workbench", intent, { expected }),
+      commit: () =>
+        this.builds.select("moon-workbench", buildId, previousBuildId, signal),
+    }
+  }
+
+  async reconcileWorkbenchUpgrade(selection, action = "startup") {
+    const intent = selection.pendingTarget
+    let target
+    try {
+      target = (
+        await readPluginBuild(
+          this.builds.release("moon-workbench", intent.buildId)
+        )
+      ).standalone
+    } catch {
+      // Recovery can still restore the snapshot if the candidate is missing.
+    }
+    return this.workbench.reconcileUpgrade(
+      intent,
+      target,
+      this.workbenchJournal(intent.buildId, selection.buildId),
+      action
+    )
+  }
+
+  async workbenchRecovery(action, transactionId) {
+    this.assertLocalManagement()
+    await this.discover()
+    if (action === "status") return { pending: this.workbench.recoveryStatus() }
+    return this.queuePublication(async () => {
+      if (this.ports.assertIdle) this.ports.assertIdle()
+      const selection = await this.builds.selection("moon-workbench")
+      check(
+        transactionId && selection.pendingTarget?.id === transactionId,
+        "迁移记录已变化，请重新读取。"
+      )
+      const mode = await this.reconcileWorkbenchUpgrade(selection, action)
+      if (mode === "target" || mode === "previous") {
+        const current = await this.builds.selection("moon-workbench")
+        const entry = this.entries.get("moon-workbench")
+        const build =
+          current.buildId &&
+          (await readPluginBuild(
+            this.builds.release("moon-workbench", current.buildId)
+          ))
+        if (entry && build) {
+          entry.publishedBuild = build
+          entry.previousBuildId = current.previousBuildId
+          this.useBackendBuild(entry, build)
+          this.useWebBuild(entry, build)
+        }
+        if (mode === "previous")
+          await this.workbench.selectRelease(build?.standalone ?? null, {
+            startup: true,
+          })
+      }
+      this.notifyBuildChange()
+      return { pending: this.workbench.recoveryStatus() }
+    })
+  }
+
+  async applyFrontendPublication(entry, build, signal, expectation) {
+    check(this.baseBuild(entry), "前端制品需要对应的已安装应用。")
+    const previous = entry.publishedFrontendBuild?.buildId
+    if (previous === build.buildId) return this.descriptor(entry)
+    await this.mutate(
+      async () => {
+        if (expectation)
+          this.checkBuildExpectation(
+            entry,
+            expectation.generation,
+            expectation.webGeneration
+          )
+        await this.builds.selectFrontend(
+          build.id,
+          build.buildId,
+          previous,
+          signal
+        )
+      },
+      signal,
+      false
+    )
+    entry.publishedFrontendBuild = build
+    entry.previousFrontendBuildId = previous
+    entry.buildError = ""
+    if (!entry.development || this.safeMode) this.useWebBuild(entry, build)
+    this.notifyBuildChange()
+    await this.builds
+      .pruneReleases(build.id, [
+        entry.backendBuild?.buildId,
+        entry.webBuild?.buildId,
+      ])
+      .catch(() => {})
+    return this.descriptor(entry)
+  }
+
+  async applyPublication(build, signal, expectation) {
+    const entry = this.entryForIdentity(build.id) || this.managedEntry(build.id)
+    this.validateBuild(build, entry)
+    this.rememberBase(entry)
+    if (build.manifest.frontendOnly === true)
+      return this.applyFrontendPublication(entry, build, signal, expectation)
+    if (entry.publishedBuild?.buildId === build.buildId)
+      return this.descriptor(entry)
+    const previous = entry.publishedBuild?.buildId
+    const webOnly =
+      !!entry.manifest &&
+      build.changedEntries.length === 1 &&
+      build.changedEntries[0] === "web" &&
+      (build.manifest.frontendOnly === true ||
+        (Boolean(build.manifest.entries.app) ===
+          Boolean(entry.manifest.entries.app) &&
+          Boolean(build.manifest.entries.pi) ===
+            Boolean(entry.manifest.entries.pi)))
+    const restart = !webOnly && this.requiresRestart(entry)
+    const applyNow = !entry.development || this.safeMode
+    const needsDrain =
+      applyNow &&
+      !webOnly &&
+      !restart &&
+      entry.state === "active" &&
+      (entry.manifest?.appRuntime === "on-demand-process" || build.standalone)
+    if (needsDrain) {
+      const affected = build.standalone
+        ? [
+            entry,
+            ...[...workbenchModules.keys()]
+              .map((id) => this.entries.get(id))
+              .filter(Boolean),
+          ]
+        : [entry]
+      const reason = affected
+        .map((item) => this.buildWaitReason(item))
+        .find(Boolean)
+      if (reason) {
+        entry.candidateBuildId = build.buildId
+        entry.waitingBuild = reason
+        this.notifyBuildChange()
+        throw operationError("plugin_build_waiting", reason, "retry")
+      }
+    }
+    const previousBackend = entry.backendBuild || this.baseBuild(entry)
+    const wasActive = entry.state === "active"
+    const shouldWarm =
+      applyNow &&
+      !webOnly &&
+      !restart &&
+      entry.enabled &&
+      build.manifest.appRuntime === "on-demand-process"
+    let stopped = false
+    let warmed = false
+    try {
+      await this.mutate(
+        async () => {
+          if (expectation)
+            this.checkBuildExpectation(
+              entry,
+              expectation.generation,
+              expectation.webGeneration
+            )
+          if (applyNow && !webOnly && !restart && entry.state !== "disabled") {
+            if (needsDrain && !build.standalone) {
+              const reason = this.buildWaitReason(entry)
+              if (reason)
+                throw operationError("plugin_build_waiting", reason, "retry")
+            }
+            entry.switching = true
+            stopped = true
+            await this.stop(entry)
+          }
+          if (shouldWarm) {
+            entry.switching = true
+            warmed = true
+            this.useBackendBuild(entry, build)
+            entry.warmBuild = true
+            try {
+              await this.start(entry)
+            } finally {
+              entry.warmBuild = false
+            }
+            check(
+              entry.state === "active",
+              entry.error || "候选后台未通过激活。"
+            )
+          }
+          if (build.standalone && entry.enabled) {
+            await this.workbench.selectRelease(build.standalone, {
+              journal: this.workbenchJournal(build.buildId, previous, signal),
+            })
+          } else {
+            if (build.id === "moon-workbench") {
+              const selection = await this.builds.selection(build.id)
+              check(
+                !selection.pendingTarget,
+                "请先处理待恢复的共享工作台迁移。"
+              )
+            }
+            await this.builds.select(build.id, build.buildId, previous, signal)
+          }
+        },
+        undefined,
+        false
+      )
+    } catch (error) {
+      if (warmed && entry.state !== "disabled")
+        await this.stop(entry).catch(() => {})
+      if (warmed || stopped) {
+        this.useBackendBuild(entry, previousBackend)
+        if (wasActive) await this.start(entry)
+      }
+      entry.candidateBuildId = build.buildId
+      entry.buildError = safeError(error)
+      this.notifyBuildChange()
+      throw error
+    } finally {
+      entry.switching = false
+    }
+    entry.publishedBuild = build
+    entry.previousBuildId = previous
+    entry.buildError = ""
+    entry.waitingBuild = undefined
+    entry.candidateBuildId = undefined
+    this.entries.set(entry.id, entry)
+    if (applyNow) {
+      if (restart) {
+        entry.candidateBuildId = build.buildId
+        entry.buildError = "原生 Pi 或进程内入口将在重启 Moon 后应用。"
+      } else {
+        if (!entry.manifest)
+          entry.configuration = JSON.stringify(
+            build.manifest.defaultConfiguration ?? {}
+          )
+        if (!webOnly && !warmed) this.useBackendBuild(entry, build)
+        this.useWebBuild(entry, entry.publishedFrontendBuild || build)
+        if (!webOnly) await this.staticServices.retire(entry.id, build.buildId)
+        if (!webOnly && !warmed && entry.enabled) await this.start(entry)
+      }
+    }
+    this.notifyBuildChange()
+    const protectedIds = [
+      entry.backendBuild?.buildId,
+      entry.webBuild?.buildId,
+      ...[...this.cli.running.values()]
+        .filter((item) => item.pluginId === entry.id)
+        .map((item) => item.build.buildId),
+    ]
+    await this.builds.pruneReleases(build.id, protectedIds).catch(() => {})
+    return this.descriptor(entry)
+  }
+
+  requiresRestart(entry) {
+    return (
+      entry.enabled &&
+      ["active", "loading"].includes(entry.state) &&
+      Boolean(
+        entry.manifest?.entries.pi ||
+        (entry.manifest?.entries.app &&
+          entry.manifest.appRuntime !== "on-demand-process")
+      )
+    )
+  }
+
+  dispatchFromPlugin(operation, input, signal) {
+    if (operation === "pluginCall" && input?.id) {
+      const target = this.entries.get(input.id)
+      if (target)
+        input = {
+          ...input,
+          generation: target.generation,
+          webGeneration: target.webGeneration,
+        }
+    }
+    return this.ports.dispatch(operation, input, signal)
+  }
+
+  buildWaitReason(entry) {
+    try {
+      this.ports.assertIdle()
+    } catch {
+      return "等待当前 Agent 轮次或审批完成。"
+    }
+    if (entry.sharedPending.size) return "等待 MCP 工具调用完成。"
+    if (entry.leases.size) return "等待已受理的工具或操作完成。"
+    if (entry.application?.keepAlive) return "等待插件后台任务释放保活。"
+  }
+
   async manager(sources = []) {
     const { DefaultPackageManager, SettingsManager } = await loadPiSdk()
     return new DefaultPackageManager({
@@ -304,9 +1457,16 @@ export class PluginHost {
         : dirname(path)
       const moon = metadata.moon
       if (moon) {
+        if (typeof moon.id === "string" && identifier.test(moon.id))
+          entry.declaredId ??= moon.id
         check(moon.apiVersion === 1, "该插件的Moon Web接口版本不兼容。")
         this.validateContributions(moon.contributions || [])
-        for (const file of [moon.web, moon.app, moon.pi].filter(Boolean))
+        const pi = moon.pi || moon.legacyPi
+        if (moon.appRuntime === "on-demand-process")
+          check(pi, "按需应用请使用关联开发目录或安装产物入口。")
+        const app =
+          moon.appRuntime === "on-demand-process" ? undefined : moon.app
+        for (const file of [moon.web, app, pi].filter(Boolean))
           check(
             typeof file === "string" &&
               !isAbsolute(file) &&
@@ -319,8 +1479,8 @@ export class PluginHost {
           webApiVersion: 1,
           webEntry: moon.web || "",
           entries: {
-            ...(moon.app ? { app: moon.app } : {}),
-            ...(moon.pi ? { pi: moon.pi } : {}),
+            ...(app ? { app } : {}),
+            ...(pi ? { pi } : {}),
           },
           contributions: moon.contributions || [],
           effects: moon.effects || [],
@@ -406,12 +1566,24 @@ export class PluginHost {
       keys.add(key)
     }
   }
-  async resource(id, path, generation, signal) {
+  async resource(id, path, generation, webGeneration, signal) {
     await this.initialize()
     const entry = this.entries.get(id)
     check(
-      entry?.state === "active" && entry.generation === generation,
+      entry?.state === "active" &&
+        (webGeneration === undefined
+          ? !entry.webBuild && entry.generation === generation
+          : entry.webGeneration === webGeneration),
       "插件已停用或资源代次已变化。"
+    )
+    check(
+      requestContext().source !== "remote" ||
+        (
+          entry.webBuild?.manifest.contributions ||
+          entry.manifest?.contributions ||
+          []
+        ).some((item) => item.remote),
+      "forbidden：该插件没有授权远端界面。"
     )
     check(
       typeof path === "string" &&
@@ -420,7 +1592,9 @@ export class PluginHost {
         !path.split(/[\\/]/).includes(".."),
       "插件资源路径无效。"
     )
-    const root = await realpath(entry.packageRoot || entry.source)
+    const root = await realpath(
+      entry.webBuild?.webRoot || entry.packageRoot || entry.source
+    )
     const file = await realpath(resolve(root, path))
     const local = relative(root, file)
     check(
@@ -436,6 +1610,13 @@ export class PluginHost {
       "插件资源超过8MiB或不是文件。"
     )
     const data = await readFile(file, { signal })
+    check(
+      entry.state === "active" &&
+        (webGeneration === undefined
+          ? !entry.webBuild && entry.generation === generation
+          : entry.webGeneration === webGeneration),
+      "插件资源代次已变化，请重新读取。"
+    )
     const mime =
       {
         ".js": "text/javascript",
@@ -470,6 +1651,7 @@ export class PluginHost {
       return
     entry.state = "loading"
     entry.generation++
+    entry.webGeneration = ++this.webGeneration
     const generation = entry.generation
     const configuration = entry.configuration
     const current = () =>
@@ -489,7 +1671,12 @@ export class PluginHost {
       let application
       let activating
       try {
-        if (entry.sourceKind !== "bundled") await this.resolveImport(entry)
+        if (
+          !entry.backendBuild &&
+          entry.sourceKind !== "bundled" &&
+          !entry.managed
+        )
+          await this.resolveImport(entry)
         check(
           !entry.restartRequired,
           "来源已更新，但Pi当前进程可能仍缓存旧JavaScript模块；请重启Moon后启用，当前未应用新代码。"
@@ -497,11 +1684,10 @@ export class PluginHost {
         if (inactive()) return
         const app = entry.manifest.entries.app
         if (app) {
-          this.recordExecution(entry)
-          const module = await import(
-            pathToFileURL(join(entry.packageRoot || entry.source, app)).href
-          )
-          const directory = join(this.directory, entry.id)
+          const url = pathToFileURL(
+            join(entry.packageRoot || entry.source, app)
+          ).href
+          const directory = this.dataDirectory(entry)
           await mkdir(directory, { recursive: true })
           if (inactive()) return
           const workbenchKind =
@@ -510,7 +1696,8 @@ export class PluginHost {
             directory,
             configuration: JSON.parse(configuration),
             generation,
-            dispatch: this.ports.dispatch,
+            dispatch: (operation, input, signal) =>
+              this.dispatchFromPlugin(operation, input, signal),
             dataRoot: this.ports.dataRoot,
             materials: this.ports.materials,
             sessions: this.ports.sessions,
@@ -568,16 +1755,30 @@ export class PluginHost {
                 this.sharedToolGateway.subscribe(listener),
             },
           })
-          activating = Promise.resolve(
-            module.activate(entry.runtime.capabilities)
+          const timeout = Math.min(
+            Math.max(entry.manifest.activationTimeout ?? 30000, 1000),
+            120000
           )
+          if (
+            entry.backendBuild &&
+            entry.manifest.appRuntime === "on-demand-process"
+          ) {
+            application = createProcessApplication(
+              entry.backendBuild,
+              entry.runtime,
+              { url, timeout }
+            )
+            if (entry.warmBuild) await application.warm()
+          } else {
+            this.recordExecution(entry)
+            activating = import(url).then((module) =>
+              module.activate(entry.runtime.capabilities)
+            )
+          }
           // 有界激活：单个插件挂死不得拖住全部插件 RPC；超时上限供清单覆盖。
-          application = await bounded(
+          application ??= await bounded(
             activating,
-            Math.min(
-              Math.max(entry.manifest.activationTimeout ?? 30000, 1000),
-              120000
-            ),
+            timeout,
             "插件启动超时，请在插件页停用该插件并反馈。"
           )
           check(
@@ -646,16 +1847,67 @@ export class PluginHost {
   descriptor(entry) {
     return {
       id: entry.id,
+      stableId: entry.declaredId || entry.id,
       name: entry.manifest?.name || entry.id,
       description: entry.manifest?.description || "插件清单无法读取",
-      version: entry.manifest?.version || "未提供",
-      source: entry.source,
-      sourceKind: entry.sourceKind,
+      version:
+        entry.webBuild?.manifest.version || entry.manifest?.version || "未提供",
+      source:
+        requestContext().source === "remote"
+          ? ""
+          : entry.webBuild?.root || entry.backendBuild?.root || entry.source,
+      sourceKind:
+        entry.webBuild &&
+        entry.webBuild !== entry.officialFrontend &&
+        entry.webBuild !== entry.officialBackend
+          ? "local"
+          : entry.sourceKind,
       installed: entry.installed,
       enabled: entry.enabled,
       revision: entry.revision,
       generation: entry.generation,
-      state: entry.state,
+      webGeneration: entry.webGeneration,
+      ...(entry.development ||
+      entry.publishedBuild ||
+      entry.publishedFrontendBuild ||
+      entry.officialFrontend ||
+      entry.officialBackend ||
+      entry.managed
+        ? {
+            development:
+              requestContext().source === "local"
+                ? entry.development?.directory
+                : undefined,
+            safeMode: this.safeMode,
+            buildId:
+              entry.webBuild?.buildId ||
+              entry.backendBuild?.buildId ||
+              (entry.bundledBuild ? "bundled" : ""),
+            backendBuildId:
+              entry.backendBuild?.buildId ||
+              (entry.bundledBuild ? "bundled" : ""),
+            installedBuildId:
+              entry.publishedFrontendBuild?.buildId ||
+              entry.publishedBuild?.buildId ||
+              entry.officialFrontend?.buildId ||
+              entry.officialBackend?.buildId ||
+              (entry.bundledBuild ? "bundled" : ""),
+            previousBuildId:
+              entry.previousFrontendBuildId || entry.previousBuildId,
+            candidateBuildId: entry.candidateBuildId,
+            waitingBuild: entry.waitingBuild,
+            buildError:
+              requestContext().source === "local"
+                ? entry.buildError
+                : undefined,
+            restartRequired: entry.restartRequired === true,
+            dataDirectory:
+              requestContext().source === "local"
+                ? this.dataDirectory(entry)
+                : undefined,
+          }
+        : {}),
+      state: entry.switching ? "loading" : entry.state,
       businessState: entry.application?.status?.() || "",
       error: entry.error,
       integrityChanged: entry.integrityChanged === true,
@@ -667,8 +1919,17 @@ export class PluginHost {
           additionalProperties: false,
         }
       ),
-      contributions: entry.manifest?.contributions || [],
-      webEntry: entry.manifest?.webEntry || "",
+      contributions: (
+        entry.webBuild?.manifest.contributions ||
+        entry.manifest?.contributions ||
+        []
+      ).filter((item) => requestContext().source !== "remote" || item.remote),
+      webEntry:
+        entry.webBuild?.manifest.webEntry ?? entry.manifest?.webEntry ?? "",
+      webStyle: entry.webBuild?.manifest.webStyle || "",
+      webPluginId: entry.webBuild?.id,
+      cliCommands: Object.keys(entry.backendBuild?.cli || {}),
+      staticService: Boolean(entry.backendBuild?.staticRoot),
       webApiVersion: 1,
       effects: entry.manifest?.effects || [],
       registrations: entry.registrations || {
@@ -699,7 +1960,12 @@ export class PluginHost {
     return {
       capturedAt: new Date().toISOString(),
       processes: runtimes.flatMap((r) => r.processes.summary()),
-      tasks: runtimes.flatMap((r) => r.tasks.summary()),
+      tasks: [
+        ...runtimes.flatMap((r) => r.tasks.summary()),
+        ...[...this.entries.values()].flatMap(
+          (entry) => entry.application?.taskSummary?.() || []
+        ),
+      ],
       sharedServices: this.workbench.runtimeSnapshot(),
     }
   }
@@ -721,6 +1987,7 @@ export class PluginHost {
           enabled: item.enabled,
           revision: item.revision,
           generation: 0,
+          webGeneration: 0,
           state:
             item.state === "ready"
               ? item.enabled
@@ -744,22 +2011,20 @@ export class PluginHost {
       "插件正在变更或维护，请完成后再开始执行。"
     )
   }
-  captureRequestContext(context, sessionId) {
-    if (!sessionId) return context
-    return {
-      ...context,
-      targets: Object.fromEntries(
-        [...this.entries.values()]
-          .filter(
-            (entry) =>
-              entry.state === "active" && entry.application?.captureTarget
-          )
-          .map((entry) => [
-            entry.id,
-            entry.application.captureTarget(context, sessionId),
-          ])
-      ),
-    }
+  async captureRequestContext(context, sessionId) {
+    if (!sessionId || context.foreground === false) return context
+    const candidates = [...this.entries.values()].filter(
+      (entry) => entry.state === "active" && entry.application?.captureTarget
+    )
+    const targets = await Promise.all(
+      candidates.map(async (entry) => {
+        const value = await this.lease(entry, () =>
+          entry.application.captureTarget(context, sessionId)
+        ).catch(() => null)
+        return [entry.id, value]
+      })
+    )
+    return { ...context, targets: Object.fromEntries(targets) }
   }
   async mutate(action, signal, idle = true) {
     check(
@@ -790,8 +2055,25 @@ export class PluginHost {
       this.changing = false
     }
   }
-  async configure(id, revision, enabled, configuration, signal) {
+  async configure(
+    id,
+    revision,
+    enabled,
+    configuration,
+    signal,
+    generation,
+    webGeneration
+  ) {
     await this.discover()
+    const assertBuild = () => {
+      if (generation !== undefined || webGeneration !== undefined)
+        this.checkBuildExpectation(
+          this.entries.get(id),
+          generation,
+          webGeneration
+        )
+    }
+    assertBuild()
     if (id.startsWith("legacy-")) {
       check(
         requestContext().source === "local",
@@ -834,19 +2116,29 @@ export class PluginHost {
     }
     await this.mutate(
       async (document) => {
+        assertBuild()
         if ((document.entries[id]?.revision || 0) !== revision)
           throw operationError(
             "plugin_revision_conflict",
             "插件配置已变化，请重新读取。",
             "reload"
           )
-        if (enabled && entry.sourceKind !== "bundled") {
+        if (
+          enabled &&
+          entry.sourceKind !== "bundled" &&
+          !entry.managed &&
+          !entry.backendBuild
+        ) {
           await this.resolveImport(entry)
           // 内容指纹随启用落库：下次加载据此核对来源是否变化。
           const record = document.imports.find((item) => item.id === id)
           if (record && entry.integrity) record.integrity = entry.integrity
         }
         await this.stop(entry)
+        if (entry.backendBuild?.standalone)
+          await this.workbench.selectRelease(
+            enabled ? entry.backendBuild.standalone : null
+          )
         document.entries[id] = {
           enabled,
           configuration,
@@ -864,6 +2156,8 @@ export class PluginHost {
       state: "disabled",
     })
     if (enabled) await this.start(entry)
+    else await this.staticServices.retire(entry.id)
+    this.notifyBuildChange()
     return this.descriptor(entry)
   }
   async add(source, signal) {
@@ -1133,6 +2427,7 @@ export class PluginHost {
     entry.runtime?.beginClose()
     entry.state = "stopping"
     entry.generation++
+    entry.webGeneration = ++this.webGeneration
     for (const controller of entry.operationCalls) controller.abort()
     for (const controller of entry.sharedCalls) controller.abort()
     this.sharedChanged()
@@ -1221,18 +2516,41 @@ export class PluginHost {
     return this.sharedToolGateway.executeSharedTool(name, input, options)
   }
 
-  async call(id, operation, payload, sessionId, generation, signal) {
+  async call(
+    id,
+    operation,
+    payload,
+    sessionId,
+    generation,
+    webGeneration,
+    signal
+  ) {
     await this.initialize()
     const entry = this.entries.get(id)
     check(entry?.state === "active", "请先启用插件。")
+    check(!entry.switching, "请等待插件构建切换完成。")
     check(
-      generation === undefined || generation === entry.generation,
+      (generation === undefined || generation === entry.generation) &&
+        (webGeneration === undefined || webGeneration === entry.webGeneration),
       "插件已重新激活，请重新读取。"
     )
     const application = entry.application
     const admittedGeneration = entry.generation
     const definition = application?.operations?.[operation]
-    check(definition, "插件未注册此操作。")
+    check(definition && definition.toolOnly !== true, "插件未注册此操作。")
+    if (
+      (entry.managed ||
+        entry.development ||
+        entry.publishedBuild ||
+        entry.publishedFrontendBuild) &&
+      definition.readOnly !== true &&
+      (generation === undefined || webGeneration === undefined)
+    )
+      throw operationError(
+        "plugin_web_generation_required",
+        "此页面版本过旧，请刷新后重新提交。",
+        "reload"
+      )
     const context = await this.context(sessionId, signal)
     check(
       context.source !== "remote" || definition.remote === true,
@@ -1245,7 +2563,7 @@ export class PluginHost {
     const { validatePluginValue } = await import("./plugin-helpers.mjs")
     signal?.throwIfAborted()
     const input = validatePluginValue(definition.input, JSON.parse(payload))
-    const current = () =>
+    const currentApplication = () =>
       this.entries.get(id) === entry &&
       entry.state === "active" &&
       entry.application === application &&
@@ -1264,7 +2582,12 @@ export class PluginHost {
     let result
     try {
       result = await this.lease(entry, () => {
-        check(current(), "插件实例已变化，请重新读取后操作。")
+        check(
+          currentApplication() &&
+            (webGeneration === undefined ||
+              entry.webGeneration === webGeneration),
+          "插件实例或页面已变化，请重新读取后操作。"
+        )
         operationSignal.throwIfAborted()
         return definition.execute(input, context, operationSignal)
       })
@@ -1274,7 +2597,7 @@ export class PluginHost {
     } finally {
       entry.operationCalls.delete(controller)
     }
-    if (!current()) throw stopped()
+    if (!currentApplication()) throw stopped()
     validatePluginValue(definition.output, result)
     // A 2MiB UTF-8 page can expand to 12MiB in JSON (control characters).
     // This bound includes that encoding; source-page limits remain unchanged.
@@ -1299,26 +2622,55 @@ export class PluginHost {
         )
       )
   }
+  nativeHook(entry) {
+    if (entry.manifest?.appRuntime !== "on-demand-process") return undefined
+    if (entry.id === "desktop-control")
+      return new URL("./plugins/desktop-control/pi-hooks.mjs", import.meta.url)
+    if (entry.id === "file-workbench")
+      return new URL("./plugins/file-workbench/pi-hooks.mjs", import.meta.url)
+  }
+
   async factories(cwd, scope) {
     await this.initialize()
     return [...this.entries.values()]
-      .filter((entry) => entry.state === "active" && entry.manifest.entries.pi)
+      .filter(
+        (entry) =>
+          entry.state === "active" &&
+          (entry.manifest.entries.pi ||
+            this.nativeHook(entry) ||
+            entry.manifest.piTools?.some((tool) => tool.pi !== false))
+      )
       .map((entry) => ({
         name: `moon-plugin-${entry.id}`,
         factory: async (pi) => {
           const generation = entry.generation
-          this.recordExecution(entry)
-          const module = await import(
-            pathToFileURL(
-              join(entry.packageRoot || entry.source, entry.manifest.entries.pi)
-            ).href
-          )
+          let module
+          let lastToolContext
+          const hook = this.nativeHook(entry)
+          if (hook) {
+            this.recordExecution(entry)
+            module = await import(hook.href)
+          } else if (entry.manifest.entries.pi) {
+            this.recordExecution(entry)
+            module = await import(
+              pathToFileURL(
+                join(
+                  entry.packageRoot || entry.source,
+                  entry.manifest.entries.pi
+                )
+              ).href
+            )
+          }
           const native = new Proxy(pi, {
             get: (target, key) =>
               key === "registerTool"
                 ? (definition) => {
                     entry.tools.set(definition.name, definition)
-                    const policy = module.toolPolicy?.(definition.name)
+                    const policy =
+                      module?.toolPolicy?.(definition.name) ||
+                      entry.manifest.piTools?.find(
+                        (tool) => tool.name === definition.name
+                      )
                     if (policy)
                       (entry.policies ??= new Map()).set(
                         definition.name,
@@ -1354,16 +2706,51 @@ export class PluginHost {
                   }
                 : Reflect.get(target, key),
           })
-          await module.default(native, {
+          const toolContext = () =>
+            this.context(
+              scope.sessionId,
+              undefined,
+              scope.clientContext?.() || requestContext()
+            )
+          for (const tool of entry.manifest.piTools || []) {
+            if (tool.pi === false) continue
+            const definition = entry.application.operations[tool.operation]
+            native.registerTool({
+              name: tool.name,
+              label: tool.label || tool.name,
+              description: tool.description,
+              parameters: definition.input,
+              async execute(
+                _callId,
+                input,
+                signal,
+                onUpdate,
+                _context,
+                identity
+              ) {
+                const { validatePluginValue } =
+                  await import("./plugin-helpers.mjs")
+                validatePluginValue(definition.input, input)
+                lastToolContext = { ...(await toolContext()), ...identity }
+                const result = await definition.execute(
+                  input,
+                  { ...lastToolContext, onUpdate },
+                  signal
+                )
+                return validatePluginValue(definition.output, result)
+              },
+            })
+          }
+          await module?.default(native, {
             application: entry.application,
             configuration: JSON.parse(entry.configuration),
             cwd,
-            context: () =>
-              this.context(
-                scope.sessionId,
-                undefined,
-                scope.clientContext?.() || requestContext()
-              ),
+            context: toolContext,
+            lastToolContext: () => lastToolContext,
+            currentApplication: () =>
+              entry.state === "active" && entry.generation === generation
+                ? entry.application
+                : undefined,
             scope,
           })
         },
@@ -1591,19 +2978,28 @@ export class PluginHost {
       source: value.source || entry?.manifest.name || "插件交付",
     }
   }
-  fingerprint() {
+  fingerprint(toolIds) {
+    const selected = Array.isArray(toolIds) ? new Set(toolIds) : null
     return JSON.stringify(
-      [...this.entries.values()].map((entry) => [
-        entry.id,
-        entry.generation,
-        entry.state,
-        entry.revision,
-        entry.manifest?.version,
-      ])
+      [...this.entries.values()]
+        .filter(
+          (entry) =>
+            entry.state === "active" &&
+            (entry.manifest?.entries.pi ||
+              this.nativeHook(entry) ||
+              entry.paths?.length ||
+              entry.manifest?.piTools?.some(
+                (tool) =>
+                  tool.pi !== false && (!selected || selected.has(tool.name))
+              ))
+        )
+        .map((entry) => [entry.id, entry.generation, entry.revision])
     )
   }
   async close({ strict = false } = {}) {
     this.closed = true
+    for (const dispose of this.buildWatchers.values()) dispose()
+    this.buildWatchers.clear()
     // 进行中的包任务先落定（有界）：避免关闭时 node_modules 处于半写状态。
     await Promise.allSettled(
       [...this.packageTasks.values()].map((task) =>
@@ -1613,7 +3009,13 @@ export class PluginHost {
     const results = await Promise.allSettled(
       [...this.entries.values()].reverse().map((entry) => this.stop(entry))
     )
-    results.push(...(await Promise.allSettled([this.workbench.close()])))
+    results.push(
+      ...(await Promise.allSettled([
+        this.workbench.close(),
+        this.cli.close(),
+        this.staticServices.retire(),
+      ]))
+    )
     const logging = await Promise.allSettled([this.logs.close()])
     results.push(...logging)
     if (strict && results.some((result) => result.status === "rejected"))

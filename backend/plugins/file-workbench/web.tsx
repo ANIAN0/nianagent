@@ -29,7 +29,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Skeleton } from "@/components/ui/skeleton"
 import { notifyToast } from "@/components/ui/notification-toast"
 import { Field, FieldLabel } from "@/components/ui/field"
-import { SourceViewer } from "./source-viewer"
+import type { SourceViewer as SourceEditor } from "./source-viewer"
 import { ChangesViewer } from "./changes-viewer"
 import {
   FileWorkbenchServiceContext,
@@ -890,6 +890,42 @@ export function ImageBody({
           />
         </div>
       )}
+    </div>
+  )
+}
+function SourceViewer(props: React.ComponentProps<typeof SourceEditor>) {
+  const [Editor, setEditor] = useState<typeof SourceEditor>()
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    let active = true
+    void import("./source-viewer").then(
+      ({ SourceViewer }) => {
+        if (active) setEditor(() => SourceViewer)
+      },
+      () => {
+        if (active) setFailed(true)
+      }
+    )
+    return () => {
+      active = false
+    }
+  }, [attempt])
+  if (Editor) return <Editor {...props} />
+  if (!failed) return <p role="status">正在加载源码查看器…</p>
+  return (
+    <div className="file-body-toolbar">
+      <span role="alert">源码查看器加载失败。</span>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          setFailed(false)
+          setAttempt((value) => value + 1)
+        }}
+      >
+        重试
+      </Button>
     </div>
   )
 }

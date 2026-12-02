@@ -62,6 +62,11 @@ import {
   type PluginWebModule,
 } from "./plugin-web"
 import { pluginsChanged } from "./plugin-service"
+import {
+  PluginBuildDialog,
+  pluginBuildInput,
+  type PluginBuildManagement,
+} from "./plugin-build-controls"
 
 import { PluginDetail } from "./plugin-detail"
 import {
@@ -85,6 +90,7 @@ export type PluginManagementService = {
   packageStatus: (id: string) => Promise<PluginPackageTask>
   packageCancel: (id: string) => Promise<PluginPackageTask>
   recover: () => Promise<unknown>
+  builds?: PluginBuildManagement
 }
 const managementService: PluginManagementService = {
   list: (signal) => rpcCall("pluginList", {}, signal),
@@ -94,6 +100,12 @@ const managementService: PluginManagementService = {
   packageStatus: (id) => rpcCall("pluginPackageStatus", { id }),
   packageCancel: (id) => rpcCall("pluginPackageCancel", { id }),
   recover: () => rpcCall("pluginRecover", {}),
+  builds: {
+    catalog: (directory) => rpcCall("pluginDevelopmentCatalog", { directory }),
+    pick: () => rpcCall("pluginPickBuildDirectory", {}),
+    change: (input) => rpcCall("pluginChangeBuild", input),
+    install: (directory) => rpcCall("pluginInstallBuild", { directory }),
+  },
 }
 /** 状态筛选与 descriptor.state/installed 的映射；与列表状态点共用语义。 */
 type StatusFilter = "all" | "enabled" | "issue" | "pending"
@@ -187,7 +199,12 @@ function BundledBusinessPage({
     (page) => !pageId || page.id === pageId
   )?.component
   return Page ? (
-    <Page pluginId={plugin.id} openPlugin={openPlugin} />
+    <div
+      data-moon-plugin-root={plugin.webPluginId || plugin.id}
+      className="contents"
+    >
+      <Page pluginId={plugin.id} openPlugin={openPlugin} />
+    </div>
   ) : (
     <p role="alert">插件未提供此页面。</p>
   )
@@ -202,7 +219,7 @@ function renderBusinessPage(
   const Page = module?.pages?.find(
     (page) => !pageId || page.id === pageId
   )?.component
-  if (plugin.sourceKind === "bundled") {
+  if (plugin.sourceKind === "bundled" && !plugin.webEntry) {
     return (
       <BundledBusinessPage
         key={plugin.id}
@@ -214,7 +231,12 @@ function renderBusinessPage(
     )
   }
   return Page ? (
-    <Page pluginId={plugin.id} openPlugin={openPlugin} />
+    <div
+      data-moon-plugin-root={plugin.webPluginId || plugin.id}
+      className="contents"
+    >
+      <Page pluginId={plugin.id} openPlugin={openPlugin} />
+    </div>
   ) : (
     <p role="status">插件页面尚未加载，请返回后重新读取。</p>
   )
@@ -245,6 +267,10 @@ export function PluginWorkbench({
   const [selectedId, setSelectedId] = useState("")
   const [source, setSource] = useState("")
   const [importOpen, setImportOpen] = useState(false)
+  const [buildDialog, setBuildDialog] = useState<{
+    mode: "develop" | "install"
+    target?: PluginDescriptor
+  }>()
   const [removeTarget, setRemoveTarget] = useState<PluginDescriptor | null>(
     null
   )
@@ -455,6 +481,26 @@ export function PluginWorkbench({
                 <h1 className="leading-none">插件</h1>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                {service.builds && (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => setBuildDialog({ mode: "develop" })}
+                    >
+                      关联开发目录
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => setBuildDialog({ mode: "install" })}
+                    >
+                      安装产物
+                    </Button>
+                  </>
+                )}
                 {updatable.length > 0 && (
                   <Button
                     type="button"
@@ -659,11 +705,23 @@ export function PluginWorkbench({
               onPackage={runPackage}
               onCancelTask={cancelTask}
               onRemoveRequest={setRemoveTarget}
-              webError={
-                registry.entries.find(
-                  (entry) => entry.descriptor.id === selected.id
-                )?.error
+              onAttachBuild={
+                service.builds &&
+                (() => setBuildDialog({ mode: "develop", target: selected }))
               }
+              onChangeBuild={
+                service.builds &&
+                ((action) =>
+                  void run(() =>
+                    service.builds!.change(pluginBuildInput(selected, action))
+                  ))
+              }
+              webError={(() => {
+                const entry = registry.entries.find(
+                  (item) => item.descriptor.id === selected.id
+                )
+                return entry?.error || entry?.runtimeError
+              })()}
               renderPage={(plugin, pageId) =>
                 renderPage(plugin, pageId, (id) => setSelectedId(id))
               }
@@ -861,6 +919,19 @@ export function PluginWorkbench({
             </div>
           </DialogContent>
         </Dialog>
+        {buildDialog && service.builds && (
+          <PluginBuildDialog
+            {...buildDialog}
+            plugins={plugins}
+            service={service.builds}
+            onClose={() => setBuildDialog(undefined)}
+            onApplied={(plugin) => {
+              setBuildDialog(undefined)
+              setSelectedId(plugin.id)
+              pluginsChanged()
+            }}
+          />
+        )}
       </div>
     </div>
   )

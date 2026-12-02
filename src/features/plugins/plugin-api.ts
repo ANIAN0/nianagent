@@ -1,13 +1,16 @@
 import type * as React from "react"
 import type { ComponentType } from "react"
-import type { Button } from "@/components/ui/button"
-import type { Input } from "@/components/ui/input"
-import type { Field, FieldLabel, FieldDescription } from "@/components/ui/field"
-import type { Badge } from "@/components/ui/badge"
+import type { notifyToast } from "@/components/ui/notification-toast"
 import type {
   MaterialReference,
   ExtensionPresentation,
+  PluginDescriptor,
+  ConversationChatTool,
+  PluginRuntimeSnapshot,
 } from "@/contracts/rpc.generated"
+
+import type { InstalledEditor } from "@/contracts/desktop.generated"
+import type { pluginWebUi } from "./plugin-web-ui"
 
 /** Moon Web API 1. Only plugin-owned context crosses the public boundary. */
 export type PluginContext = {
@@ -62,17 +65,50 @@ export type PluginWebModule = {
   connectSession?: (context: PluginContext) => void | (() => void)
   dispose?: () => void
 }
+type PluginWebConfiguration = Pick<
+  PluginDescriptor,
+  "revision" | "enabled" | "configuration"
+>
+
 export type PluginWebSDK = {
   apiVersion: 1
   pluginId: string
   React: typeof React
-  ui: {
-    Button: typeof Button
-    Input: typeof Input
-    Field: typeof Field
-    FieldLabel: typeof FieldLabel
-    FieldDescription: typeof FieldDescription
-    Badge: typeof Badge
+  /** Use as the container for React/Radix portals. */
+  portalContainer: HTMLElement
+  ui: typeof pluginWebUi
+  host: {
+    isRemote: boolean
+    isDesktop: boolean
+    readConfiguration(
+      signal?: AbortSignal
+    ): Promise<PluginWebConfiguration | undefined>
+    configure(
+      configuration: PluginWebConfiguration,
+      signal?: AbortSignal
+    ): Promise<PluginWebConfiguration>
+    onConfigurationChange(listener: () => void): () => void
+    storage: {
+      getItem(key: string): string | null
+      setItem(key: string, value: string): void
+    }
+    runtimeSnapshot?: (signal?: AbortSignal) => Promise<PluginRuntimeSnapshot>
+    files?: {
+      tools(
+        sessionId: string,
+        signal: AbortSignal
+      ): Promise<ConversationChatTool[]>
+      desktop?: {
+        editors(): Promise<InstalledEditor[]>
+        chooseEditor(): Promise<string | null>
+        exportFile(path: string, name: string): Promise<string | null>
+        open(path: string, program: string | null): Promise<void>
+      }
+    }
+
+    openLocalUrl(url: string): Promise<void>
+    notify: typeof notifyToast
+    refresh(): void
   }
   call: <T>(
     operation: string,

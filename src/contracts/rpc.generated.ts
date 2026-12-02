@@ -5,20 +5,20 @@ export const transportRecoveryByOperation = {
   pluginList: "reload",
   pluginConfigure: "check",
   pluginCall: "none",
+  pluginDevelopmentCatalog: "reload",
+  pluginPickBuildDirectory: "reload",
+  pluginChangeBuild: "check",
+  pluginInstallBuild: "check",
+  pluginRunCli: "none",
+  pluginCliStatus: "reload",
+  pluginOpenStatic: "reload",
+  pluginWorkbenchRecovery: "check",
+  pluginWorkbenchDevelopment: "check",
   pluginImport: "check",
   pluginPackage: "check",
   pluginPackageStatus: "reload",
   pluginPackageCancel: "check",
   pluginRecover: "check",
-  list: "reload",
-  revealKey: "reload",
-  providers: "reload",
-  discover: "reload",
-  check: "none",
-  sessionCatalog: "reload",
-  sessionRead: "reload",
-  sessionApply: "check",
-  save: "check",
   scheduleList: "reload",
   scheduleRead: "reload",
   schedulePreview: "reload",
@@ -29,6 +29,15 @@ export const transportRecoveryByOperation = {
   scheduleRuns: "reload",
   scheduleRemove: "check",
   scheduleReceiptRead: "reload",
+  list: "reload",
+  revealKey: "reload",
+  providers: "reload",
+  discover: "reload",
+  check: "none",
+  sessionCatalog: "reload",
+  sessionRead: "reload",
+  sessionApply: "check",
+  save: "check",
   remove: "check",
   authStart: "check",
   authPoll: "reload",
@@ -188,6 +197,26 @@ export type RuntimeTaskSummary = {
   /** 完成时间 */
   finishedAt?: string
 }
+export type WorkbenchRecovery = {
+  /** 受信清单声明的稳定标识 */
+  transactionId: string
+  /** 受信清单声明的稳定标识 */
+  targetBuildId: string
+  /** 恢复进度 */
+  phase: "backing-up" | "ready" | "migrating" | "validating" | "restoring"
+  /**  */
+  actualVersion?: number
+  /**  */
+  canRestore: boolean
+  /**  */
+  readable: boolean
+  /** 受控恢复说明 */
+  reason: string
+}
+export type WorkbenchRecoveryState = {
+  /**  */
+  pending: WorkbenchRecovery | null
+}
 export type RuntimeSharedServiceSummary = {
   /** 服务名 */
   name: string
@@ -205,6 +234,14 @@ export type RuntimeSharedServiceSummary = {
   errorCategory: RuntimeErrorCategory
   /** 状态 */
   statusLabel: string
+  /** 受信清单声明的稳定标识 */
+  buildId?: string
+  /**  */
+  protocol?: number
+  /** 受信清单声明的稳定标识 */
+  developmentId?: string
+  /**  */
+  recovery?: WorkbenchRecovery
 }
 export type PluginRuntimeSnapshot = {
   /** 采集时间 */
@@ -231,6 +268,8 @@ export type PluginContribution = {
 export type PluginDescriptor = {
   /** 受信清单声明的稳定标识 */
   id: string
+  /** 受信清单声明的稳定标识 */
+  stableId?: string
   /** 名称 */
   name: string
   /** 用途 */
@@ -249,6 +288,30 @@ export type PluginDescriptor = {
   revision: number
   /**  */
   generation: number
+  /**  */
+  webGeneration?: number
+  /** 关联的本地开发目录 */
+  development?: string
+  /**  */
+  safeMode?: boolean
+  /** 实际前端构建 */
+  buildId?: string
+  /** 实际后端构建 */
+  backendBuildId?: string
+  /** 已安装来源构建 */
+  installedBuildId?: string
+  /** 上一已安装构建 */
+  previousBuildId?: string
+  /** 等待应用的构建 */
+  candidateBuildId?: string
+  /** 等待安全切换的原因 */
+  waitingBuild?: string
+  /** 本地构建诊断 */
+  buildError?: string
+  /**  */
+  restartRequired?: boolean
+  /** 实际数据目录 */
+  dataDirectory?: string
   /** 应用激活状态 */
   state: "disabled" | "loading" | "active" | "stopping" | "failed"
   /** 插件业务连接状态 */
@@ -267,6 +330,14 @@ export type PluginDescriptor = {
   tools: SessionTool[]
   /** 预构建单文件ES模块，相对插件包根目录 */
   webEntry?: string
+  /** 独立前端样式 */
+  webStyle?: string
+  /** 受信清单声明的稳定标识 */
+  webPluginId?: string
+  /**  */
+  cliCommands?: string[]
+  /**  */
+  staticService?: boolean
   /**  */
   webApiVersion?: 1
   /**  */
@@ -286,6 +357,42 @@ export type PluginResource = {
   data: string
   /** 资源MIME */
   mime: string
+}
+export type PluginDevelopmentPackage = {
+  /** 受信清单声明的稳定标识 */
+  id: string
+  /** 包名称 */
+  name: string
+  /** 包目录 */
+  directory: string
+}
+export type PluginStaticLocation = {
+  /** 版本专属回环地址 */
+  url: string
+  /** 受信清单声明的稳定标识 */
+  buildId: string
+}
+export type PluginCliReceipt = {
+  /** 受信清单声明的稳定标识 */
+  callId: string
+  /** 受信清单声明的稳定标识 */
+  pluginId: string
+  /** 受信清单声明的稳定标识 */
+  command: string
+  /** 受信清单声明的稳定标识 */
+  buildId: string
+  /** 执行终态 */
+  outcome: "running" | "completed" | "failed" | "cancelled" | "unknown"
+  /**  */
+  code?: number
+  /** 标准输出 */
+  stdout?: string
+  /** 错误输出 */
+  stderr?: string
+  /**  */
+  durationMs?: number
+  /** 异常或结果核对说明 */
+  message?: string
 }
 export type PluginPackageTask = {
   /** 包任务阶段 */
@@ -1353,113 +1460,6 @@ export type McpServer = {
   /**  */
   runtime?: McpRuntimeState
 }
-export type InstructionScope = "all" | "directory" | "none"
-export type SessionTool = {
-  /** Pi 注册工具名 */
-  id: string
-  /** 工具名称 */
-  name: string
-  /** Pi 工具描述 */
-  description: string
-  /** 工具来源 */
-  group: string
-  /** 工具完整说明 */
-  detail: string
-  /** 注册且本机依赖已找到；具体文件权限在执行时判断 */
-  available: boolean
-  /** 依赖缺失原因；可用时为空 */
-  unavailableReason: string
-}
-export type SessionInstruction = {
-  /** 实际指令文件绝对路径 */
-  path: string
-  /** Moon 个人指令或工作目录链指令 */
-  source: "global" | "directory"
-  /** 本次实际加载的指令内容 */
-  content: string
-}
-export type SessionConfiguration = {
-  /** 会话稳定标识 */
-  sessionId: string
-  /** 会话工作目录 */
-  cwd: string
-  /** 配置乐观并发版本 */
-  revision: number
-  /** 保存的工具选择 */
-  toolIds: string[]
-  /** 从真实 Pi 会话读回的生效集合 */
-  effectiveToolIds: string[]
-  /** 只读；保存但未知或本机依赖失效的工具，可取消后重新应用 */
-  unavailableToolIds: string[]
-  /**  */
-  instructionScope: InstructionScope
-  /** 已提交的有效指令快照 */
-  instructions: SessionInstruction[]
-}
-export type SessionCatalog = {
-  /** 解析后的真实工作目录 */
-  cwd: string
-  /** 本宿主实际注册的 Pi 内置工具 */
-  tools: SessionTool[]
-  /** 当前目录发现的所有指令；应用按范围选择 */
-  instructions: SessionInstruction[]
-  /**  */
-  defaults: {
-    /** 默认活动集 */
-    toolIds: string[]
-    /**  */
-    instructionScope: InstructionScope
-  }
-}
-export type DirectoryProtocol = "openai-completions" | "anthropic-messages"
-export type ModelApi = string
-export type ThinkingLevelMap = {
-  /** null 表示不支持；缺省遵从 Pi 默认映射。 */
-  off?: string | null
-  /** null 表示不支持；缺省遵从 Pi 默认映射。 */
-  minimal?: string | null
-  /** null 表示不支持；缺省遵从 Pi 默认映射。 */
-  low?: string | null
-  /** null 表示不支持；缺省遵从 Pi 默认映射。 */
-  medium?: string | null
-  /** null 表示不支持；缺省遵从 Pi 默认映射。 */
-  high?: string | null
-  /** null 表示不支持；缺省遵从 Pi 默认映射。 */
-  xhigh?: string | null
-  /** null 表示不支持；缺省遵从 Pi 默认映射。 */
-  max?: string | null
-}
-export type ModelDefinition = {
-  /** 服务实际返回的模型 ID，调用时原样使用。 */
-  id: string
-  /** 模型显示名称。 */
-  name: string
-  /**  */
-  api: ModelApi
-  /** 是否支持思考；未匹配时缺省，保存 API 模型前必须补全。 */
-  reasoning?: boolean
-  /**  */
-  thinkingLevelMap?: ThinkingLevelMap
-  /** 仅适用于 Chat Completions；不覆盖未设置模型的 Pi 默认行为。 */
-  compat?: {
-    /** Pi Chat Completions 原生兼容参数；false 使用 system，true 允许思考模型使用 developer，缺省沿 Pi 自动判断。 */
-    supportsDeveloperRole?: boolean
-  }
-  /** 只读；由 Pi 依据模型能力计算，不支持思考时为空。 */
-  supportedThinkingLevels?: (
-    | "off"
-    | "minimal"
-    | "low"
-    | "medium"
-    | "high"
-    | "xhigh"
-    | "max"
-  )[]
-  /** 支持的输入模态。 */
-  input: ("text" | "image")[]
-  /** 上下文 token 上限，保存 API 模型前必填。 */
-  contextWindow?: number
-  /** 输出 token 上限，不能超过上下文；保存 API 模型前必填。 */
 export type ScheduleTiming =
   | {
       /**  */
@@ -1684,6 +1684,113 @@ export type ScheduleReceipt =
             removed: boolean
           }
     }
+export type InstructionScope = "all" | "directory" | "none"
+export type SessionTool = {
+  /** Pi 注册工具名 */
+  id: string
+  /** 工具名称 */
+  name: string
+  /** Pi 工具描述 */
+  description: string
+  /** 工具来源 */
+  group: string
+  /** 工具完整说明 */
+  detail: string
+  /** 注册且本机依赖已找到；具体文件权限在执行时判断 */
+  available: boolean
+  /** 依赖缺失原因；可用时为空 */
+  unavailableReason: string
+}
+export type SessionInstruction = {
+  /** 实际指令文件绝对路径 */
+  path: string
+  /** Moon 个人指令或工作目录链指令 */
+  source: "global" | "directory"
+  /** 本次实际加载的指令内容 */
+  content: string
+}
+export type SessionConfiguration = {
+  /** 会话稳定标识 */
+  sessionId: string
+  /** 会话工作目录 */
+  cwd: string
+  /** 配置乐观并发版本 */
+  revision: number
+  /** 保存的工具选择 */
+  toolIds: string[]
+  /** 从真实 Pi 会话读回的生效集合 */
+  effectiveToolIds: string[]
+  /** 只读；保存但未知或本机依赖失效的工具，可取消后重新应用 */
+  unavailableToolIds: string[]
+  /**  */
+  instructionScope: InstructionScope
+  /** 已提交的有效指令快照 */
+  instructions: SessionInstruction[]
+}
+export type SessionCatalog = {
+  /** 解析后的真实工作目录 */
+  cwd: string
+  /** 本宿主实际注册的 Pi 内置工具 */
+  tools: SessionTool[]
+  /** 当前目录发现的所有指令；应用按范围选择 */
+  instructions: SessionInstruction[]
+  /**  */
+  defaults: {
+    /** 默认活动集 */
+    toolIds: string[]
+    /**  */
+    instructionScope: InstructionScope
+  }
+}
+export type DirectoryProtocol = "openai-completions" | "anthropic-messages"
+export type ModelApi = string
+export type ThinkingLevelMap = {
+  /** null 表示不支持；缺省遵从 Pi 默认映射。 */
+  off?: string | null
+  /** null 表示不支持；缺省遵从 Pi 默认映射。 */
+  minimal?: string | null
+  /** null 表示不支持；缺省遵从 Pi 默认映射。 */
+  low?: string | null
+  /** null 表示不支持；缺省遵从 Pi 默认映射。 */
+  medium?: string | null
+  /** null 表示不支持；缺省遵从 Pi 默认映射。 */
+  high?: string | null
+  /** null 表示不支持；缺省遵从 Pi 默认映射。 */
+  xhigh?: string | null
+  /** null 表示不支持；缺省遵从 Pi 默认映射。 */
+  max?: string | null
+}
+export type ModelDefinition = {
+  /** 服务实际返回的模型 ID，调用时原样使用。 */
+  id: string
+  /** 模型显示名称。 */
+  name: string
+  /**  */
+  api: ModelApi
+  /** 是否支持思考；未匹配时缺省，保存 API 模型前必须补全。 */
+  reasoning?: boolean
+  /**  */
+  thinkingLevelMap?: ThinkingLevelMap
+  /** 仅适用于 Chat Completions；不覆盖未设置模型的 Pi 默认行为。 */
+  compat?: {
+    /** Pi Chat Completions 原生兼容参数；false 使用 system，true 允许思考模型使用 developer，缺省沿 Pi 自动判断。 */
+    supportsDeveloperRole?: boolean
+  }
+  /** 只读；由 Pi 依据模型能力计算，不支持思考时为空。 */
+  supportedThinkingLevels?: (
+    | "off"
+    | "minimal"
+    | "low"
+    | "medium"
+    | "high"
+    | "xhigh"
+    | "max"
+  )[]
+  /** 支持的输入模态。 */
+  input: ("text" | "image")[]
+  /** 上下文 token 上限，保存 API 模型前必填。 */
+  contextWindow?: number
+  /** 输出 token 上限，不能超过上下文；保存 API 模型前必填。 */
   maxTokens?: number
   /**  */
   metadata?: {
@@ -1810,7 +1917,9 @@ export type RpcRequests = {
     /** 插件包内相对资源路径 */
     path: string
     /**  */
-    generation: number
+    generation?: number
+    /**  */
+    webGeneration?: number
   }
   pluginList: Record<string, never>
   pluginConfigure: {
@@ -1822,6 +1931,10 @@ export type RpcRequests = {
     enabled: boolean
     /** 按所属插件原生操作schema验证的JSON对象；编码后最多16MiB，文件源字节限制独立 */
     configuration: string
+    /**  */
+    generation?: number
+    /**  */
+    webGeneration?: number
   }
   pluginCall: {
     /** 受信清单声明的稳定标识 */
@@ -1834,6 +1947,73 @@ export type RpcRequests = {
     sessionId?: string
     /**  */
     generation?: number
+    /**  */
+    webGeneration?: number
+  }
+  pluginDevelopmentCatalog: {
+    /** 本地开发包或多包仓库的绝对路径 */
+    directory: string
+  }
+  pluginPickBuildDirectory: Record<string, never>
+  pluginChangeBuild: {
+    /** 关联、解除、重新加载、回滚或取消等待 */
+    action: "attach" | "detach" | "reload" | "rollback" | "cancel"
+    /** 受信清单声明的稳定标识 */
+    id: string
+    /**  */
+    generation: number
+    /**  */
+    webGeneration: number
+    /** 开发包绝对路径 */
+    directory?: string
+    /** 可选的独立开发数据目录 */
+    dataDirectory?: string
+  }
+  pluginInstallBuild: {
+    /** 完整的插件产物绝对目录 */
+    directory: string
+  }
+  pluginRunCli: {
+    /** 受信清单声明的稳定标识 */
+    id: string
+    /** 受信清单声明的稳定标识 */
+    command: string
+    /**  */
+    args: string[]
+    /** 受信清单声明的稳定标识 */
+    callId: string
+    /**  */
+    generation: number
+    /**  */
+    webGeneration: number
+  }
+  pluginCliStatus: {
+    /** 受信清单声明的稳定标识 */
+    callId: string
+  }
+  pluginOpenStatic: {
+    /** 受信清单声明的稳定标识 */
+    id: string
+    /**  */
+    generation: number
+    /**  */
+    webGeneration: number
+  }
+  pluginWorkbenchRecovery: {
+    /** 读取状态、恢复备份或重试候选 */
+    action: "status" | "restore" | "resume"
+    /** 受信清单声明的稳定标识 */
+    transactionId?: string
+  }
+  pluginWorkbenchDevelopment: {
+    /** 连接或断开开发者自启的 Next 服务 */
+    action: "connect" | "disconnect"
+    /**  */
+    port?: number
+    /** 受信清单声明的稳定标识 */
+    identity?: string
+    /** 仅本机传输的开发服务凭据 */
+    token?: string
   }
   pluginImport: {
     /** 本地绝对路径、npm:包名或Git来源 */
@@ -2190,181 +2370,6 @@ export type RpcRequests = {
     /** 稳定操作或会话标识 */
     operationId: string
   }
-  sessionCatalog: {
-    /**  */
-    cwd: string
-    /** 可选正式会话标识，用于读取同工作目录内已登记的动态工具 */
-    sessionId?: string
-  }
-  sessionRead: {
-    /**  */
-    sessionId: string
-  }
-  sessionApply: {
-    /**  */
-    sessionId: string
-    /**  */
-    cwd: string
-    /**  */
-    toolIds: string[]
-    /**  */
-    instructionScope: InstructionScope
-    /**  */
-    revision?: number
-  }
-  list: Record<string, never>
-  revealKey: {
-    /**  */
-    id: string
-    /**  */
-    revision: number
-  }
-  providers: Record<string, never>
-  save: {
-    /**  */
-    connection: ModelConnection
-    /** 客户端冻结的原写入身份；同标识不重复执行，结果未知只读原回执 */
-    operationRequestId?: string
-  }
-  remove: {
-    /**  */
-    id: string
-    /**  */
-    revision: number
-    /** 客户端冻结的原写入身份；同标识不重复执行，结果未知只读原回执 */
-    operationRequestId?: string
-  }
-  discover: {
-    /**  */
-    connection: ModelConnection
-  }
-  check: {
-    /**  */
-    connection: ModelConnection
-    /**  */
-    model: ModelDefinition
-  }
-  authStart: {
-    /**  */
-    connection: ModelConnection
-    /** 客户端冻结的原写入身份；同标识不重复执行，结果未知只读原回执 */
-    operationRequestId?: string
-  }
-  authPoll: {
-    /**  */
-    id: string
-  }
-  authReply: {
-    /**  */
-    id: string
-    /**  */
-    promptId: string
-    /**  */
-    value: string
-  }
-  authCancel: {
-    /**  */
-    id: string
-  }
-  logout: {
-    /**  */
-    id: string
-  }
-}
-export type RpcResults = {
-  bootStatus: BrowserBootStatus
-  telemetryReportPerf: FrontendPerfReportResult
-  pluginRuntimeSnapshot: PluginRuntimeSnapshot
-  pluginResource: PluginResource
-  pluginList: PluginDescriptor[]
-  pluginConfigure: PluginDescriptor
-  pluginCall: PluginResponse
-  pluginImport: PluginDescriptor
-  pluginPackage: PluginPackageTask
-  pluginPackageStatus: PluginPackageTask
-  pluginPackageCancel: PluginPackageTask
-  pluginRecover: PluginDescriptor[]
-  extensionList: ExtensionDescriptor[]
-  extensionConfigure: ExtensionDescriptor
-  writeReceiptRead: WriteReceipt
-  conversationQueueItemRead: ConversationQueueItemReceipt | null
-  conversationQueueEdit: ConversationSnapshot
-  conversationQueueRemove: ConversationSnapshot
-  conversationQueueMode: ConversationSnapshot
-  conversationQueueDeliver: ConversationSnapshot
-  conversationQueueReceiptRead: ConversationQueueOperationReceipt
-  materialChoose: MaterialReference[]
-  materialPrepare: MaterialReference[]
-  materialUpload: MaterialReference
-  materialCatalog: MaterialCatalog
-  materialPreview: MaterialPreview
-  materialRestore: MaterialReference[]
-  mcpList: McpServer[]
-  mcpSave: McpServer
-  mcpRemove: null
-  mcpTest: McpTestResult
-  workspaceList: WorkspaceList
-  workspaceAdd: WorkspaceRecord
-  workspaceSelect: WorkspaceRecord
-  workspaceGet: WorkspaceRecord | null
-  workspaceChoose: WorkspaceRecord | null
-  conversationList: ConversationSummary[]
-  conversationInfo: ConversationSummary | null
-  conversationMarkRead: ConversationSummary
-  conversationRename: ConversationSummary
-  conversationSetPinned: ConversationSummary
-  conversationSetArchived: ConversationSummary
-  conversationReceiptRead: ConversationRequestReceipt
-  conversationSend: ConversationSnapshot
-  conversationRead: ConversationSnapshot
-  conversationStop: ConversationSnapshot
-  conversationSearch: {
-    /**  */
-    items: {
-      /** 稳定的业务会话/请求标识 */
-      conversationId: string
-      /** 首个命中的上下文片段，两端截断以 … 标记 */
-      snippet: string
-    }[]
-    /** 是否还有未返回的命中会话 */
-    hasMore: boolean
-  }
-  conversationRetry: ConversationSnapshot
-  conversationFollow: ConversationFrame
-  conversationPermissionRead: ConversationPermission
-  conversationPermissionSet: ConversationPermission
-  conversationApprovalReply: null
-  conversationCommandRun: ConversationCommandReceipt
-  conversationCommandRead: ConversationCommandReceipt
-  conversationFork: ConversationControlOperation
-  conversationCompact: ConversationControlOperation
-  conversationControlRead: ConversationControlOperation | null
-  conversationCompactCancel: ConversationControlOperation
-  sessionCatalog: SessionCatalog
-  sessionRead: SessionConfiguration | null
-  sessionApply: SessionConfiguration
-  list: ModelConnection[]
-  revealKey: {
-    /**  */
-    apiKey: string
-  }
-  providers: {
-    /**  */
-    id: string
-    /**  */
-    name: string
-  }[]
-  save: ModelConnection
-  remove: null
-  discover: ModelDefinition[]
-  check: null
-  authStart: AuthState
-  authPoll: AuthState
-  authReply: AuthState
-  authCancel: null
-  logout: ModelConnection
-}
-export type ModelOperation = keyof RpcRequests
   scheduleList: {
     /**  */
     state?: "active" | "paused" | "ended"
@@ -2463,6 +2468,165 @@ export type ModelOperation = keyof RpcRequests
     /**  */
     requestId: string
   }
+  sessionCatalog: {
+    /**  */
+    cwd: string
+    /** 可选正式会话标识，用于读取同工作目录内已登记的动态工具 */
+    sessionId?: string
+  }
+  sessionRead: {
+    /**  */
+    sessionId: string
+  }
+  sessionApply: {
+    /**  */
+    sessionId: string
+    /**  */
+    cwd: string
+    /**  */
+    toolIds: string[]
+    /**  */
+    instructionScope: InstructionScope
+    /**  */
+    revision?: number
+  }
+  list: Record<string, never>
+  revealKey: {
+    /**  */
+    id: string
+    /**  */
+    revision: number
+  }
+  providers: Record<string, never>
+  save: {
+    /**  */
+    connection: ModelConnection
+    /** 客户端冻结的原写入身份；同标识不重复执行，结果未知只读原回执 */
+    operationRequestId?: string
+  }
+  remove: {
+    /**  */
+    id: string
+    /**  */
+    revision: number
+    /** 客户端冻结的原写入身份；同标识不重复执行，结果未知只读原回执 */
+    operationRequestId?: string
+  }
+  discover: {
+    /**  */
+    connection: ModelConnection
+  }
+  check: {
+    /**  */
+    connection: ModelConnection
+    /**  */
+    model: ModelDefinition
+  }
+  authStart: {
+    /**  */
+    connection: ModelConnection
+    /** 客户端冻结的原写入身份；同标识不重复执行，结果未知只读原回执 */
+    operationRequestId?: string
+  }
+  authPoll: {
+    /**  */
+    id: string
+  }
+  authReply: {
+    /**  */
+    id: string
+    /**  */
+    promptId: string
+    /**  */
+    value: string
+  }
+  authCancel: {
+    /**  */
+    id: string
+  }
+  logout: {
+    /**  */
+    id: string
+  }
+}
+export type RpcResults = {
+  bootStatus: BrowserBootStatus
+  telemetryReportPerf: FrontendPerfReportResult
+  pluginRuntimeSnapshot: PluginRuntimeSnapshot
+  pluginResource: PluginResource
+  pluginList: PluginDescriptor[]
+  pluginConfigure: PluginDescriptor
+  pluginCall: PluginResponse
+  pluginDevelopmentCatalog: PluginDevelopmentPackage[]
+  pluginPickBuildDirectory: string | null
+  pluginChangeBuild: PluginDescriptor
+  pluginInstallBuild: PluginDescriptor
+  pluginRunCli: PluginCliReceipt
+  pluginCliStatus: PluginCliReceipt
+  pluginOpenStatic: PluginStaticLocation
+  pluginWorkbenchRecovery: WorkbenchRecoveryState
+  pluginWorkbenchDevelopment: RuntimeSharedServiceSummary[]
+  pluginImport: PluginDescriptor
+  pluginPackage: PluginPackageTask
+  pluginPackageStatus: PluginPackageTask
+  pluginPackageCancel: PluginPackageTask
+  pluginRecover: PluginDescriptor[]
+  extensionList: ExtensionDescriptor[]
+  extensionConfigure: ExtensionDescriptor
+  writeReceiptRead: WriteReceipt
+  conversationQueueItemRead: ConversationQueueItemReceipt | null
+  conversationQueueEdit: ConversationSnapshot
+  conversationQueueRemove: ConversationSnapshot
+  conversationQueueMode: ConversationSnapshot
+  conversationQueueDeliver: ConversationSnapshot
+  conversationQueueReceiptRead: ConversationQueueOperationReceipt
+  materialChoose: MaterialReference[]
+  materialPrepare: MaterialReference[]
+  materialUpload: MaterialReference
+  materialCatalog: MaterialCatalog
+  materialPreview: MaterialPreview
+  materialRestore: MaterialReference[]
+  mcpList: McpServer[]
+  mcpSave: McpServer
+  mcpRemove: null
+  mcpTest: McpTestResult
+  workspaceList: WorkspaceList
+  workspaceAdd: WorkspaceRecord
+  workspaceSelect: WorkspaceRecord
+  workspaceGet: WorkspaceRecord | null
+  workspaceChoose: WorkspaceRecord | null
+  conversationList: ConversationSummary[]
+  conversationInfo: ConversationSummary | null
+  conversationMarkRead: ConversationSummary
+  conversationRename: ConversationSummary
+  conversationSetPinned: ConversationSummary
+  conversationSetArchived: ConversationSummary
+  conversationReceiptRead: ConversationRequestReceipt
+  conversationSend: ConversationSnapshot
+  conversationRead: ConversationSnapshot
+  conversationStop: ConversationSnapshot
+  conversationSearch: {
+    /**  */
+    items: {
+      /** 稳定的业务会话/请求标识 */
+      conversationId: string
+      /** 首个命中的上下文片段，两端截断以 … 标记 */
+      snippet: string
+    }[]
+    /** 是否还有未返回的命中会话 */
+    hasMore: boolean
+  }
+  conversationRetry: ConversationSnapshot
+  conversationFollow: ConversationFrame
+  conversationPermissionRead: ConversationPermission
+  conversationPermissionSet: ConversationPermission
+  conversationApprovalReply: null
+  conversationCommandRun: ConversationCommandReceipt
+  conversationCommandRead: ConversationCommandReceipt
+  conversationFork: ConversationControlOperation
+  conversationCompact: ConversationControlOperation
+  conversationControlRead: ConversationControlOperation | null
+  conversationCompactCancel: ConversationControlOperation
   scheduleList: {
     /**  */
     items: ScheduleSummary[]
@@ -2498,3 +2662,28 @@ export type ModelOperation = keyof RpcRequests
     removed: boolean
   }
   scheduleReceiptRead: ScheduleReceipt
+  sessionCatalog: SessionCatalog
+  sessionRead: SessionConfiguration | null
+  sessionApply: SessionConfiguration
+  list: ModelConnection[]
+  revealKey: {
+    /**  */
+    apiKey: string
+  }
+  providers: {
+    /**  */
+    id: string
+    /**  */
+    name: string
+  }[]
+  save: ModelConnection
+  remove: null
+  discover: ModelDefinition[]
+  check: null
+  authStart: AuthState
+  authPoll: AuthState
+  authReply: AuthState
+  authCancel: null
+  logout: ModelConnection
+}
+export type ModelOperation = keyof RpcRequests

@@ -76,6 +76,30 @@ export const pluginSchemas = {
     },
     ["id", "pluginId", "kind", "phase", "terminal", "safeSummary", "startedAt"]
   ),
+  WorkbenchRecovery: o(
+    {
+      transactionId: id,
+      targetBuildId: id,
+      phase: s("恢复进度", {
+        enum: ["backing-up", "ready", "migrating", "validating", "restoring"],
+      }),
+      actualVersion: { type: "integer", minimum: 0 },
+      canRestore: { type: "boolean" },
+      readable: { type: "boolean" },
+      reason: s("受控恢复说明"),
+    },
+    [
+      "transactionId",
+      "targetBuildId",
+      "phase",
+      "canRestore",
+      "readable",
+      "reason",
+    ]
+  ),
+  WorkbenchRecoveryState: o({
+    pending: { anyOf: [r("WorkbenchRecovery"), { type: "null" }] },
+  }),
   RuntimeSharedServiceSummary: o(
     {
       name: s("服务名"),
@@ -86,6 +110,10 @@ export const pluginSchemas = {
       activeModules: a(s("使用模块")),
       errorCategory: r("RuntimeErrorCategory"),
       statusLabel: s("状态"),
+      buildId: id,
+      protocol: { type: "integer" },
+      developmentId: id,
+      recovery: r("WorkbenchRecovery"),
     },
     [
       "name",
@@ -112,6 +140,7 @@ export const pluginSchemas = {
   PluginDescriptor: o(
     {
       id,
+      stableId: id,
       name: s("名称"),
       description: s("用途"),
       version: s("代码版本"),
@@ -123,6 +152,18 @@ export const pluginSchemas = {
       enabled: { type: "boolean" },
       revision: { type: "integer", minimum: 0 },
       generation: { type: "integer", minimum: 0 },
+      webGeneration: { type: "integer", minimum: 0 },
+      development: s("关联的本地开发目录"),
+      safeMode: { type: "boolean" },
+      buildId: s("实际前端构建"),
+      backendBuildId: s("实际后端构建"),
+      installedBuildId: s("已安装来源构建"),
+      previousBuildId: s("上一已安装构建"),
+      candidateBuildId: s("等待应用的构建"),
+      waitingBuild: s("等待安全切换的原因"),
+      buildError: s("本地构建诊断"),
+      restartRequired: { type: "boolean" },
+      dataDirectory: s("实际数据目录"),
       state: s("应用激活状态", {
         enum: ["disabled", "loading", "active", "stopping", "failed"],
       }),
@@ -134,6 +175,10 @@ export const pluginSchemas = {
       contributions: a(r("PluginContribution")),
       tools: a(r("SessionTool")),
       webEntry: s("预构建单文件ES模块，相对插件包根目录"),
+      webStyle: s("独立前端样式"),
+      webPluginId: id,
+      cliCommands: a(id),
+      staticService: { type: "boolean" },
       webApiVersion: { type: "integer", enum: [1] },
       effects: a(s("作者声明的文件、网络、浏览器或进程影响")),
       registrations: o({
@@ -166,6 +211,29 @@ export const pluginSchemas = {
     data: s("资源base64编码", { maxLength: 12000000 }),
     mime: s("资源MIME"),
   }),
+  PluginDevelopmentPackage: o({
+    id,
+    name: s("包名称"),
+    directory: s("包目录"),
+  }),
+  PluginStaticLocation: o({ url: s("版本专属回环地址"), buildId: id }),
+  PluginCliReceipt: o(
+    {
+      callId: id,
+      pluginId: id,
+      command: id,
+      buildId: id,
+      outcome: s("执行终态", {
+        enum: ["running", "completed", "failed", "cancelled", "unknown"],
+      }),
+      code: { type: "integer" },
+      stdout: s("标准输出"),
+      stderr: s("错误输出"),
+      durationMs: { type: "integer", minimum: 0 },
+      message: s("异常或结果核对说明"),
+    },
+    ["callId", "pluginId", "command", "buildId", "outcome"]
+  ),
   PluginPackageTask: o(
     {
       phase: s("包任务阶段", {
@@ -218,7 +286,9 @@ const op = (
   response,
   title,
   input: Object.keys(request.properties),
-  result: response.$ref || "PluginDescriptor[]",
+  result:
+    response.$ref ||
+    (response.items?.$ref ? `${response.items.$ref}[]` : "路径或 null"),
   example,
   transportRecovery: recovery,
 })
@@ -233,15 +303,19 @@ export const pluginOperations = {
   ),
   pluginResource: op(
     "plugins.resource",
-    ["id", "path", "generation", "$signal"],
-    o({
-      id,
-      path: s("插件包内相对资源路径", { maxLength: 4096 }),
-      generation: { type: "integer", minimum: 0 },
-    }),
+    ["id", "path", "generation", "webGeneration", "$signal"],
+    o(
+      {
+        id,
+        path: s("插件包内相对资源路径", { maxLength: 4096 }),
+        generation: { type: "integer", minimum: 0 },
+        webGeneration: { type: "integer", minimum: 0 },
+      },
+      ["id", "path"]
+    ),
     r("PluginResource"),
     "读取已启用插件的前端资源",
-    { id: "plugin-id", path: "dist/moon.js", generation: 1 }
+    { id: "plugin-id", path: "dist/moon.js", webGeneration: 1 }
   ),
   pluginList: op(
     "plugins.list",
@@ -253,13 +327,26 @@ export const pluginOperations = {
   ),
   pluginConfigure: op(
     "plugins.configure",
-    ["id", "revision", "enabled", "configuration", "$signal"],
-    o({
-      id,
-      revision: { type: "integer", minimum: 0 },
-      enabled: { type: "boolean" },
-      configuration: json,
-    }),
+    [
+      "id",
+      "revision",
+      "enabled",
+      "configuration",
+      "$signal",
+      "generation",
+      "webGeneration",
+    ],
+    o(
+      {
+        id,
+        revision: { type: "integer", minimum: 0 },
+        enabled: { type: "boolean" },
+        configuration: json,
+        generation: { type: "integer", minimum: 0 },
+        webGeneration: { type: "integer", minimum: 0 },
+      },
+      ["id", "revision", "enabled", "configuration"]
+    ),
     r("PluginDescriptor"),
     "配置或启停应用插件",
     { id: "plugin-id", revision: 0, enabled: false, configuration: "{}" },
@@ -267,7 +354,15 @@ export const pluginOperations = {
   ),
   pluginCall: op(
     "plugins.call",
-    ["id", "operation", "payload", "sessionId", "generation", "$signal"],
+    [
+      "id",
+      "operation",
+      "payload",
+      "sessionId",
+      "generation",
+      "webGeneration",
+      "$signal",
+    ],
     o(
       {
         id,
@@ -275,6 +370,7 @@ export const pluginOperations = {
         payload: json,
         sessionId: id,
         generation: { type: "integer", minimum: 0 },
+        webGeneration: { type: "integer", minimum: 0 },
       },
       ["id", "operation", "payload"]
     ),
@@ -282,6 +378,167 @@ export const pluginOperations = {
     "调用注册的插件操作",
     { id: "plugin-id", operation: "state", payload: "{}" },
     "none"
+  ),
+  pluginDevelopmentCatalog: op(
+    "plugins.developmentCatalog",
+    ["directory"],
+    o({
+      directory: s("本地开发包或多包仓库的绝对路径", {
+        minLength: 1,
+        maxLength: 4096,
+      }),
+    }),
+    a(r("PluginDevelopmentPackage")),
+    "读取开发仓库的插件包",
+    { directory: "H:/plugins" }
+  ),
+  pluginPickBuildDirectory: op(
+    "plugins.pickBuildDirectory",
+    ["$signal"],
+    o({}),
+    { anyOf: [s("用户选择的本机目录"), { type: "null" }] },
+    "选择本机插件目录",
+    {}
+  ),
+  pluginChangeBuild: op(
+    "plugins.changeBuild",
+    [
+      "action",
+      "id",
+      "generation",
+      "webGeneration",
+      "directory",
+      "dataDirectory",
+      "$signal",
+    ],
+    o(
+      {
+        action: s("关联、解除、重新加载、回滚或取消等待", {
+          enum: ["attach", "detach", "reload", "rollback", "cancel"],
+        }),
+        id,
+        generation: { type: "integer", minimum: 0 },
+        webGeneration: { type: "integer", minimum: 0 },
+        directory: s("开发包绝对路径", { minLength: 1, maxLength: 4096 }),
+        dataDirectory: s("可选的独立开发数据目录", {
+          minLength: 1,
+          maxLength: 4096,
+        }),
+      },
+      ["action", "id", "generation", "webGeneration"]
+    ),
+    r("PluginDescriptor"),
+    "修改实际使用的插件构建",
+    {
+      action: "attach",
+      id: "example-note",
+      directory: "H:/plugins/example-note",
+      generation: 0,
+      webGeneration: 0,
+    },
+    "check"
+  ),
+  pluginInstallBuild: op(
+    "plugins.installBuild",
+    ["directory", "$signal"],
+    o({
+      directory: s("完整的插件产物绝对目录", { minLength: 1, maxLength: 4096 }),
+    }),
+    r("PluginDescriptor"),
+    "安装本机插件产物",
+    { directory: "H:/releases/example-note" },
+    "check"
+  ),
+  pluginRunCli: op(
+    "plugins.runCli",
+    [
+      "id",
+      "command",
+      "args",
+      "callId",
+      "generation",
+      "webGeneration",
+      "$signal",
+    ],
+    o({
+      id,
+      command: id,
+      args: {
+        type: "array",
+        items: s("单个 CLI 参数", { maxLength: 4096 }),
+        maxItems: 64,
+      },
+      callId: id,
+      generation: { type: "integer", minimum: 0 },
+      webGeneration: { type: "integer", minimum: 0 },
+    }),
+    r("PluginCliReceipt"),
+    "按调用代次执行本机插件 CLI",
+    {
+      id: "example-note",
+      command: "preview",
+      args: [],
+      callId: "f5d46ea1-65fa-4ec1-9e30-4c25a5544d28",
+      generation: 1,
+      webGeneration: 1,
+    },
+    "none"
+  ),
+  pluginCliStatus: op(
+    "plugins.cliStatus",
+    ["callId"],
+    o({ callId: id }),
+    r("PluginCliReceipt"),
+    "查询已受理 CLI 调用的回执",
+    { callId: "f5d46ea1-65fa-4ec1-9e30-4c25a5544d28" }
+  ),
+  pluginOpenStatic: op(
+    "plugins.openStatic",
+    ["id", "generation", "webGeneration"],
+    o({
+      id,
+      generation: { type: "integer", minimum: 0 },
+      webGeneration: { type: "integer", minimum: 0 },
+    }),
+    r("PluginStaticLocation"),
+    "按需提供本机插件的版本化静态站点",
+    { id: "example-site", generation: 1, webGeneration: 1 }
+  ),
+  pluginWorkbenchRecovery: op(
+    "plugins.workbenchRecovery",
+    ["action", "transactionId"],
+    o(
+      {
+        action: s("读取状态、恢复备份或重试候选", {
+          enum: ["status", "restore", "resume"],
+        }),
+        transactionId: id,
+      },
+      ["action"]
+    ),
+    r("WorkbenchRecoveryState"),
+    "处理共享工作台数据迁移状态",
+    { action: "status" },
+    "check"
+  ),
+  pluginWorkbenchDevelopment: op(
+    "plugins.workbenchDevelopment",
+    ["action", "port", "identity", "token"],
+    o(
+      {
+        action: s("连接或断开开发者自启的 Next 服务", {
+          enum: ["connect", "disconnect"],
+        }),
+        port: { type: "integer", minimum: 1024 },
+        identity: id,
+        token: s("仅本机传输的开发服务凭据", { minLength: 24, maxLength: 128 }),
+      },
+      ["action"]
+    ),
+    a(r("RuntimeSharedServiceSummary")),
+    "关联本机共享工作台开发服务",
+    { action: "disconnect" },
+    "check"
   ),
   pluginImport: op(
     "plugins.add",

@@ -5,6 +5,14 @@ import lockfile from "proper-lockfile"
 import { replaceJson, withAcquiredLock } from "./atomic-file.mjs"
 import { readSavedJson } from "./plugin-sdk/json-file.mjs"
 
+export function maskCredential(raw) {
+  return !raw
+    ? ""
+    : raw.length <= 8
+      ? "已配置（长度较短）"
+      : raw.slice(0, 4) + "…" + raw.slice(-4)
+}
+
 export function createPluginStorage(directory) {
   function pathFor(name) {
     const path = resolve(directory, name)
@@ -100,13 +108,7 @@ export function createPluginStorage(directory) {
         committed()
       })
     },
-    mask(raw) {
-      return !raw
-        ? ""
-        : raw.length <= 8
-          ? "已配置（长度较短）"
-          : raw.slice(0, 4) + "…" + raw.slice(-4)
-    },
+    mask: maskCredential,
     migrateGroupOnce({ groupId, legacyFile, label, transform }) {
       const legacyPath = migrationSource(legacyFile)
       return locked(file, async (committed) => {

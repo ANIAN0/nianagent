@@ -292,9 +292,21 @@ export class MoonServices {
     // method 路径逐级解析（models.list → this.models.list）。此前对 models 根
     // 先窄化 this.models 再按全路径解析，this.models.models 为 undefined 必崩；
     // 其余根行为不变；未知根仍由 serviceRoot 显式拒绝（G05，不默认转 models）。
-    return withRequestContext(
-      this.plugins.captureRequestContext(requestContext(), input.sessionId),
-      () => dispatchOperation(this, operation, input, signal)
+    if (
+      ![
+        "conversationSend",
+        "conversationQueueEdit",
+        "conversationQueueDeliver",
+      ].includes(operation)
+    )
+      return dispatchOperation(this, operation, input, signal)
+    const context = await this.plugins.captureRequestContext(
+      requestContext(),
+      input.sessionId
+    )
+    signal?.throwIfAborted()
+    return withRequestContext(context, () =>
+      dispatchOperation(this, operation, input, signal)
     )
   }
   /** G05：writeReceiptRead 的显式归属端口（旧隐式根回退路径无法到达本方法）。 */
@@ -314,11 +326,14 @@ export class MoonServices {
   }
   async close({ strict = false } = {}) {
     this.closed = true
+    this.schedules.setFrozen(true)
+    this.schedules.stopPreparations()
     this.workspaces.close()
     // 先结束执行/会话持有者，再释放共享资源；关闭期间不再创建新依赖。
     const failures = []
     for (const resource of [
       this.conversations,
+      this.schedules,
       this.sessions,
       this.models,
       this.mcp,
@@ -326,14 +341,11 @@ export class MoonServices {
       this.plugins,
     ]) {
       try {
-    this.schedules.setFrozen(true)
-    this.schedules.stopPreparations()
         await resource.close({ strict })
       } catch (error) {
         failures.push(error)
       }
     }
-      this.schedules,
     try {
       await settleResources([...this.ready.values()], strict)
     } catch (error) {

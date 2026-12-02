@@ -516,7 +516,8 @@ export class SessionService {
     if (
       !resource ||
       !isDeepStrictEqual(resource.files, instructions) ||
-      (this.models.plugins?.fingerprint() || "") !== resource.pluginFingerprint
+      (this.models.plugins?.fingerprint() || "") !==
+        resource.pluginRegistryFingerprint
     )
       return false
     const pluginIds = new Set(
@@ -735,8 +736,11 @@ export class SessionService {
           markCommitted()
           if (live?.persistent) {
             live.revision = record.revision
-            if (useLiveTools) resource.toolIds = [...toolIds]
-            else candidate.dispose()
+            if (useLiveTools) {
+              resource.toolIds = [...toolIds]
+              resource.pluginFingerprint =
+                this.models.plugins?.fingerprint(resource.toolIds) || ""
+            } else candidate.dispose()
           } else if (this.closed) candidate.dispose()
           else {
             this.active.get(sessionId)?.session.dispose()
@@ -810,7 +814,8 @@ export class SessionService {
     if (
       snapshot.fingerprint !== resource.mcpSnapshot.fingerprint ||
       extensions?.fingerprint !== resource.extensionSnapshot?.fingerprint ||
-      this.models.plugins?.fingerprint() !== resource.pluginFingerprint
+      (this.models.plugins?.fingerprint(resource.toolIds) || "") !==
+        resource.pluginFingerprint
     ) {
       const previous = resource.mcpSnapshot
       const oldAvailable = resource.mcpAvailable

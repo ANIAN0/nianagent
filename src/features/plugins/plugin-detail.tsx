@@ -22,7 +22,13 @@ import {
   ExtensionConfigurationFields,
   extensionConfigurationErrors,
 } from "@/features/extensions/extension-configuration-fields"
-import { getPluginModule } from "./plugin-web"
+import {
+  getPluginModule,
+  pluginWebGeneration,
+  reportPluginRenderFailure,
+} from "./plugin-web"
+import { PluginBuildEntrypoints } from "./plugin-build-entrypoints"
+import { PluginWorkbenchLink } from "./plugin-workbench-link"
 import {
   configurationReadable,
   pluginNormalizedStatus,
@@ -57,6 +63,8 @@ type PluginDetailProps = {
   onRemoveRequest: (plugin: PluginDescriptor) => void
   renderPage: (plugin: PluginDescriptor, pageId?: string) => ReactNode
   webError?: string
+  onAttachBuild?: () => void
+  onChangeBuild?: (action: "detach" | "reload" | "rollback" | "cancel") => void
 }
 
 function ConfigurationEditor({
@@ -344,9 +352,123 @@ export function PluginDetail(props: PluginDetailProps) {
       {props.webError && (
         <Alert>
           <AlertTitle>插件界面未能加载</AlertTitle>
-          <AlertDescription>{props.webError}</AlertDescription>
+          <AlertDescription className="[overflow-wrap:anywhere] whitespace-pre-wrap">
+            {props.webError}
+          </AlertDescription>
         </Alert>
       )}
+      {plugin.buildError && (
+        <Alert>
+          <AlertTitle>
+            {plugin.candidateBuildId ? "有待应用的插件构建" : "开发构建诊断"}
+          </AlertTitle>
+          <AlertDescription className="[overflow-wrap:anywhere] whitespace-pre-wrap">
+            {plugin.buildError}
+          </AlertDescription>
+        </Alert>
+      )}
+      {props.onChangeBuild && (
+        <section
+          className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4 text-sm"
+          aria-label="插件构建"
+        >
+          {plugin.buildId && (
+            <p className="break-words text-muted-foreground">
+              当前构建 {plugin.buildId}
+              {plugin.backendBuildId && plugin.backendBuildId !== plugin.buildId
+                ? ` · 后端 ${plugin.backendBuildId}`
+                : ""}
+            </p>
+          )}
+          {plugin.development && (
+            <p className="break-all">
+              开发目录 {plugin.development}
+              {plugin.safeMode ? "（安全模式，已跳过）" : ""}
+            </p>
+          )}
+          {plugin.installedBuildId &&
+            plugin.installedBuildId !== plugin.buildId && (
+              <p className="break-words text-muted-foreground">
+                已安装构建 {plugin.installedBuildId}
+              </p>
+            )}
+          {plugin.candidateBuildId && (
+            <p className="break-words text-muted-foreground">
+              候选构建 {plugin.candidateBuildId}
+            </p>
+          )}
+          {plugin.waitingBuild && (
+            <p role="status" className="break-words">
+              {plugin.waitingBuild}
+            </p>
+          )}
+          {plugin.dataDirectory && (
+            <p className="break-all text-muted-foreground">
+              数据目录 {plugin.dataDirectory}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {!plugin.development &&
+              props.onAttachBuild &&
+              plugin.sourceKind !== "legacy" && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || plugin.safeMode}
+                  onClick={props.onAttachBuild}
+                >
+                  关联开发目录
+                </Button>
+              )}
+            {plugin.development && (
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || plugin.safeMode}
+                  onClick={() => props.onChangeBuild?.("reload")}
+                >
+                  重新加载构建
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => props.onChangeBuild?.("detach")}
+                >
+                  解除开发关联
+                </Button>
+              </>
+            )}
+            {plugin.waitingBuild && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => props.onChangeBuild?.("cancel")}
+              >
+                取消更新
+              </Button>
+            )}
+            {[
+              "notes-workbench",
+              "skill-workbench",
+              "session-workbench",
+            ].includes(plugin.id) && <PluginWorkbenchLink />}
+            {!plugin.development && plugin.previousBuildId && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => props.onChangeBuild?.("rollback")}
+              >
+                回退上一构建
+              </Button>
+            )}
+          </div>
+        </section>
+      )}
+      {props.onChangeBuild && <PluginBuildEntrypoints plugin={plugin} />}
       {plugin.integrityChanged && (
         <Alert>
           <AlertTitle>来源文件与导入时不一致</AlertTitle>
@@ -359,7 +481,10 @@ export function PluginDetail(props: PluginDetailProps) {
         <section className="min-w-0" aria-label="插件工作区">
           {plugin.state === "active" ? (
             pages.length === 1 ? (
-              <PageErrorBoundary key={`${plugin.generation}:${pages[0].id}`}>
+              <PageErrorBoundary
+                key={`${pluginWebGeneration(plugin)}:${pages[0].id}`}
+                onError={(error) => reportPluginRenderFailure(plugin, error)}
+              >
                 {renderPage(plugin, pages[0].id)}
               </PageErrorBoundary>
             ) : (
@@ -373,7 +498,12 @@ export function PluginDetail(props: PluginDetailProps) {
                 </TabsList>
                 {pages.map((page) => (
                   <TabsContent key={page.id} value={page.id}>
-                    <PageErrorBoundary key={`${plugin.generation}:${page.id}`}>
+                    <PageErrorBoundary
+                      key={`${pluginWebGeneration(plugin)}:${page.id}`}
+                      onError={(error) =>
+                        reportPluginRenderFailure(plugin, error)
+                      }
+                    >
                       {renderPage(plugin, page.id)}
                     </PageErrorBoundary>
                   </TabsContent>
@@ -541,43 +671,44 @@ export function PluginDetail(props: PluginDetailProps) {
           )}
         </div>
       </details>
-      {["local", "npm", "git"].includes(plugin.sourceKind) && (
-        <div className="plugin-package-actions">
-          {task && TASK_ACTIVE_PHASES.includes(task.phase) ? (
-            <Button
-              variant="outline"
-              disabled={busy || task.phase !== "running"}
-              onClick={() => onCancelTask(plugin.id)}
-            >
-              {task.phase === "running" ? "取消任务" : taskLabel(task)}
-            </Button>
-          ) : (
-            <>
-              {["npm", "git"].includes(plugin.sourceKind) && (
-                <Button
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() =>
-                    onPackage(
-                      plugin.id,
-                      plugin.installed ? "update" : "install"
-                    )
-                  }
-                >
-                  {plugin.installed ? "更新插件" : "安装插件"}
-                </Button>
-              )}
+      {!plugin.buildId &&
+        ["local", "npm", "git"].includes(plugin.sourceKind) && (
+          <div className="plugin-package-actions">
+            {task && TASK_ACTIVE_PHASES.includes(task.phase) ? (
               <Button
-                variant="ghost"
-                disabled={busy}
-                onClick={() => onRemoveRequest(plugin)}
+                variant="outline"
+                disabled={busy || task.phase !== "running"}
+                onClick={() => onCancelTask(plugin.id)}
               >
-                移除导入
+                {task.phase === "running" ? "取消任务" : taskLabel(task)}
               </Button>
-            </>
-          )}
-        </div>
-      )}
+            ) : (
+              <>
+                {["npm", "git"].includes(plugin.sourceKind) && (
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() =>
+                      onPackage(
+                        plugin.id,
+                        plugin.installed ? "update" : "install"
+                      )
+                    }
+                  >
+                    {plugin.installed ? "更新插件" : "安装插件"}
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => onRemoveRequest(plugin)}
+                >
+                  移除导入
+                </Button>
+              </>
+            )}
+          </div>
+        )}
     </article>
   )
 }

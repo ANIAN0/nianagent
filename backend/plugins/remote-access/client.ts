@@ -22,6 +22,7 @@ import {
   bindRemoteStorage,
   profileSessionStorage,
 } from "@/lib/rpc/profile-storage"
+import { pluginsChanged } from "@/features/plugins/plugin-service"
 
 export type ConnectionInfo = { server: string; key: string; gateway: string }
 export function readConnection(value: string): ConnectionInfo {
@@ -259,6 +260,8 @@ export async function connectRemote(
             connectionIssue = ""
             attempt = 0
             setRemoteTransport(call)
+            if (packet.pluginEvents === true)
+              send({ type: "plugins-subscribe" })
             status(true, "已连接本机Moon")
             timer = setInterval(() => {
               if (closed || socket !== current) return
@@ -271,7 +274,9 @@ export async function connectRemote(
                 current.close()
               }
             }, 10000)
-          } else if (packet.type === "ping") send({ type: "pong" })
+          } else if (packet.type === "plugins-changed" && ready)
+            pluginsChanged()
+          else if (packet.type === "ping") send({ type: "pong" })
           else if (packet.type === "pong") {
             /* Application lease renewed in both directions. */
           } else if (packet.type === "result") {

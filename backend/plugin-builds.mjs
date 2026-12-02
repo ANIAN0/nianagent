@@ -1,0 +1,671 @@
+import { randomUUID } from "node:crypto"
+import { constants } from "node:fs"
+import {
+  cp,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+} from "node:fs/promises"
+import { isAbsolute, join, relative, resolve, sep } from "node:path"
+import { replaceJson } from "./atomic-file.mjs"
+import { check, identifier } from "./plugin-primitives.mjs"
+
+export const buildIdentifier = /^[a-zA-Z0-9_-]{1,100}$/
+export const readyFile = ".moon-ready.json"
+export const diagnosticFile = ".moon-build-error.json"
+const repositoryFile = "moon.plugins.json"
+const entryKinds = new Set(["web", "app", "pi", "cli", "services"])
+const supportedWebSdkMinor = 3
+
+async function json(path, optional = false) {
+  try {
+    return JSON.parse(await readFile(path, "utf8"))
+  } catch (error) {
+    if (optional && error.code === "ENOENT") return undefined
+    if (error instanceof SyntaxError)
+      throw new Error("插件清单或构建记录不是有效 JSON。", { cause: error })
+    throw error
+  }
+}
+
+export async function inside(root, path, kind = "file") {
+  check(
+    typeof path === "string" &&
+      path &&
+      !isAbsolute(path) &&
+      !path.includes(":") &&
+      !path.split(/[\\/]/).includes(".."),
+    "插件路径必须位于包内。"
+  )
+  const base = await realpath(root)
+  const file = await realpath(resolve(base, path))
+  const local = relative(base, file)
+  check(
+    local &&
+      !isAbsolute(local) &&
+      local !== ".." &&
+      !local.startsWith(`..${sep}`),
+    "插件路径实际指向包外。"
+  )
+  const info = await stat(file)
+  check(
+    kind === "directory" ? info.isDirectory() : info.isFile(),
+    "插件入口类型不符。"
+  )
+  return file
+}
+
+export async function developmentPackages(source) {
+  check(isAbsolute(source), "请选择插件仓库的绝对路径。")
+  const root = await realpath(source)
+  check((await stat(root)).isDirectory(), "请选择插件目录。")
+  const index = await json(join(root, repositoryFile), true)
+  const paths = index?.packages ?? ["."]
+  check(
+    Array.isArray(paths) && paths.length > 0 && paths.length <= 64,
+    "插件仓库索引必须列出 1 至 64 个子包。"
+  )
+  const ids = new Set()
+  return Promise.all(
+    paths.map(async (path) => {
+      const directory =
+        path === "." ? root : await inside(root, path, "directory")
+      const { metadata, moon } = await packageMetadata(directory)
+      check(!ids.has(moon.id), "插件仓库存在重复的稳定 ID。")
+      ids.add(moon.id)
+      return {
+        id: moon.id,
+        name: metadata.displayName || metadata.name || moon.id,
+        directory,
+      }
+    })
+  )
+}
+
+function supportsApi(range) {
+  if (range === undefined || range === "*") return true
+  if (typeof range !== "string" || !range.trim()) return false
+  return range.split("||").some((branch) =>
+    branch
+      .trim()
+      .split(/\s+/)
+      .every((condition) => {
+        const match = /^(>=|<=|>|<|=|\^|~)?(\d+)(?:\.0(?:\.0)?)?$/.exec(
+          condition
+        )
+        if (!match) return false
+        const version = Number(match[2])
+        switch (match[1]) {
+          case ">=":
+            return 1 >= version
+          case "<=":
+            return 1 <= version
+          case ">":
+            return 1 > version
+          case "<":
+            return 1 < version
+          default:
+            return version === 1
+        }
+      })
+  )
+}
+
+async function packageMetadata(directory) {
+  const metadata = await json(join(directory, "package.json"))
+  const moon = metadata?.moon
+  check(
+    moon?.apiVersion === 1 &&
+      typeof moon.id === "string" &&
+      identifier.test(moon.id),
+    "插件须声明稳定 ID 及 Moon API 1。"
+  )
+  check(supportsApi(moon.hostRange), "插件声明的宿主 API 范围不兼容。")
+  if (moon.webSdkMinor !== undefined)
+    check(
+      Number.isSafeInteger(moon.webSdkMinor) &&
+        moon.webSdkMinor >= 0 &&
+        moon.webSdkMinor <= supportedWebSdkMinor,
+      "插件需要更新版本的 Moon Web SDK。"
+    )
+  check(
+    typeof metadata.version === "string" && metadata.version.length <= 100,
+    "插件缺少有效发布版本。"
+  )
+  check(
+    moon.appRuntime === undefined ||
+      (moon.app && moon.appRuntime === "on-demand-process"),
+    "插件后台运行方式无效。"
+  )
+  if (moon.appRuntime === "on-demand-process") {
+    const operations = moon.operations
+    check(
+      operations &&
+        typeof operations === "object" &&
+        !Array.isArray(operations) &&
+        Object.keys(operations).length <= 128,
+      "按需应用须在清单中声明操作目录。"
+    )
+    for (const [name, operation] of Object.entries(operations)) {
+      check(
+        /^[A-Za-z0-9_-]{1,128}$/.test(name) &&
+          operation?.input?.type === "object" &&
+          operation.input.additionalProperties === false &&
+          operation.output?.type === "object" &&
+          operation.output.additionalProperties === false,
+        "按需操作需要声明严格的输入与输出 schema。"
+      )
+      check(
+        operation.timeoutMs === undefined ||
+          (Number.isSafeInteger(operation.timeoutMs) &&
+            operation.timeoutMs >= 100 &&
+            operation.timeoutMs <= 600000),
+        "按需操作的超时声明无效。"
+      )
+    }
+    check(
+      moon.appIdleMs === undefined ||
+        (Number.isInteger(moon.appIdleMs) &&
+          moon.appIdleMs >= 1000 &&
+          moon.appIdleMs <= 600000),
+      "按需应用空闲时间无效。"
+    )
+    check(
+      moon.appCloseMs === undefined ||
+        (Number.isSafeInteger(moon.appCloseMs) &&
+          moon.appCloseMs >= 1000 &&
+          moon.appCloseMs <= 4000),
+      "按需应用退出时间无效。"
+    )
+    if (moon.piTools !== undefined) {
+      check(
+        Array.isArray(moon.piTools) && moon.piTools.length <= 128,
+        "按需 Pi 工具清单无效。"
+      )
+      const tools = new Set()
+      const sharedTools = new Set()
+      for (const tool of moon.piTools) {
+        check(
+          tool &&
+            /^[a-z][a-z0-9_-]{0,127}$/.test(tool.name) &&
+            !tools.has(tool.name) &&
+            Object.hasOwn(operations, tool.operation) &&
+            typeof tool.description === "string" &&
+            typeof tool.resource === "string" &&
+            ["read", "write"].includes(tool.effect),
+          "按需 Pi 工具需要声明唯一名称、对应操作和作用范围。"
+        )
+        tools.add(tool.name)
+        if (tool.shareable === true) {
+          const name = tool.sharedName ?? tool.name
+          check(
+            typeof name === "string" &&
+              /^[a-z][a-z0-9_-]{0,127}$/.test(name) &&
+              !sharedTools.has(name),
+            "共享工具须声明唯一的工具名称。"
+          )
+          sharedTools.add(name)
+        }
+      }
+    }
+  }
+  for (const dependency of Object.values({
+    ...metadata.dependencies,
+    ...metadata.optionalDependencies,
+  })) {
+    check(
+      typeof dependency === "string" && !/^(workspace|link):/.test(dependency),
+      "插件运行依赖必须在包内完成解析。"
+    )
+    if (dependency.startsWith("file:"))
+      await inside(directory, dependency.slice(5), "directory")
+  }
+  return { metadata, moon }
+}
+
+export async function readPluginBuild(
+  directory,
+  { development = false, pinned } = {}
+) {
+  const root = await realpath(directory)
+  const marker = pinned ?? (await json(join(root, readyFile), !development))
+  if (development) check(marker, "开发包尚无已完成的构建。")
+  const { metadata, moon } = await packageMetadata(root)
+  const buildId = marker?.buildId ?? moon.buildId
+  check(
+    typeof buildId === "string" && buildIdentifier.test(buildId),
+    "插件缺少有效的构建 ID。"
+  )
+  const changedEntries = marker?.changedEntries
+  if (changedEntries !== undefined)
+    check(
+      Array.isArray(changedEntries) &&
+        changedEntries.length > 0 &&
+        changedEntries.every((kind) => entryKinds.has(kind)),
+      "构建声明了未知变更入口。"
+    )
+  const buildRoot = marker?.directory
+    ? await inside(root, marker.directory, "directory")
+    : root
+  const web = marker?.web ?? moon.web
+  const style = marker?.style ?? moon.style
+  const app = marker?.app ?? moon.app
+  const pi = marker?.pi ?? moon.pi
+  const cli = await readCliEntries(root, moon.cli)
+  if (moon.frontendOnly === true)
+    check(
+      web && !app && !pi && !moon.services && !Object.keys(cli).length,
+      "前端制品只可声明 Web 及其样式。"
+    )
+  let staticRoot
+  if (moon.services?.static) {
+    staticRoot = await inside(root, moon.services.static.directory, "directory")
+    await inside(staticRoot, "index.html")
+  }
+  let standalone
+  if (moon.services?.workbench) {
+    const service = moon.services.workbench
+    check(
+      moon.id === "moon-workbench" && service.protocol === 1,
+      "共享工作台插件必须声明 Moon 工作台协议 1。"
+    )
+    const entry = await inside(root, service.entry)
+    const application = resolve(entry, "..")
+    await inside(application, ".next/static", "directory")
+    const actualBuild = (
+      await readFile(await inside(application, ".next/BUILD_ID"), "utf8")
+    ).trim()
+    check(
+      actualBuild === buildId,
+      "Next standalone 构建标识与插件构建标识不一致。"
+    )
+    const dataSchemaVersion = moon.dataSchemaVersion
+    const writableDataRange = moon.writableDataRange
+    check(
+      Number.isInteger(dataSchemaVersion) &&
+        Array.isArray(writableDataRange) &&
+        writableDataRange.length === 2 &&
+        writableDataRange.every(Number.isInteger) &&
+        writableDataRange[0] <= dataSchemaVersion &&
+        writableDataRange[1] >= dataSchemaVersion,
+      "共享工作台须声明目标数据版本和可写版本范围。"
+    )
+    const readableDataRange = moon.readableDataRange ?? writableDataRange
+    check(
+      Array.isArray(readableDataRange) &&
+        readableDataRange.length === 2 &&
+        readableDataRange.every(Number.isInteger) &&
+        readableDataRange[0] <= readableDataRange[1],
+      "共享工作台可读版本范围无效。"
+    )
+    standalone = {
+      entry,
+      buildId,
+      protocol: 1,
+      dataSchemaVersion,
+      writableDataRange,
+      readableDataRange,
+      migration: service.migration
+        ? await inside(root, service.migration)
+        : undefined,
+    }
+  }
+  await Promise.all([
+    web && inside(marker?.web ? buildRoot : root, web),
+    style && inside(marker?.style ? buildRoot : root, style),
+    app && inside(marker?.app ? buildRoot : root, app),
+    pi && inside(marker?.pi ? buildRoot : root, pi),
+  ])
+  check(
+    web || app || pi || Object.keys(cli).length || staticRoot || standalone,
+    "插件包没有可执行入口。"
+  )
+  const relativeToRoot = (path) => relative(root, path)
+  return {
+    id: moon.id,
+    root,
+    buildId,
+    changedEntries:
+      moon.frontendOnly === true
+        ? ["web"]
+        : (changedEntries ?? [...entryKinds]),
+    marker,
+    buildRoot,
+    webRoot: marker?.web ? buildRoot : root,
+    cli,
+    staticRoot,
+    standalone,
+    manifest: {
+      ...moon,
+      name: metadata.displayName || metadata.name || moon.id,
+      description: metadata.description || "Moon 插件",
+      version: metadata.version,
+      entries: {
+        ...(app
+          ? { app: marker?.app ? relativeToRoot(resolve(buildRoot, app)) : app }
+          : {}),
+        ...(pi
+          ? { pi: marker?.pi ? relativeToRoot(resolve(buildRoot, pi)) : pi }
+          : {}),
+      },
+      webEntry: web || "",
+      webStyle: style
+        ? relative(
+            marker?.web ? buildRoot : root,
+            resolve(marker?.style ? buildRoot : root, style)
+          )
+        : "",
+    },
+  }
+}
+
+async function readCliEntries(root, declaration) {
+  if (declaration === undefined) return {}
+  check(
+    declaration &&
+      typeof declaration === "object" &&
+      !Array.isArray(declaration) &&
+      Object.keys(declaration).length <= 32,
+    "CLI 清单无效。"
+  )
+  return Object.fromEntries(
+    await Promise.all(
+      Object.entries(declaration).map(async ([name, cli]) => {
+        check(
+          identifier.test(name) &&
+            cli &&
+            ["node", "native"].includes(cli.runtime),
+          "CLI 须声明稳定名称和执行方式。"
+        )
+        check(
+          cli.args === undefined ||
+            (Array.isArray(cli.args) &&
+              cli.args.length <= 64 &&
+              cli.args.every(
+                (argument) =>
+                  typeof argument === "string" &&
+                  argument.length <= 4096 &&
+                  !argument.includes("\0")
+              )),
+          "CLI 固定参数无效。"
+        )
+        check(
+          cli.timeoutMs === undefined ||
+            (Number.isInteger(cli.timeoutMs) &&
+              cli.timeoutMs >= 100 &&
+              cli.timeoutMs <= 600000),
+          "CLI 超时配置无效。"
+        )
+        const executable = await inside(root, cli.entry)
+        if (process.platform === "win32" && cli.runtime === "native")
+          check(
+            /\.exe$/i.test(executable),
+            "Windows 原生 CLI 须声明 .exe 文件。"
+          )
+        return [name, { ...cli, executable }]
+      })
+    )
+  )
+}
+
+export async function buildDiagnostic(directory) {
+  const record = await json(join(directory, diagnosticFile), true)
+  if (record && typeof record.message === "string")
+    return record.message.slice(0, 16000)
+  return ""
+}
+
+export async function pruneDevelopmentBuilds(root, protectedDirectories) {
+  const directory = await inside(root, ".moon-builds", "directory")
+  const marker = await json(join(root, readyFile), true)
+  const protectedPaths = new Set([
+    ...protectedDirectories,
+    marker?.directory && resolve(root, marker.directory),
+  ])
+  const items = await readdir(directory, { withFileTypes: true }).catch(
+    (error) => (error.code === "ENOENT" ? [] : Promise.reject(error))
+  )
+  const oldBuilds = items
+    .filter(
+      (item) =>
+        item.isDirectory() &&
+        /^\d{13}-[\da-f-]{12}$/.test(item.name) &&
+        !protectedPaths.has(join(directory, item.name))
+    )
+    .map((item) => item.name)
+    .sort()
+    .reverse()
+    .slice(3)
+  await Promise.all(
+    oldBuilds.map(async (name) => {
+      const owner = await inside(directory, `${name}/.moon-generated`).catch(
+        () => undefined
+      )
+      if (owner && (await readFile(owner, "utf8")) === name)
+        await rm(join(directory, name), { recursive: true, force: true })
+    })
+  )
+}
+
+export class PluginBuildStore {
+  constructor(root) {
+    this.root = root
+    this.inbox = join(root, ".inbox")
+    this.receipts = join(root, ".receipts")
+  }
+
+  release(id, buildId) {
+    check(
+      identifier.test(id) && buildIdentifier.test(buildId),
+      "插件或构建 ID 无效。"
+    )
+    return join(this.root, id, "releases", buildId)
+  }
+
+  pointer(id) {
+    check(identifier.test(id), "插件 ID 无效。")
+    return join(this.root, id, "current.json")
+  }
+
+  async selections() {
+    const directories = await readdir(this.root, { withFileTypes: true }).catch(
+      (error) => {
+        if (error.code === "ENOENT") return []
+        throw error
+      }
+    )
+    return Promise.all(
+      directories
+        .filter((item) => item.isDirectory() && identifier.test(item.name))
+        .map(async ({ name }) => {
+          try {
+            return [name, await json(this.pointer(name), true)]
+          } catch {
+            return [name, { issue: "插件发布指针无法读取，原文件已保留。" }]
+          }
+        })
+    )
+  }
+
+  async selection(id) {
+    return (await json(this.pointer(id), true)) || {}
+  }
+
+  async updatePending(id, intent, { expected } = {}) {
+    const selection = await this.selection(id)
+    check(
+      selection.pendingTarget?.id === expected,
+      "共享工作台切换状态已变化，请重新读取。"
+    )
+    const { pendingTarget: _previous, ...current } = selection
+    await replaceJson(this.pointer(id), {
+      ...current,
+      ...(intent ? { pendingTarget: intent } : {}),
+    })
+  }
+
+  async select(id, buildId, previousBuildId, signal) {
+    const { pendingTarget: _pending, ...previous } = await this.selection(id)
+    return replaceJson(
+      this.pointer(id),
+      {
+        ...previous,
+        buildId,
+        previousBuildId,
+        updatedAt: new Date().toISOString(),
+      },
+      { signal }
+    )
+  }
+
+  async selectFrontend(id, frontendBuildId, previousFrontendBuildId, signal) {
+    const previous = await this.selection(id)
+    return replaceJson(
+      this.pointer(id),
+      { ...previous, frontendBuildId, previousFrontendBuildId },
+      { signal }
+    )
+  }
+
+  async pending() {
+    await mkdir(this.inbox, { recursive: true })
+    return (await readdir(this.inbox, { withFileTypes: true }))
+      .filter((file) => file.isFile() && file.name.endsWith(".ready.json"))
+      .map((file) => file.name.slice(0, -".ready.json".length))
+      .filter((id) => buildIdentifier.test(id))
+      .sort()
+  }
+
+  async receipt(delivery) {
+    return json(join(this.receipts, `${delivery}.json`), true)
+  }
+
+  async record(delivery, value) {
+    return replaceJson(join(this.receipts, `${delivery}.json`), value)
+  }
+
+  async pruneReleases(id, protectedBuilds) {
+    const pointer = await json(this.pointer(id), true)
+    const protectedIds = new Set([
+      ...protectedBuilds,
+      pointer?.buildId,
+      pointer?.previousBuildId,
+      pointer?.frontendBuildId,
+      pointer?.previousFrontendBuildId,
+      pointer?.pendingTarget?.buildId,
+    ])
+    const releases = join(this.root, id, "releases")
+    const files = await readdir(releases, { withFileTypes: true }).catch(
+      (error) => (error.code === "ENOENT" ? [] : Promise.reject(error))
+    )
+    await Promise.all(
+      files
+        .filter(
+          (file) =>
+            file.isDirectory() &&
+            buildIdentifier.test(file.name) &&
+            !protectedIds.has(file.name)
+        )
+        .map(async (file) => {
+          const directory = this.release(id, file.name)
+          const owner = await json(join(directory, ".moon-install.json"), true)
+          if (typeof owner?.source === "string")
+            await rm(directory, { recursive: true, force: true })
+        })
+    )
+  }
+
+  async stage(source, delivery, validate) {
+    const previous = delivery && (await this.receipt(delivery))
+    if (previous?.phase === "moving") {
+      const completed = await readPluginBuild(
+        this.release(previous.id, previous.buildId)
+      ).catch((error) => {
+        if (error.code === "ENOENT") return undefined
+        throw error
+      })
+      if (completed) {
+        validate(completed)
+        return completed
+      }
+    }
+    const candidate = await readPluginBuild(source)
+    validate(candidate)
+    const destination = this.release(candidate.id, candidate.buildId)
+    const matchesExisting = await json(
+      join(destination, ".moon-install.json"),
+      true
+    )
+    if (
+      matchesExisting?.source === candidate.root &&
+      matchesExisting.delivery === (delivery ?? null)
+    )
+      return readPluginBuild(destination)
+    if (delivery) {
+      check(
+        !(await stat(destination).catch((error) =>
+          error.code === "ENOENT" ? undefined : Promise.reject(error)
+        )),
+        "已有相同构建 ID；原发布目录已保留，请使用新的构建 ID。"
+      )
+      await this.record(delivery, {
+        phase: "moving",
+        id: candidate.id,
+        buildId: candidate.buildId,
+      })
+    }
+    const staging = join(this.root, candidate.id, "staging", randomUUID())
+    try {
+      await mkdir(resolve(staging, ".."), { recursive: true })
+      await cp(candidate.root, staging, {
+        recursive: true,
+        dereference: true,
+        mode: constants.COPYFILE_EXCL,
+        errorOnExist: true,
+        force: false,
+        filter: async (path) => {
+          const actual = await realpath(path)
+          check(
+            actual === candidate.root ||
+              (!relative(candidate.root, actual).startsWith(`..${sep}`) &&
+                !isAbsolute(relative(candidate.root, actual)) &&
+                relative(candidate.root, actual) !== ".."),
+            "插件包含指向包外的符号链接。"
+          )
+          return true
+        },
+      })
+      const complete = await readPluginBuild(staging)
+      check(
+        complete.id === candidate.id && complete.buildId === candidate.buildId,
+        "复制期间插件构建发生变化。"
+      )
+      validate(complete)
+      await replaceJson(join(staging, ".moon-install.json"), {
+        source: candidate.root,
+        delivery: delivery ?? null,
+      })
+      await mkdir(resolve(destination, ".."), { recursive: true })
+      try {
+        await rename(staging, destination)
+      } catch (error) {
+        if (
+          ["EEXIST", "ENOTEMPTY", "EPERM"].includes(error.code) &&
+          (await stat(destination).catch(() => undefined))
+        )
+          throw new Error(
+            "已有相同构建 ID；原发布目录已保留，请使用新的构建 ID。",
+            { cause: error }
+          )
+        throw error
+      }
+      return await readPluginBuild(destination)
+    } finally {
+      await rm(staging, { recursive: true, force: true })
+    }
+  }
+}

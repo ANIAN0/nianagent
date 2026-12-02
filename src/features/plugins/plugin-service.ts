@@ -6,7 +6,8 @@ export async function callPlugin<T>(
   input: object,
   sessionId?: string,
   signal?: AbortSignal,
-  generation?: number
+  generation?: number,
+  webGeneration?: number
 ): Promise<T> {
   const response = await rpcCall(
     "pluginCall",
@@ -16,6 +17,7 @@ export async function callPlugin<T>(
       payload: JSON.stringify(input),
       ...(sessionId ? { sessionId } : {}),
       ...(generation !== undefined ? { generation } : {}),
+      ...(webGeneration !== undefined ? { webGeneration } : {}),
     },
     signal
   )

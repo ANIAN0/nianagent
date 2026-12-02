@@ -196,6 +196,7 @@ export async function createPiSession(
     disposed: false,
     generation: 0,
     pluginFingerprint: "",
+    pluginRegistryFingerprint: "",
   }
   const owner = randomUUID()
   const gates = (pi) => {
@@ -366,6 +367,8 @@ export async function createPiSession(
               options.pluginScope
             )
             instructionState.pluginFingerprint =
+              ports.models.plugins?.fingerprint(instructionState.toolIds) || ""
+            instructionState.pluginRegistryFingerprint =
               ports.models.plugins?.fingerprint() || ""
           }
         const value = Reflect.get(loadedResources, key)
