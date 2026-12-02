@@ -162,7 +162,7 @@ impl BootRuntime {
                 inner.snapshot.stage = BootStage::Backend
             });
             let step_started = Instant::now();
-            backend.start().map_err(|_| BootStage::Backend)?;
+            backend.start(attempt).map_err(|_| BootStage::Backend)?;
             diagnostics::log_step(
                 "boot.backend_start",
                 attempt,

@@ -141,7 +141,7 @@ impl ModelBackend {
         Ok(backend)
     }
     /// 对象先受宿主管理，真正启动在后台进行；重试只能在旧子进程退出得到证明后开始。
-    pub fn start(&self) -> Result<(), String> {
+    pub fn start(&self, attempt: &str) -> Result<(), String> {
         {
             let bridge = self.bridge.lock().map_err(|_| "业务进程锁不可用。")?;
             if self.terminating.load(Ordering::SeqCst) {
@@ -152,7 +152,7 @@ impl ModelBackend {
             }
             self.stopping.store(false, Ordering::SeqCst);
         }
-        self.send("$startup", "$runtime", json!({}), None)?
+        self.send("$startup", "$runtime", json!({}), Some(attempt))?
             .recv_timeout(Duration::from_secs(30))
             .map_err(|_| "桌面服务启动超时。".to_string())??;
         Ok(())
@@ -313,6 +313,10 @@ impl ModelBackend {
             let mut child = command.spawn().map_err(|error| match error.kind() {
                 std::io::ErrorKind::NotFound => {
                     if cfg!(debug_assertions) {
+            if request_id == "$startup" {
+                command.env("MOON_BOOT_ATTEMPT", trace_id.unwrap_or_default());
+            }
+            let spawn_started = std::time::Instant::now();
                         "开发运行需要Node.js >=22.19。"
                     } else {
                         "Moon内置Node运行时缺失，请修复程序安装。"
@@ -324,6 +328,16 @@ impl ModelBackend {
             let input: SharedInput = Arc::new(Mutex::new(Some(
                 child.stdin.take().ok_or("模型输入通道不可用。")?,
             )));
+            if request_id == "$startup" {
+                crate::diagnostics::log_step(
+                    "boot.backend_spawn",
+                    trace_id.unwrap_or_default(),
+                    spawn_started.elapsed().as_millis(),
+                    "committed",
+                    "",
+                    "",
+                );
+            }
             let output = child.stdout.take().ok_or("模型输出通道不可用。")?;
             let stderr = child.stderr.take().ok_or("模型诊断通道不可用。")?;
             // Only retain known classifications; stderr can contain credentials or URLs.
@@ -682,8 +696,8 @@ mod lifecycle_tests {
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../backend/rpc.mjs"),
             directory.clone(),
         );
-        host.start().unwrap();
-        assert!(host.start().is_err());
+        host.start("test-boot").unwrap();
+        assert!(host.start("test-boot").is_err());
         let trace = uuid::Uuid::new_v4().to_string();
         let response = host
             .send("native-negative", "notAnOperation", json!({}), Some(&trace))
@@ -697,10 +711,10 @@ mod lifecycle_tests {
         assert_eq!(response["issue"]["errorId"].as_str().unwrap().len(), 8);
         host.shutdown_confirmed().unwrap();
         assert!(host.bridge.lock().unwrap().is_none());
-        host.start().unwrap();
+        host.start("test-boot").unwrap();
         host.shutdown_confirmed().unwrap();
         host.shutdown();
-        assert!(host.start().is_err());
+        assert!(host.start("test-boot").is_err());
         std::fs::remove_dir_all(directory).unwrap();
     }
     #[test]
@@ -718,7 +732,7 @@ mod lifecycle_tests {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        host.start().unwrap();
+        host.start("test-boot").unwrap();
         let started = std::time::Instant::now();
         assert!(
             host.internal("$hold", json!({}), Duration::from_millis(40))

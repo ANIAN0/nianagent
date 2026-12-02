@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "desktop:dev": "tauri dev",
     "build": "pnpm workbench:build && pnpm desktop:frontend",
     "desktop:frontend": "pnpm contract:check && pnpm typecheck && node scripts/build-frontend.mjs",
     "lint": "node scripts/project-index.mjs && oxlint . && eslint .",

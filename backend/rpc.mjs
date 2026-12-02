@@ -30,6 +30,8 @@ import {
   closeDirectoryHost,
 } from "./native-directory.mjs"
 
+// Monotonic milliseconds since Node startup, including static module loading.
+const entryEvaluatedAt = performance.now()
 const { directory } = prepareNodeStorage()
 // G11：传输层操作终态日志（traceId/operationId/durationMs/outcome/errorId；白名单字段）
 const operationLogger = createBoundedJsonlLogger({
@@ -76,6 +78,7 @@ function logStartupTiming(event, durationMs, issue) {
   operationLogger.append({
     module: "startup",
     event: `startup.${event}`,
+    traceId: process.env.MOON_BOOT_ATTEMPT,
     durationMs: Math.round(durationMs),
     level: issue ? "warn" : "info",
     outcome: issue ? "unknown" : "committed",
@@ -274,6 +277,8 @@ connectDirectoryHost(send)
 connectTranslationHost(send)
 connectOverlayHost(send)
 input.on("line", (line) => {
+logStartupTiming("nodeToEntry", entryEvaluatedAt)
+logStartupTiming("entryToRpcReady", performance.now() - entryEvaluatedAt)
   if (line.length > 16 * 1024 * 1024) return
   let request
   try {

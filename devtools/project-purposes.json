@@ -379,6 +379,7 @@
   "scripts/generate-model-contract.mjs": "从后端业务 schema 与操作定义生成 rpc.generated.ts，并支持 --check。",
   "scripts/github-release.mjs": "封装 GitHub Release 的查询与发布交互。",
   "scripts/normalize-release-manifest.mjs": "规范发行 manifest 的版本和资产引用。",
+  "scripts/measure-memory.ps1": "按指定 Windows 根进程采集整棵进程树的私有工作集。",
   "scripts/package-backend.mjs": "部署并整理独立的 Node 后端生产文件与依赖。",
   "scripts/package-node-runtime.mjs": "准备发行包内 Node 运行时。",
   "scripts/pdf-assets-plugin.ts": "让 PDF.js 所需 worker/资源沿正式构建输出。",
@@ -668,7 +669,6 @@
   "src/features/home/use-home-submission-navigation.ts": "协调首页提交完成后的会话导航。",
   "src/features/home/use-home-submission-ownership.ts": "管理首页提交及其材料的所有权关系。",
   "src/features/home/user-menu.tsx": "提供用户、设置等侧栏菜单。",
-  "src/features/home/workspace-picker.tsx": "选择当前工作区。",
   "src/features/materials/material-preparations.ts": "管理材料准备任务与身份。",
   "src/features/materials/material-service.ts": "封装材料选择、准备、上传、恢复、目录与预览服务及注入上下文。",
   "src/features/materials/material-sources-bridge.tsx": "把粘贴、拖入等来源监听接入当前视图生命周期。",
@@ -922,5 +922,6 @@
   "public/pet-rin/pat.webp": "桌宠被轻拍动作图像。",
   "public/pet-rin/tea.webp": "桌宠喝茶动作图像。",
   "src/features/pet-overlay/pending-approvals-dialog.tsx": "接收桌宠待审批事件并打开对应会话。",
-  "src/features/pet-overlay/use-pet-region.ts": "合并布局变化并更新桌宠原生窗口交互区域。"
+  "src/features/pet-overlay/use-pet-region.ts": "合并布局变化并更新桌宠原生窗口交互区域。",
+  "src/features/home/workspace-picker.tsx": "选择当前工作区。"
 }

@@ -8,10 +8,10 @@
 
 ```powershell
 pnpm install --frozen-lockfile
-pnpm tauri dev
+node --run desktop:dev
 ```
 
-`pnpm tauri dev` 同时启动开发页面和本机服务。浏览器可访问终端显示的地址，并复用运行中的桌面宿主；单独运行 `pnpm dev` 只启动页面，正式功能仍需宿主在线。当前仅运行开发模式，不安装或发布程序。
+`node --run desktop:dev` 使用项目本地的 Tauri 和 Vite，同一条命令启动开发页面和本机服务，省去两层 pnpm 常驻进程。原入口 `pnpm tauri dev` 仍可使用。浏览器可访问终端显示的地址，并复用运行中的桌面宿主；单独运行 `pnpm dev` 只启动页面。
 
 从插件详情选择「打开工作台」，或在仓库根目录运行 `pnpm --filter @moon/workbench dev` 单独启动。笔记（`/notes`）和 Skill（`/skills`）共用一个服务。默认端口 19830；已有配置优先沿用笔记端口，其次沿用 Skill 端口。可用 `MOON_WORKBENCH_PORT` 覆盖独立启动端口，或用 `MOON_DATA_DIR` 指向原 Moon 数据根目录。两项业务分别使用原插件目录，也可通过 `MOON_NOTES_DATA_DIR` 和 `MOON_SKILLS_DATA_DIR` 分别指定。Moon 首次使用时连接匹配的服务或启动一个新实例，退出时只关闭自己启动的进程。
 
@@ -36,6 +36,8 @@ Windows 安装时请选择用户目录之外、当前用户可写的位置，例
 “关于与更新”从 GitHub 稳定 Release 检查版本，下载后校验发布签名，再由用户选择安装并重启。默认自动检查、自动下载；已下载的匹配版本安装包会暂存于本地，重启应用后经签名校验通过可直接复用安装，无需重复下载。首次引入更新能力需手动安装新版本一次；开发模式不能安装正式更新。更新、重装和卸载均保留应用数据及外置数据目录。
 
 ## 开发资料与检查
+
+Windows 上可对正在运行的 Moon 执行 `./scripts/measure-memory.ps1 -RootProcessId <PID>`。正式版选择安装目录的主 `app.exe`，开发版选择本次 `node --run desktop:dev` 的启动进程。脚本默认取三次私有工作集并列出子进程。对照时保持页面、窗口数和空闲时间一致。数据目录的 `logs/moon-rust.jsonl` 和 `logs/moon-node.jsonl` 使用同一启动 traceId 记录创建子进程、Node 进入入口、RPC 就绪和宿主握手耗时。这些阶段使用各进程的单调时钟，部分时段重叠。
 
 - 插件规范：[docs/plugin-spec.md](docs/plugin-spec.md)，为插件协议唯一正文；正式类型与示例以文中列出的源码为准。
 
