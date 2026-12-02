@@ -364,6 +364,10 @@
   "eslint.config.js": "组合 JS、TypeScript、React Hooks 与项目 UI 一致性静态规则。",
   "index.html": "提供 Moon 正式页面的根节点、初始启动保护和模块脚本入口。",
   "package.json": "声明前端依赖、项目版本和 dev、构建、静态检查、契约生成等命令。",
+  "packages/plugin-sdk/package.json": "声明独立插件 SDK 的公开导出及构建依赖。",
+  "packages/plugin-sdk/vite.d.mts": "声明独立插件 Vite 预设的选项。",
+  "packages/plugin-sdk/vite.mjs": "生成不可变插件前端产物、运行时桥接与构建诊断。",
+  "packages/plugin-sdk/web.d.ts": "声明独立插件可使用的 Web API 及宿主接口。",
   "patches/@shadcn__registry@0.2.1.patch": "修复 shadcn 注册表的 SOCKS 目标端口和 HTTPS 隧道的 TLS 握手。",
   "pnpm-lock.yaml": "锁定 pnpm 工作区依赖的实际解析结果。",
   "pnpm-workspace.yaml": "配置 pnpm 工作区与依赖部署规则。",
@@ -933,5 +937,7 @@
   "public/pet-rin/pat.webp": "桌宠被轻拍动作图像。",
   "public/pet-rin/tea.webp": "桌宠喝茶动作图像。",
   "src/features/pet-overlay/pending-approvals-dialog.tsx": "接收桌宠待审批事件并打开对应会话。",
-  "src/features/pet-overlay/use-pet-region.ts": "合并布局变化并更新桌宠原生窗口交互区域。"
+  "src/features/pet-overlay/use-pet-region.ts": "合并布局变化并更新桌宠原生窗口交互区域。",
+  "packages/plugin-sdk/host-types.d.ts": "声明独立 Web 插件可消费的宿主返回类型。",
+  "packages/plugin-sdk/theme.css": "公开 Moon 主题的 Tailwind 变量映射。"
 }

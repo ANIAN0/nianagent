@@ -29,6 +29,14 @@ export const directoryRules = {
     "独立工作台应用",
     "工作台页面、同源 HTTP 入口与服务器适配集中在 apps/workbench。",
   ],
+  packages: [
+    "可独立消费的公开包",
+    "版本化 SDK 在核心之外提供公开接口和构建工具。",
+  ],
+  "packages/plugin-sdk": [
+    "Moon 插件前端 SDK",
+    "提供独立构建预设与前端公开类型。",
+  ],
   src: [
     "正式网页应用",
     "React 只持有界面状态，通过共享 RPC 调用本机或远程宿主。",

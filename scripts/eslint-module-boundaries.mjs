@@ -26,6 +26,8 @@ const BOUNDARY_PORTS = new Set([
 ])
 
 const UI_PORTS = new Set([
+  "packages/plugin-sdk/web",
+  "packages/plugin-sdk/vite",
   "src/features/plugins/plugin-api",
   "src/features/plugins/plugin-service",
   "src/lib/rpc/client",

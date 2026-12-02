@@ -1,0 +1,27 @@
+{
+  "name": "@moon/plugin-sdk",
+  "version": "1.3.0",
+  "files": [
+    "web.d.ts",
+    "vite.mjs",
+    "vite.d.mts",
+    "host-types.d.ts",
+    "theme.css"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./web.d.ts"
+    },
+    "./vite": {
+      "types": "./vite.d.mts",
+      "default": "./vite.mjs"
+    },
+    "./theme.css": "./theme.css"
+  },
+  "peerDependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "vite": "^8.0.0"
+  }
+}

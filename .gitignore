@@ -38,6 +38,11 @@ dist-ssr
 # Packaged Node backend
 /src-tauri/runtime/
 
+# Immutable local plugin builds
+.moon-builds/
+.moon-ready.json
+.moon-build-error.json
+
 # Session-local assistant workspace artifacts
 /.zcode/
 /skills-lock.json
