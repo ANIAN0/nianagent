@@ -6,7 +6,16 @@ export interface PluginWebSDK {
   React: typeof React
   portalContainer: HTMLElement
   ui: Record<
-    "Button" | "Input" | "Field" | "FieldLabel" | "FieldDescription" | "Badge",
+    | "Button"
+    | "Input"
+    | "Field"
+    | "FieldLabel"
+    | "FieldDescription"
+    | "Badge"
+    | "Alert"
+    | "AlertTitle"
+    | "AlertDescription"
+    | "Skeleton",
     React.ElementType
   >
   call<T>(
@@ -15,6 +24,12 @@ export interface PluginWebSDK {
     sessionId?: string,
     signal?: AbortSignal
   ): Promise<T>
+  host: {
+    isRemote: boolean
+    openLocalUrl(url: string): Promise<void>
+    notify(message: string, options?: { tone?: "success" | "error" }): void
+    refresh(): void
+  }
   resource(path: string, signal?: AbortSignal): Promise<string>
   onEvent?(event: string, listener: (payload: unknown) => void): () => void
 }
