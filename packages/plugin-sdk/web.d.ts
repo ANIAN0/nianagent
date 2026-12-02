@@ -1,4 +1,14 @@
 import type * as React from "react"
+import type {
+  ConversationChatTool,
+  InstalledEditor,
+  PluginRuntimeSnapshot,
+} from "./host-types"
+export type {
+  ConversationChatTool,
+  InstalledEditor,
+  PluginRuntimeSnapshot,
+} from "./host-types"
 
 export type PluginWebConfiguration = {
   enabled: boolean
@@ -12,33 +22,78 @@ export interface PluginWebSDK {
   React: typeof React
   portalContainer: HTMLElement
   ui: Record<
-    | "Button"
-    | "Input"
-    | "Field"
-    | "FieldLabel"
-    | "FieldDescription"
-    | "Badge"
     | "Alert"
-    | "AlertTitle"
     | "AlertDescription"
-    | "Skeleton"
-    | "Switch"
+    | "AlertTitle"
+    | "AlertDialog"
+    | "AlertDialogAction"
+    | "AlertDialogCancel"
+    | "AlertDialogContent"
+    | "AlertDialogDescription"
+    | "AlertDialogFooter"
+    | "AlertDialogHeader"
+    | "AlertDialogTitle"
+    | "Button"
+    | "Checkbox"
+    | "Dialog"
+    | "DialogContent"
+    | "DialogFooter"
+    | "DialogHeader"
+    | "DialogTitle"
+    | "DialogDescription"
+    | "DialogTrigger"
+    | "DialogClose"
+    | "DropdownMenu"
+    | "DropdownMenuContent"
+    | "DropdownMenuItem"
+    | "DropdownMenuSeparator"
+    | "DropdownMenuTrigger"
+    | "DropdownMenuGroup"
+    | "Empty"
+    | "EmptyContent"
+    | "EmptyHeader"
+    | "EmptyTitle"
+    | "EmptyDescription"
+    | "Input"
     | "Select"
     | "SelectContent"
     | "SelectItem"
     | "SelectTrigger"
     | "SelectValue"
-    | "Dialog"
-    | "DialogContent"
-    | "DialogDescription"
-    | "DialogFooter"
-    | "DialogHeader"
-    | "DialogTitle"
-    | "DialogClose"
-    | "DialogTrigger"
     | "SelectGroup"
     | "SelectLabel"
-    | "SelectSeparator",
+    | "SelectSeparator"
+    | "Skeleton"
+    | "Table"
+    | "TableBody"
+    | "TableCell"
+    | "TableCellText"
+    | "TableHead"
+    | "TableHeader"
+    | "TableRow"
+    | "Tabs"
+    | "TabsContent"
+    | "TabsList"
+    | "TabsTrigger"
+    | "Field"
+    | "FieldLabel"
+    | "FieldDescription"
+    | "FieldGroup"
+    | "FieldLegend"
+    | "FieldSet"
+    | "Badge"
+    | "Switch"
+    | "Collapsible"
+    | "CollapsibleContent"
+    | "CollapsibleTrigger"
+    | "Sheet"
+    | "SheetContent"
+    | "SheetHeader"
+    | "SheetTitle"
+    | "Separator"
+    | "MarkdownEditor"
+    | "ReadOnlyPatch"
+    | "ButtonPrimitive",
     React.ElementType
   >
   call<T>(
@@ -58,6 +113,24 @@ export interface PluginWebSDK {
       signal?: AbortSignal
     ): Promise<PluginWebConfiguration>
     onConfigurationChange(listener: () => void): () => void
+    storage: {
+      getItem(key: string): string | null
+      setItem(key: string, value: string): void
+    }
+    runtimeSnapshot?: (signal?: AbortSignal) => Promise<PluginRuntimeSnapshot>
+    files?: {
+      tools(
+        sessionId: string,
+        signal: AbortSignal
+      ): Promise<ConversationChatTool[]>
+      desktop?: {
+        editors(): Promise<InstalledEditor[]>
+        chooseEditor(): Promise<string | null>
+        exportFile(path: string, name: string): Promise<string | null>
+        open(path: string, program: string | null): Promise<void>
+      }
+    }
+
     openLocalUrl(url: string): Promise<void>
     notify(message: string, options?: { tone?: "success" | "error" }): void
     refresh(): void
