@@ -12,6 +12,8 @@ export async function GET() {
       skillManagementVersion: 1,
       projectDataRoot: core.projectDataRoot,
       app: "moon-workbench",
+      protocol: 1,
+      developmentId: process.env.MOON_WORKBENCH_DEV_ID,
       pid: process.pid,
       port: core.port,
       dataDirs: core.dataDirs,

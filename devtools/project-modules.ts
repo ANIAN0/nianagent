@@ -109,6 +109,7 @@ export const codeModules = [
       "backend/plugin",
       "backend/loopback-host.mjs",
       "backend/workbench-settings.mjs",
+      "backend/workbench-upgrade.mjs",
       "backend/activity-log",
       "backend/extension",
       "backend/extensions",

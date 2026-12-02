@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto"
 import { NextResponse, type NextRequest } from "next/server"
 import { isPreviewHost } from "./server/notes/preview.mjs"
 import {
@@ -22,9 +23,50 @@ export function proxy(request: NextRequest) {
       origin !== `http://127.0.0.1:${port}` &&
       origin !== `http://localhost:${port}`
     ) {
-      return NextResponse.json({ error: "仅允许工作台同源访问。" }, { status: 403 })
+      return NextResponse.json(
+        { error: "仅允许工作台同源访问。" },
+        { status: 403 }
+      )
     }
     const headers = new Headers(request.headers)
+    const token = process.env.MOON_WORKBENCH_LINK_TOKEN
+    if (token) {
+      const matches = (value: string | null | undefined) => {
+        const actual = Buffer.from(value ?? "")
+        const expected = Buffer.from(token)
+        return (
+          actual.length === expected.length && timingSafeEqual(actual, expected)
+        )
+      }
+      const cookie = `moon_workbench_${port}`
+      const invitation = request.nextUrl.searchParams.get(
+        "moonWorkbenchSession"
+      )
+      if (invitation !== null) {
+        if (request.method !== "GET" || !matches(invitation))
+          return new NextResponse(null, { status: 403 })
+        const clean = request.nextUrl.clone()
+        clean.searchParams.delete("moonWorkbenchSession")
+        const response = NextResponse.redirect(clean, {
+          headers: {
+            "referrer-policy": "no-referrer",
+            "cache-control": "no-store",
+          },
+        })
+        response.cookies.set(cookie, token, {
+          httpOnly: true,
+          sameSite: "strict",
+          path: "/",
+        })
+        return response
+      }
+      if (
+        !matches(headers.get("x-moon-workbench-token")) &&
+        !matches(request.cookies.get(cookie)?.value)
+      )
+        return new NextResponse(null, { status: 403 })
+      headers.delete("x-moon-workbench-token")
+    }
     headers.delete(previewHostHeader)
     headers.delete(previewPathHeader)
     return NextResponse.next({
@@ -32,10 +74,7 @@ export function proxy(request: NextRequest) {
       headers: { "content-security-policy": "frame-ancestors 'none'" },
     })
   }
-  if (
-    !host ||
-    !isPreviewHost(host, port)
-  ) {
+  if (!host || !isPreviewHost(host, port)) {
     return new NextResponse(null, { status: 404 })
   }
   if (request.method !== "GET") {

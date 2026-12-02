@@ -2,8 +2,20 @@
 // 内置插件本机回环托管的公共构件：子进程监管与 JSON 响应。
 // Host/Origin 校验由各插件执行（MCP 使用官方 SDK 校验器），此处只沉淀双方重复的实现。
 import { spawn } from "node:child_process"
+import { randomBytes, randomUUID } from "node:crypto"
 import { access, readFile } from "node:fs/promises"
-import { portIsFree, killProcessTree as killTree } from "./plugin-processes.mjs"
+import {
+  createPluginProcesses,
+  portIsFree,
+  killProcessTree as killTree,
+} from "./plugin-processes.mjs"
+import { createPluginScope } from "./plugin-scope.mjs"
+import {
+  acceptsWorkbenchData,
+  createWorkbenchUpgradeStore,
+  validateUpgradeIntent,
+} from "./workbench-upgrade.mjs"
+import { check } from "./plugin-primitives.mjs"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { replaceJson } from "./atomic-file.mjs"
@@ -76,8 +88,78 @@ export function createWorkbenchSupervisor(plugins, logs) {
   const settingsFile = workbenchSettingsFile(plugins)
   const label = "共享工作台"
   const packaged = process.env.MOON_DESKTOP_PACKAGED === "1"
+  let pluginRelease = null
+  let linkToken = ""
+  let development = null
+  let recovery = null
+  let unverifiedData = false
+  const upgrade = createWorkbenchUpgradeStore(plugins, dataDirs)
+  const migrationScope = createPluginScope()
+  const migrationProcesses = createPluginProcesses(
+    "moon-workbench-migration",
+    migrationScope.scope
+  )
   const installedRelease = () =>
-    readWorkbenchRelease(sharedDir, activeReleaseFile)
+    pluginRelease ||
+    (packaged ? readWorkbenchRelease(sharedDir, activeReleaseFile) : null)
+  const requestHeaders = (candidate = development) => {
+    const token = candidate?.token || linkToken
+    return token ? { "x-moon-workbench-token": token } : {}
+  }
+  async function checkCompatibleData(release) {
+    const actual = await upgrade.version()
+    check(
+      acceptsWorkbenchData(release, actual),
+      `现有工作台数据版本为 ${actual}，所选构建不可安全写入。`
+    )
+    return actual
+  }
+
+  function pickRelease(release) {
+    pluginRelease = release
+    linkToken = release ? randomBytes(24).toString("base64url") : ""
+    attempted = false
+  }
+
+  async function holdRecovery(intent, release, failure) {
+    const actual = await upgrade.version().catch(() => null)
+    const backup = await upgrade.complete(intent).catch(() => undefined)
+    recovery = {
+      transactionId: intent.id,
+      targetBuildId: intent.buildId,
+      phase: intent.phase,
+      ...(actual !== null ? { actualVersion: actual } : {}),
+      canRestore: Boolean(backup),
+      readable:
+        actual !== null && acceptsWorkbenchData(release, actual, "read"),
+      reason: failure,
+    }
+    issue = failure
+    category = "config_error"
+  }
+
+  async function runMigration(release, intent) {
+    const result = await migrationProcesses.processes.exec({
+      binary: process.execPath,
+      args: [release.migration],
+      cwd: dirname(release.entry),
+      managed: true,
+      timeoutMs: 300000,
+      maxStdoutBytes: 1024 * 1024,
+      env: {
+        MOON_NOTES_DATA_DIR: dataDirs.notes,
+        MOON_SKILLS_DATA_DIR: dataDirs.skills,
+        MOON_SESSIONS_DATA_DIR: dataDirs.sessions,
+        MOON_WORKBENCH_MIGRATION_FROM: String(intent.beforeVersion),
+        MOON_WORKBENCH_MIGRATION_TO: String(intent.targetVersion),
+      },
+    })
+    check(result.code === 0, "工作台迁移程序未成功退出。")
+    check(
+      (await upgrade.version()) === intent.targetVersion,
+      "工作台实际版本与迁移目标不一致。"
+    )
+  }
   let settings
   let loading
   const loadSettings = async () => {
@@ -122,10 +204,21 @@ export function createWorkbenchSupervisor(plugins, logs) {
     }
   }
 
-  const baseUrl = () => `http://127.0.0.1:${settings.port}`
+  const currentPort = () => development?.port ?? settings.port
+  const baseUrl = () => `http://127.0.0.1:${currentPort()}`
+  const browserUrl = (path) => {
+    const url = new URL(path, baseUrl())
+    const token = development?.token || linkToken
+    if (token) url.searchParams.set("moonWorkbenchSession", token)
+    return url
+  }
   const resolvedBaseUrl = async () => {
+    check(
+      !changing && !recovery && !unverifiedData,
+      "请等待共享工作台切换或恢复完成。"
+    )
     await loadSettings()
-    const { port } = settings
+    const port = currentPort()
     if (!(await probeHealth(port))) {
       throw new Error("当前数据实例的工作台未就绪，请在插件详情中检查服务。")
     }
@@ -133,29 +226,41 @@ export function createWorkbenchSupervisor(plugins, logs) {
   }
 
   const verifiedSessionUrl = async (path) => {
+    check(
+      !changing && !recovery && !unverifiedData,
+      "请等待共享工作台切换或恢复完成。"
+    )
     await loadSettings()
-    const { port } = settings
+    const port = currentPort()
     const pid = await probeInstance(port)
     if (!pid) throw new Error("当前数据实例的工作台未就绪。")
-    const url = new URL(`http://127.0.0.1:${port}${path}`)
+    const url = browserUrl(path)
     url.searchParams.set("workbenchPid", String(pid))
     return url.href
   }
 
-  const probeInstance = async (port, timeoutMs = 1500) => {
+  const probeInstance = async (
+    port,
+    timeoutMs = 1500,
+    candidate = development
+  ) => {
     try {
-      const release = packaged ? await installedRelease() : null
+      const release = candidate ? null : await installedRelease()
       const response = await fetch(`http://127.0.0.1:${port}/api/health`, {
         signal: AbortSignal.timeout(timeoutMs),
         redirect: "error",
+        headers: requestHeaders(candidate),
       })
       if (!response.ok) return false
       const body = await response.json().catch(() => null)
       const matches =
         body?.ok === true &&
         body.app === "moon-workbench" &&
+        (!candidate ||
+          (body.protocol === 1 && body.developmentId === candidate.identity)) &&
         (!release || body.buildId === release.buildId) &&
-        (![...activeModules].some(token => token.description === "skills") ||
+        (!pluginRelease || body.protocol === pluginRelease.protocol) &&
+        (![...activeModules].some((token) => token.description === "skills") ||
           (body.skillManagementVersion === 1 &&
             typeof body.projectDataRoot === "string" &&
             relative(body.projectDataRoot, resolve(plugins, "..")) === "")) &&
@@ -176,24 +281,25 @@ export function createWorkbenchSupervisor(plugins, logs) {
     }
   }
 
-  const probeHealth = async (port = settings.port, timeoutMs = 1500) =>
+  const probeHealth = async (port = currentPort(), timeoutMs = 1500) =>
     Boolean(await probeInstance(port, timeoutMs))
 
   const startChild = async (port) => {
     // 默认走版本化 standalone 产物（支持运行中构建新版后「重启服务」无缝切换，无 Windows EBUSY 锁）；
     // 设置 MOON_WORKBENCH_DEV=1 可使用 Next 开发服务。
     const devEnv = (process.env.MOON_WORKBENCH_DEV || "").trim()
-    const release = packaged ? await installedRelease() : null
+    const release = await installedRelease()
     const devMode =
       !packaged &&
+      !pluginRelease &&
       devEnv
         .split(",")
         .some((value) =>
           ["1", "notes", "skills", "sessions"].includes(value.trim())
         )
-    const packagedEntry = release
-      ? join(sharedDir, release.directory, "server.js")
-      : null
+    const packagedEntry =
+      pluginRelease?.entry ??
+      (release ? join(sharedDir, release.directory, "server.js") : null)
     if (packagedEntry && !(await exists(packagedEntry))) {
       throw Object.assign(new Error(`缺少随包工作台入口：${packagedEntry}`), {
         category: "config_error",
@@ -207,6 +313,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
     const env = {
       ...process.env,
       MOON_WORKBENCH_BUILD_ID: release?.buildId,
+      MOON_WORKBENCH_LINK_TOKEN: linkToken || undefined,
       PORT: String(port),
       HOSTNAME: "127.0.0.1",
       MOON_NOTES_DATA_DIR: dataDirs.notes,
@@ -219,7 +326,28 @@ export function createWorkbenchSupervisor(plugins, logs) {
     }
 
     let proc
-    if (!devMode && standaloneEntry) {
+    if (
+      pluginRelease &&
+      process.platform === "win32" &&
+      process.env.MOON_DESKTOP_EXECUTABLE
+    ) {
+      proc = spawn(
+        process.env.MOON_DESKTOP_EXECUTABLE,
+        [
+          "--moon-managed-child",
+          "--stdin-mode=null",
+          "--",
+          process.execPath,
+          standaloneEntry,
+        ],
+        {
+          cwd: dirname(standaloneEntry),
+          env: { ...env, MOON_BACKEND_PID: String(process.pid) },
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+        }
+      )
+    } else if (!devMode && standaloneEntry) {
       proc = spawn(process.execPath, [standaloneEntry], {
         detached: process.platform !== "win32",
         cwd: dirname(standaloneEntry),
@@ -348,6 +476,12 @@ export function createWorkbenchSupervisor(plugins, logs) {
   }
 
   const restartChild = async () => {
+    if (development) {
+      if (!(await probeHealth()))
+        throw new Error("关联的 Next 开发服务未通过探活，请在原启动处检查。")
+      adopt(null)
+      return
+    }
     if (external && (await probeHealth())) {
       if (running) throw new Error("工作台由外部启动，请在原启动处重启。")
       adopt(null)
@@ -367,7 +501,13 @@ export function createWorkbenchSupervisor(plugins, logs) {
   const ensureRunning = async () => {
     await loadSettings()
     await releasing
-    if (closed || changing) return false
+    if (closed || changing || recovery || unverifiedData) return false
+    if (development) {
+      external = true
+      running = await probeHealth(development.port, 5000)
+      issue = running ? "" : "关联的 Next 开发服务已断开。"
+      return running
+    }
     if (connecting) return connecting
     if (attempted) {
       const port = settings.port
@@ -397,8 +537,8 @@ export function createWorkbenchSupervisor(plugins, logs) {
 
   const statusValue = (kind, healthy) => ({
     running: healthy,
-    url: `${baseUrl()}/${kind}`,
-    port: settings.port,
+    url: browserUrl(`/${kind}`).href,
+    port: currentPort(),
     revision: settings.revision,
     issue:
       issue ||
@@ -457,6 +597,8 @@ export function createWorkbenchSupervisor(plugins, logs) {
           if (input.revision !== settings.revision) {
             throw new Error("配置已变化，请重新读取。")
           }
+          if (development)
+            throw new Error("请在开发服务的启动命令中修改端口，再重新关联。")
           signal?.throwIfAborted()
           if (!child && (await probeHealth())) {
             adopt(null)
@@ -492,6 +634,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
     return {
       isRunning: async () => !paused && (await ensureRunning()) && !paused,
       baseUrl,
+      requestHeaders,
       resolvedBaseUrl,
       baseOperations,
       statusText: () =>
@@ -527,11 +670,216 @@ export function createWorkbenchSupervisor(plugins, logs) {
   }
 
   return {
+    async connectDevelopment(candidate) {
+      return change(async () => {
+        if (!candidate && !development) return
+        check(!recovery && !unverifiedData, "请先完成共享工作台迁移恢复。")
+        if (
+          candidate &&
+          !(await probeInstance(candidate.port, 5000, candidate))
+        )
+          throw new Error("本机开发服务的身份、凭据、端口或数据目录不匹配。")
+        if (child) await stopChild()
+        development = candidate
+        external = Boolean(candidate)
+        running = Boolean(candidate)
+        attempted = false
+        issue = ""
+      })
+    },
+    async selectRelease(
+      release,
+      { startup = false, journal = undefined } = {}
+    ) {
+      if (startup) {
+        if (recovery || unverifiedData) return
+        await checkCompatibleData(release)
+        pickRelease(release)
+        return
+      }
+      return change(async () => {
+        check(!recovery && !unverifiedData, "请先完成共享工作台迁移恢复。")
+        check(
+          !development && !(external && running),
+          "请先断开自启工作台再切换共享构建。"
+        )
+        const actual = await upgrade.version()
+        const migrate =
+          release &&
+          actual !== null &&
+          actual !== release.dataSchemaVersion &&
+          !!release.migration
+        check(
+          migrate ? journal : acceptsWorkbenchData(release, actual),
+          "目标构建不可安全写入现有数据，需要迁移程序。"
+        )
+        const previous = pluginRelease
+        const previousToken = linkToken
+        const restart = !!child
+        let intent
+        let wroteData = false
+        const advance = async (phase) => {
+          intent = { ...intent, phase }
+          await journal.set(intent, intent.id)
+        }
+        try {
+          if (migrate) {
+            intent = {
+              id: randomUUID(),
+              buildId: release.buildId,
+              beforeVersion: actual,
+              targetVersion: release.dataSchemaVersion,
+              phase: "backing-up",
+            }
+            await journal.set(intent)
+          }
+          if (restart) await stopChild()
+          if (intent) {
+            check(
+              await portIsFree(settings.port),
+              "共享工作台端口仍在使用，暂缓数据库迁移。"
+            )
+            await upgrade.backup(intent)
+            await advance("ready")
+            await advance("migrating")
+            wroteData = true
+            await runMigration(release, intent)
+            await advance("validating")
+          }
+          pickRelease(release)
+          if (intent || (restart && activeModules.size)) {
+            adopt(await connect(settings.port))
+            attempted = true
+          }
+          if (journal) await journal.commit()
+        } catch (error) {
+          await stopChild()
+          pickRelease(previous)
+          linkToken = previousToken
+          if (wroteData) {
+            await holdRecovery(
+              intent,
+              release,
+              "迁移或候选探活未完成。请恢复备份，或核对后继续激活候选构建。"
+            )
+          } else {
+            if (intent) await journal.set(undefined, intent.id).catch(() => {})
+            if (restart) {
+              try {
+                await checkCompatibleData(previous)
+                adopt(await connect(settings.port))
+                attempted = true
+              } catch (failure) {
+                rememberIssue(failure)
+              }
+            }
+          }
+          throw error
+        }
+      })
+    },
+    async reconcileUpgrade(intent, release, journal, action = "startup") {
+      return change(async () => {
+        validateUpgradeIntent(intent)
+        const reason =
+          development || (external && running)
+            ? "请先断开自启工作台再恢复数据。"
+            : undefined
+        if (!reason && child) await stopChild()
+        const occupied =
+          reason ||
+          (!(await portIsFree(settings.port)) &&
+            "共享工作台端口仍在使用，请先停止占用服务。")
+        if (occupied) {
+          await holdRecovery(intent, release, occupied)
+          if (action !== "startup") throw new Error(occupied)
+          return "blocked"
+        }
+        unverifiedData = false
+        if (action === "restore" || intent.phase === "restoring") {
+          check(await upgrade.complete(intent), "工作台备份未完成，无法恢复。")
+          intent = { ...intent, phase: "restoring" }
+          await journal.set(intent, intent.id)
+          try {
+            await upgrade.restore(intent)
+            await journal.set(undefined, intent.id)
+            recovery = null
+            issue = ""
+            return "previous"
+          } catch (error) {
+            await holdRecovery(
+              intent,
+              release,
+              "恢复尚未完成。修复数据目录后可继续恢复。"
+            )
+            if (action !== "startup") throw error
+            return "blocked"
+          }
+        }
+        let actual
+        try {
+          actual = await upgrade.version()
+        } catch (error) {
+          await holdRecovery(
+            intent,
+            release,
+            "无法读取当前数据库版本，请从迁移前备份恢复。"
+          )
+          if (action !== "startup") throw error
+          return "blocked"
+        }
+        if (
+          ["backing-up", "ready"].includes(intent.phase) &&
+          actual === intent.beforeVersion &&
+          action === "startup"
+        ) {
+          await journal.set(undefined, intent.id)
+          return "previous"
+        }
+        if (
+          release &&
+          actual === intent.targetVersion &&
+          acceptsWorkbenchData(release, actual)
+        ) {
+          pickRelease(release)
+          try {
+            adopt(await connect(settings.port))
+            attempted = true
+            await journal.commit()
+            recovery = null
+            issue = ""
+            return "target"
+          } catch (error) {
+            await stopChild()
+            await holdRecovery(
+              intent,
+              release,
+              "候选构建未通过探活，迁移备份仍可恢复。"
+            )
+            if (action !== "startup") throw error
+            return "blocked"
+          }
+        }
+        await holdRecovery(
+          intent,
+          release,
+          "实际数据版本无法确认可写，请恢复完成的迁移前备份。"
+        )
+        if (action !== "startup") throw new Error(recovery.reason)
+        return "blocked"
+      })
+    },
+    recoveryStatus: () => recovery,
+    blockUnverifiedData() {
+      unverifiedData = true
+      issue = "工作台迁移记录无法安全读取。保留现有数据，等待恢复。"
+      category = "config_error"
+    },
     forModule,
     resolvedBaseUrl,
     verifiedSessionUrl,
     runtimeSnapshot() {
-      if (!activeModules.size && !running && !issue) return []
+      if (!activeModules.size && !running && !issue && !recovery) return []
       const errorCategory = issue
         ? category
         : external && !running
@@ -551,13 +899,20 @@ export function createWorkbenchSupervisor(plugins, logs) {
           name: label,
           running,
           external,
-          ...(settings && { port: settings.port }),
+          ...(settings && { port: currentPort() }),
           ...(child?.pid && { pid: child.pid }),
           activeModules: [
             ...new Set([...activeModules].map((token) => token.description)),
           ],
           errorCategory,
-          statusLabel: labels[errorCategory],
+          statusLabel: recovery ? "等待迁移恢复" : labels[errorCategory],
+          ...(recovery ? { recovery } : {}),
+          ...(development
+            ? { developmentId: development.identity, protocol: 1 }
+            : pluginRelease && {
+                buildId: pluginRelease.buildId,
+                protocol: pluginRelease.protocol,
+              }),
         },
       ]
     },
@@ -565,7 +920,9 @@ export function createWorkbenchSupervisor(plugins, logs) {
       if (closing) return closing
       closed = true
       lifecycle.abort()
+      migrationScope.transition("closing")
       closing = (async () => {
+        await migrationProcesses.stop(true)
         await changing?.catch(() => {})
         await connecting
         await releasing

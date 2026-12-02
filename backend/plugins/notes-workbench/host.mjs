@@ -20,6 +20,7 @@ export async function activate(host) {
       method: "POST",
       redirect: "error",
       headers: {
+        ...supervisor.requestHeaders?.(),
         "content-type": "application/json",
         "x-moon-source": context?.source || "pi",
         "x-moon-trace": traceId,

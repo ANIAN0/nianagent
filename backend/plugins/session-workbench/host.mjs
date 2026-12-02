@@ -13,7 +13,10 @@ export async function activate(host) {
       await fetch(`${url}/api/sessions/module-state`, {
         method: "POST",
         redirect: "error",
-        headers: { "content-type": "application/json" },
+        headers: {
+          ...supervisor.requestHeaders?.(),
+          "content-type": "application/json",
+        },
         body: JSON.stringify({ enabled }),
         signal: AbortSignal.timeout(1500),
       })
@@ -43,8 +46,10 @@ export async function activate(host) {
     const response = await fetch(`${supervisor.baseUrl()}${path}`, {
       method,
       redirect: "error",
-      headers:
-        method === "POST" ? { "content-type": "application/json" } : undefined,
+      headers: {
+        ...supervisor.requestHeaders?.(),
+        ...(method === "POST" ? { "content-type": "application/json" } : {}),
+      },
       body: method === "POST" ? JSON.stringify(bodyObj ?? {}) : undefined,
       signal,
     })
@@ -80,6 +85,7 @@ export async function activate(host) {
             method: "POST",
             redirect: "error",
             headers: {
+              ...supervisor.requestHeaders?.(),
               "content-type": "application/json",
               ...(context?.source
                 ? { "x-moon-source": String(context.source) }

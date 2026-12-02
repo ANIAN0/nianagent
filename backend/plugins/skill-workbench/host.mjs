@@ -30,6 +30,7 @@ export async function activate(host) {
             method: "POST",
             redirect: "error",
             headers: {
+              ...supervisor.requestHeaders?.(),
               "content-type": "application/json",
               ...(context?.source
                 ? { "x-moon-source": String(context.source) }
@@ -79,6 +80,7 @@ export async function activate(host) {
             method: "POST",
             redirect: "error",
             headers: {
+              ...supervisor.requestHeaders?.(),
               "content-type": "application/json",
               ...(context?.traceId ? { "x-moon-trace": context.traceId } : {}),
             },

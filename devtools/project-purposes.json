@@ -350,6 +350,7 @@
   "backend/telemetry-contract.mjs": "定义前端性能遥测上报的 schema、操作契约与目录说明。",
   "backend/telemetry.mjs": "接收前端性能卡顿样本并按白名单字段写入本机诊断日志。",
   "backend/tsconfig.json": "通过 checkJs/类型环境检查后端 JavaScript。",
+  "backend/workbench-upgrade.mjs": "保存共享工作台迁移备份并提供可续接的恢复流程。",
   "backend/workbench-pi.test.mjs": "正式回归：正式 PluginHost/Pi 工具契约、代次、租约和生命周期。",
   "backend/workspace-contract.mjs": "定义工作区的 schema、操作或事件，以及目录说明。",
   "backend/workspaces.mjs": "保存工作区登记、选择和移除，并协调目录选择。",
