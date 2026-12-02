@@ -1,5 +1,11 @@
 import type * as React from "react"
 
+export type PluginWebConfiguration = {
+  enabled: boolean
+  revision: number
+  configuration: string
+}
+
 export interface PluginWebSDK {
   apiVersion: 1
   pluginId: string
@@ -15,7 +21,24 @@ export interface PluginWebSDK {
     | "Alert"
     | "AlertTitle"
     | "AlertDescription"
-    | "Skeleton",
+    | "Skeleton"
+    | "Switch"
+    | "Select"
+    | "SelectContent"
+    | "SelectItem"
+    | "SelectTrigger"
+    | "SelectValue"
+    | "Dialog"
+    | "DialogContent"
+    | "DialogDescription"
+    | "DialogFooter"
+    | "DialogHeader"
+    | "DialogTitle"
+    | "DialogClose"
+    | "DialogTrigger"
+    | "SelectGroup"
+    | "SelectLabel"
+    | "SelectSeparator",
     React.ElementType
   >
   call<T>(
@@ -26,12 +49,21 @@ export interface PluginWebSDK {
   ): Promise<T>
   host: {
     isRemote: boolean
+    isDesktop: boolean
+    readConfiguration(
+      signal?: AbortSignal
+    ): Promise<PluginWebConfiguration | undefined>
+    configure(
+      configuration: PluginWebConfiguration,
+      signal?: AbortSignal
+    ): Promise<PluginWebConfiguration>
+    onConfigurationChange(listener: () => void): () => void
     openLocalUrl(url: string): Promise<void>
     notify(message: string, options?: { tone?: "success" | "error" }): void
     refresh(): void
   }
   resource(path: string, signal?: AbortSignal): Promise<string>
-  onEvent?(event: string, listener: (payload: unknown) => void): () => void
+  onEvent(event: string, listener: (payload: unknown) => void): () => void
 }
 
 export type PluginPageProps = {
