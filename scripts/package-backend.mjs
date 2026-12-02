@@ -1,4 +1,4 @@
-import { rm, readFile, lstat, writeFile } from "node:fs/promises"
+import { mkdir, rename, rm, readFile, lstat, writeFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { resolve, relative } from "node:path"
 import { spawnSync } from "node:child_process"
@@ -15,10 +15,17 @@ import {
   writeRuntimeInventory,
 } from "./runtime-packaging.mjs"
 import { assembleWorkbench, buildWorkbench } from "./workbench-packaging.mjs"
+import { assembleBundledPluginWeb } from "./bundled-plugin-web.mjs"
+import {
+  fetchOfficialPlugin,
+  officialPluginBackendPins,
+  officialPluginPins,
+} from "./fetch-official-plugin.mjs"
 const root = fileURLToPath(new URL("../", import.meta.url))
 const output = resolve(root, "src-tauri/runtime")
 const sourceFiles = await backendSourceFiles(resolve(root, "backend"))
-buildWorkbench()
+const externalWorkbench = officialPluginPins["moon-workbench"]?.bundled === true
+if (!externalWorkbench) buildWorkbench()
 if (relative(root, output).replaceAll("\\", "/") !== "src-tauri/runtime")
   throw new Error("Invalid backend output path")
 for (const directory of [resolve(root, "src-tauri"), output]) {
@@ -65,10 +72,32 @@ for (const file of sourceFiles) {
     throw new Error(`Backend deployment omitted or changed ${file}`)
 }
 await packageNodeRuntime(output)
-const buildId = (
-  await readFile(resolve(root, workbenchAppPath, ".next/BUILD_ID"), "utf8")
-).trim()
-await assembleWorkbench(resolve(output, workbenchReleasePath(buildId)))
+const buildId = externalWorkbench
+  ? officialPluginPins["moon-workbench"].buildId
+  : (
+      await readFile(resolve(root, workbenchAppPath, ".next/BUILD_ID"), "utf8")
+    ).trim()
+const workbenchOutput = resolve(output, workbenchReleasePath(buildId))
+if (externalWorkbench) {
+  const workbenchArtifact = resolve(output, "workbench/official-staging")
+  await fetchOfficialPlugin("moon-workbench", workbenchArtifact)
+  await mkdir(resolve(output, "workbench"), { recursive: true })
+  await rename(resolve(workbenchArtifact, "app"), workbenchOutput)
+  await rm(workbenchArtifact, { recursive: true })
+} else await assembleWorkbench(workbenchOutput)
+for (const [id, pin] of Object.entries(officialPluginPins)) {
+  if (id !== "moon-workbench" && pin.bundled === true)
+    await fetchOfficialPlugin(id, resolve(output, "official-plugins", id))
+}
+for (const [id, pin] of Object.entries(officialPluginBackendPins)) {
+  if (pin.bundled === true)
+    await fetchOfficialPlugin(
+      id,
+      resolve(output, "official-plugin-backends", id),
+      "backend"
+    )
+}
 await writeFile(resolve(output, packagedReleaseFile), buildId, "utf8")
+await assembleBundledPluginWeb(output)
 await writeRuntimeInventory(output)
 await verifyRuntimeResources(output)

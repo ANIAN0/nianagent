@@ -1,0 +1,25 @@
+{
+  "name": "remote-access",
+  "displayName": "远程访问",
+  "version": "0.2.0",
+  "private": true,
+  "description": "通过扫码或链接，从网页连接正在运行的本机Moon。",
+  "type": "module",
+  "moon": {
+    "id": "remote-access",
+    "apiVersion": 1,
+    "hostRange": "^1",
+    "webSdkMinor": 3,
+    "web": "index.mjs",
+    "frontendOnly": true,
+    "contributions": [
+      {
+        "id": "remote",
+        "kind": "page",
+        "title": "远程访问",
+        "version": 1,
+        "remote": false
+      }
+    ]
+  }
+}
