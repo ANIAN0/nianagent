@@ -23,6 +23,8 @@ import {
 } from "./service-registry.mjs"
 import { settleResources } from "./close-resources.mjs"
 import { requestContext, withRequestContext } from "./request-context.mjs"
+import { operationError } from "./operation-issue.mjs"
+import { ScheduleService } from "./schedules.mjs"
 
 /** 服务装配根：业务服务不再创建其他领域；就绪失败只阻断真实依赖它的操作。 */
 export class MoonServices {
@@ -180,6 +182,43 @@ export class MoonServices {
       () => this.conversations.permissions.pendingBySession()
     )
     recordStep("conversations")
+    this.schedules = new ScheduleService(directory, {
+      validate: async (definition, signal) => {
+        const workspace = await this.workspaces.get(
+          definition.workspaceId,
+          signal
+        )
+        if (!workspace || workspace.available === false)
+          throw operationError(
+            "schedule_workspace",
+            "工作区已移除或不可访问，请重新选择。",
+            "reload"
+          )
+        const { connections } = await this.models.store.read()
+        const connection = connections.find(
+          (item) => item.id === definition.connectionId
+        )
+        if (
+          !connection?.models.some((model) => model.id === definition.modelId)
+        )
+          throw operationError(
+            "schedule_model",
+            "所选模型已移除，请重新选择模型。",
+            "settings"
+          )
+      },
+      pending: (sessionId) =>
+        this.conversations.permissions.pendingFor(sessionId).length > 0,
+      recover: (run) => this.conversations.scheduledOutcome(run),
+      execute: async (run, signal, progress) => {
+        await this.initializeOnce("conversations", () =>
+          this.conversationStore.initialize({ recoverInterrupted: true })
+        )
+        signal.throwIfAborted()
+        return this.conversations.runScheduled(run, signal, progress)
+      },
+    })
+    recordStep("schedules")
     this.jobs = this.models.jobs
     this.boot = new BootService(directory, this.storageReaders())
     this.telemetry = new TelemetryService({ diagnostics: options.diagnostics })
@@ -192,6 +231,7 @@ export class MoonServices {
       sessions: () => this.sessions.document(),
       mcp: () => this.mcp.document(),
       workspaces: () => this.workspaces.read(),
+      schedules: () => this.schedules.store.read(),
       queueDocument: (id) => this.conversations.queue.document(id),
     }
   }
@@ -286,11 +326,14 @@ export class MoonServices {
       this.plugins,
     ]) {
       try {
+    this.schedules.setFrozen(true)
+    this.schedules.stopPreparations()
         await resource.close({ strict })
       } catch (error) {
         failures.push(error)
       }
     }
+      this.schedules,
     try {
       await settleResources([...this.ready.values()], strict)
     } catch (error) {

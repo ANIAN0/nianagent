@@ -1,14 +1,15 @@
 import { HoverHint } from "@/components/feedback/hover-hint"
-import { Plus, Puzzle } from "lucide-react"
+import { Clock, Plus, Puzzle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { ariaKeyShortcuts } from "@/lib/platform-shortcut"
-export type PrimaryNavigationActive = "plugins"
+export type PrimaryNavigationActive = "plugins" | "schedules"
 export type PrimaryNavigationProps = {
   collapsed?: boolean
   active?: PrimaryNavigationActive
   onNew: () => void
   onPlugins: () => void
+  onSchedules?: () => void
   management?: boolean
 }
 export function PrimaryNavigation({
@@ -16,6 +17,7 @@ export function PrimaryNavigation({
   active,
   onNew,
   onPlugins,
+  onSchedules,
   management = true,
 }: PrimaryNavigationProps) {
   return (
@@ -38,6 +40,28 @@ export function PrimaryNavigation({
           {!collapsed && "新建会话"}
         </Button>
       </HoverHint>
+      {management && onSchedules && (
+        <HoverHint
+          content={collapsed ? "定时任务" : undefined}
+          label="定时任务"
+        >
+          <Button
+            variant="ghost"
+            className={cn(
+              "h-9 rounded-xl font-normal",
+              collapsed ? "size-9 p-0" : "justify-start px-2",
+              "data-[active=true]:bg-sidebar-accent data-[active=true]:text-sidebar-accent-foreground"
+            )}
+            aria-label="定时任务"
+            aria-current={active === "schedules" ? "page" : undefined}
+            data-active={active === "schedules"}
+            onClick={onSchedules}
+          >
+            <Clock data-icon="inline-start" />
+            {!collapsed && "定时任务"}
+          </Button>
+        </HoverHint>
+      )}
       {management && (
         <HoverHint content={collapsed ? "插件" : undefined} label="插件">
           <Button

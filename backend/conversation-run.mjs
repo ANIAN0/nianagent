@@ -25,7 +25,7 @@ export class ConversationRun {
   constructor(ports) {
     this.ports = ports
   }
-  /** @param {Omit<import("../src/contracts/rpc.generated.ts").RpcRequests["conversationSend"], "workspaceId"> & {workspaceId?:string, mode:"send"|"retry"|"queue", preparedMaterials?: Awaited<ReturnType<import("./materials.mjs").MaterialService["resolveForPrompt"]>>}} input @param {AbortSignal} [signal] */
+  /** @param {Omit<import("../src/contracts/rpc.generated.ts").RpcRequests["conversationSend"], "workspaceId"> & {workspaceId?:string, mode:"send"|"retry"|"queue", scheduledTitle?:string, preparedMaterials?: Awaited<ReturnType<import("./materials.mjs").MaterialService["resolveForPrompt"]>>}} input @param {AbortSignal} [signal] */
   async start(input, signal) {
     const state = await this.ports.sessions.exclusive(
       input.sessionId,
@@ -282,6 +282,7 @@ export class ConversationRun {
                 workspaceId: input.workspaceId,
                 cwd,
                 title: (
+                  input.scheduledTitle ||
                   input.text.trim() ||
                   input.preparedMaterials.displayMaterials
                     .map((item) => item.name)

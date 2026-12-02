@@ -14,6 +14,7 @@ import { mcpSchemas } from "./mcp-contract.mjs"
 import { issueSchemas } from "./issue-contract.mjs"
 import { extensionSchemas } from "./extension-contract.mjs"
 import { writeReceiptSchemas } from "./write-receipt-contract.mjs"
+import { scheduleSchemas } from "./schedule-contract.mjs"
 // JSON Schema subset used by runtime validation, generated TypeScript and docs.
 const string = (description, extra = {}) => ({
   type: "string",
@@ -55,6 +56,7 @@ export const schemas = {
   ...insightSchemas,
   ...controlSchemas,
   ...mcpSchemas,
+  ...scheduleSchemas,
   InstructionScope: enumeration(
     ["all", "directory", "none"],
     "项目指令加载范围，不影响应用系统指令。"

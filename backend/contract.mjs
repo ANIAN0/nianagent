@@ -13,6 +13,7 @@ import { queueOperations } from "./queue-contract.mjs"
 import { controlOperations } from "./conversation-control-contract.mjs"
 import { mcpOperations } from "./mcp-contract.mjs"
 import { extensionOperations } from "./extension-contract.mjs"
+import { scheduleOperations } from "./schedule-contract.mjs"
 import {
   writeReceiptOperations,
   writeRequestId,
@@ -37,6 +38,7 @@ export const operations = mergeOperationGroups(
   permissionOperations,
   insightOperations,
   controlOperations,
+  scheduleOperations,
   {
     sessionCatalog: {
       module: "会话配置",
@@ -414,6 +416,12 @@ export const operations = mergeOperationGroups(
 export const transportRecoveryByOperation = {
   ...Object.fromEntries(
     Object.entries(pluginOperations).map(([name, definition]) => [
+      name,
+      definition.transportRecovery,
+    ])
+  ),
+  ...Object.fromEntries(
+    Object.entries(scheduleOperations).map(([name, definition]) => [
       name,
       definition.transportRecovery,
     ])

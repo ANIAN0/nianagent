@@ -469,6 +469,14 @@ impl BootRuntime {
                             inner.snapshot.issue = None;
                         });
                         crate::updater::schedule_background_checks(app);
+                        let app = app.clone();
+                        tauri::async_runtime::spawn_blocking(move || {
+                            let _ = app.state::<ModelBackend>().internal(
+                                "$startSchedules",
+                                json!({}),
+                                Duration::from_secs(5),
+                            );
+                        });
                     }
                 }
             }

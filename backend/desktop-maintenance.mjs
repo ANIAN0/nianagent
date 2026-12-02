@@ -8,6 +8,7 @@ const allowedWhileFrozen = new Set([
   "conversationQueueReceiptRead",
   "conversationCommandRead",
   "writeReceiptRead",
+  "scheduleReceiptRead",
 ])
 export class DesktopMaintenance {
   constructor(service, requests) {
@@ -30,6 +31,7 @@ export class DesktopMaintenance {
     const activities = [
       ...(ready?.conversations.maintenanceActivities() ?? []),
       ...(ready?.jobs.maintenanceActivities() ?? []),
+      ...(ready?.schedules?.maintenanceActivities() ?? []),
     ]
     for (const [id, request] of this.requests) {
       if (
@@ -80,6 +82,7 @@ export class DesktopMaintenance {
     const blocking = [
       ...(ready?.conversations.maintenanceActivities() ?? []),
       ...(ready?.jobs.maintenanceActivities() ?? []),
+      ...(ready?.schedules?.maintenanceActivities() ?? []),
     ].filter(
       (activity) =>
         activity.kind === "conversation" || activity.kind === "authorization"
@@ -95,7 +98,9 @@ export class DesktopMaintenance {
         })),
       }
     }
+    ready?.schedules?.setFrozen(true)
     if (input.stopActive) {
+      ready?.schedules?.stopPreparations()
       await ready?.conversations.stopForMaintenance()
       await ready?.jobs.stopForMaintenance()
     }
@@ -145,10 +150,12 @@ export class DesktopMaintenance {
       if (this.service())
         this.service().conversations.setMaintenanceFrozen(false)
       this.operationId = null
+      this.service()?.schedules?.setFrozen(false)
       return this.state(input.operationId)
     }
     this.operationId = input.operationId
     if (this.service()) this.service().conversations.setMaintenanceFrozen(true)
+    this.service()?.schedules?.setFrozen(true)
     await this.service()?.plugins.freeze()
     if (input.action === "freeze") return this.state(input.operationId)
     const ready = this.service()
@@ -161,6 +168,7 @@ export class DesktopMaintenance {
         "会话仍在运行，请稍后维护或明确停止。"
       )
     if (input.stopActive) {
+      ready?.schedules?.stopPreparations()
       await ready?.conversations.stopForMaintenance()
       await ready?.jobs.stopForMaintenance()
     }

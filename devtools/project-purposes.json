@@ -332,6 +332,10 @@
   "backend/request-context.mjs": "在异步调用中携带本机/远程客户端、连接代次和权限上下文。",
   "backend/rpc.mjs": "作为 Node 子进程入口，装配服务，接收 JSON 行请求、取消和内部维护命令。",
   "backend/runtime.mjs": "启动带实例令牌的 127.0.0.1 HTTP 服务，发布连接信息并维护实例锁。",
+  "backend/schedule-contract.mjs": "定义定时任务的 RPC 操作、时间规则、运行记录和原请求回执。",
+  "backend/schedule-store.mjs": "按数据集保存任务、运行认领和写回执，维护数据锁及历史保留。",
+  "backend/schedule-time.mjs": "校验定时规则并计算时区、间隔、Cron 和补跑时点。",
+  "backend/schedules.mjs": "管理定时任务，通过桌面宿主认领运行、调度会话和恢复历史状态。",
   "backend/schema.mjs": "汇总各模块的字段 schema 并提供结构校验。",
   "backend/service-registry.d.mts": "为 backend/service-registry.mjs 声明 TypeScript 可见的导出类型。",
   "backend/service-registry.mjs": "登记操作根对应的服务源码、数据归属与就绪依赖。",
@@ -669,6 +673,8 @@
   "src/features/home/use-home-submission-navigation.ts": "协调首页提交完成后的会话导航。",
   "src/features/home/use-home-submission-ownership.ts": "管理首页提交及其材料的所有权关系。",
   "src/features/home/user-menu.tsx": "提供用户、设置等侧栏菜单。",
+  "src/lib/composer/model-selection.ts": "统一组合输入框与定时任务的模型选择标识。",
+  "src/components/composer/workspace-picker.tsx": "选择当前工作区。",
   "src/features/materials/material-preparations.ts": "管理材料准备任务与身份。",
   "src/features/materials/material-service.ts": "封装材料选择、准备、上传、恢复、目录与预览服务及注入上下文。",
   "src/features/materials/material-sources-bridge.tsx": "把粘贴、拖入等来源监听接入当前视图生命周期。",
@@ -714,6 +720,10 @@
   "src/features/plugins/plugin-web.ts": "统一注册内置与外部插件前端，加载预构建资源并管理释放。",
   "src/features/plugins/plugin-workspace.tsx": "由宿主提供会话右侧标签、Pi交互与轮次交付容器，不向插件传递会话树。",
   "src/features/plugins/plugins.css": "定义插件管理和插件贡献区域的布局。",
+  "src/features/schedules/schedule-client.ts": "读取和刷新任务数据，保存并核对定时任务原请求。",
+  "src/features/schedules/schedule-display.ts": "格式化任务排期、时间和运行状态。",
+  "src/features/schedules/schedule-editor.tsx": "编辑定时任务的工作区、模型、权限和排期，展示宿主预览。",
+  "src/features/schedules/schedule-page.tsx": "提供定时任务管理入口、任务列表、运行记录及对应会话链接。",
   "src/features/session/session-service.ts": "封装会话工具、指令范围等配置读取和应用服务。",
   "src/features/settings/architecture-settings.tsx": "展示 Pi 核心、内置插件与外置工作台的代码目录和运行边界。",
   "src/features/settings/archived-conversations-settings.tsx": "在设置中展示、筛选和恢复已归档会话。",
@@ -922,6 +932,5 @@
   "public/pet-rin/pat.webp": "桌宠被轻拍动作图像。",
   "public/pet-rin/tea.webp": "桌宠喝茶动作图像。",
   "src/features/pet-overlay/pending-approvals-dialog.tsx": "接收桌宠待审批事件并打开对应会话。",
-  "src/features/pet-overlay/use-pet-region.ts": "合并布局变化并更新桌宠原生窗口交互区域。",
-  "src/features/home/workspace-picker.tsx": "选择当前工作区。"
+  "src/features/pet-overlay/use-pet-region.ts": "合并布局变化并更新桌宠原生窗口交互区域。"
 }

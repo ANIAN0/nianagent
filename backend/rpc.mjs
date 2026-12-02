@@ -110,6 +110,7 @@ async function initializeService() {
   })
   logStartupTiming("assemble", performance.now() - assemblyStarted)
   candidate.conversations.setMaintenanceFrozen(Boolean(maintenance.operationId))
+  candidate.schedules.setFrozen(Boolean(maintenance.operationId))
   service = candidate
   try {
     if (closing) throw new Error("Moon 正在退出。")
@@ -276,9 +277,9 @@ function send(value) {
 connectDirectoryHost(send)
 connectTranslationHost(send)
 connectOverlayHost(send)
-input.on("line", (line) => {
 logStartupTiming("nodeToEntry", entryEvaluatedAt)
 logStartupTiming("entryToRpcReady", performance.now() - entryEvaluatedAt)
+input.on("line", (line) => {
   if (line.length > 16 * 1024 * 1024) return
   let request
   try {
@@ -317,21 +318,23 @@ logStartupTiming("entryToRpcReady", performance.now() - entryEvaluatedAt)
           })
         : request.operation === "$validateStorage"
           ? validateStorage()
-          : withRequestContext(
-              {
-                source: "local",
-                clientId: "desktop",
-                connectionId: "desktop",
-                viewGeneration: 0,
-                // G10：桌面命令信封携带的 traceId 原样进入上下文（格式校验在 Rust 侧）
-                traceId:
-                  typeof request.traceId === "string"
-                    ? request.traceId
-                    : undefined,
-              },
-              () =>
-                dispatch(request.operation, request.input, controller.signal)
-            )
+          : request.operation === "$startSchedules"
+            ? ensureInitialized().then((ready) => ready.schedules.start())
+            : withRequestContext(
+                {
+                  source: "local",
+                  clientId: "desktop",
+                  connectionId: "desktop",
+                  viewGeneration: 0,
+                  // G10：桌面命令信封携带的 traceId 原样进入上下文（格式校验在 Rust 侧）
+                  traceId:
+                    typeof request.traceId === "string"
+                      ? request.traceId
+                      : undefined,
+                },
+                () =>
+                  dispatch(request.operation, request.input, controller.signal)
+              )
   task
     .then((result) => send({ id: request.id, result }))
     .catch((error) =>

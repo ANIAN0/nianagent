@@ -21,6 +21,19 @@ export const codeModules = [
     entry: "src/features/conversation/live-conversation-view.tsx",
   },
   {
+    id: "schedules",
+    title: "定时任务",
+    task: "管理任务排期与运行记录",
+    description: "调度服务认领到期任务并将执行交给会话服务。",
+    boundary: "调度通过服务端口访问模型、工作区与会话。",
+    prefixes: [
+      "src/features/schedules/",
+      "backend/schedules.mjs",
+      "backend/schedule-",
+    ],
+    entry: "src/features/schedules/schedule-page.tsx",
+  },
+  {
     id: "home",
     title: "工作台与工作区",
     task: "从工作目录开始一次新会话，浏览已有会话",

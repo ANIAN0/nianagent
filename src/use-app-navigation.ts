@@ -19,8 +19,7 @@ export type AppNavigationHooks = {
   onSelectConversation?: () => void
 }
 
-/** 顶层互斥视图：会话工作台 / 设置 / 插件工作台。 */
-export type AppView = "conversation" | "settings" | "plugins"
+export type AppView = "conversation" | "settings" | "plugins" | "schedules"
 
 export function useAppNavigation(
   navigation: ReturnType<typeof useNavigationBoundaryState>,
@@ -71,6 +70,10 @@ export function useAppNavigation(
     enterView(view === "plugins" ? "conversation" : "plugins")
   }, [enterView, view])
 
+  const openSchedules = useCallback(() => {
+    enterView(view === "schedules" ? "conversation" : "schedules")
+  }, [enterView, view])
+
   const leaveSettings = useCallback(
     (action: () => void) => {
       navigation.run(() => {
@@ -115,6 +118,7 @@ export function useAppNavigation(
     openArchivedSettings,
     openUpdateSettings,
     openPlugins,
+    openSchedules,
     leaveSettings,
     selectConversation,
   }

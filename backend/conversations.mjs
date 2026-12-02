@@ -851,6 +851,128 @@ export class ConversationService {
       return result("unknown")
     })
   }
+  async runScheduled(run, signal, onProgress) {
+    const { sessionId, clientRequestId, definition } = run
+    let startError
+    try {
+      await this.permissions.set(
+        sessionId,
+        definition.permissionMode,
+        0,
+        signal
+      )
+      const snapshot = await this.start(
+        {
+          sessionId,
+          workspaceId: definition.workspaceId,
+          clientRequestId,
+          text: definition.prompt,
+          connectionId: definition.connectionId,
+          modelId: definition.modelId,
+          thinking: definition.thinking,
+          scheduledTitle: definition.name,
+          mode: "send",
+          materials: [],
+        },
+        signal
+      )
+      const state = this.active.get(sessionId)
+      const task = state?.record.runId === snapshot.runId ? state : undefined
+      if (task && (task.inputAccepted || task.inputDisposition === "handled"))
+        onProgress({
+          status: "running",
+          sessionAvailable: true,
+          conversationRunId: snapshot.runId,
+        })
+      await task?.run
+    } catch (error) {
+      startError = error
+      const task = this.active.get(sessionId)
+      await task?.run
+    }
+    return this.scheduledOutcome(run, startError, signal.aborted)
+  }
+
+  // Recover the original turn from the existing receipt and Pi history without
+  // restoring an Agent or resending its input.
+  async scheduledOutcome(run, startError, cancelled = false) {
+    const { sessionId, clientRequestId } = run
+    const [receipt, record] = await Promise.all([
+      this.store.request(sessionId, clientRequestId),
+      this.store.get(sessionId),
+    ])
+    const conversationRunId =
+      run.conversationRunId ||
+      receipt?.runId ||
+      (record?.lastRequestId === clientRequestId ? record.runId : undefined)
+    const result = {
+      sessionAvailable: Boolean(record),
+      ...(conversationRunId && { conversationRunId }),
+    }
+    if (receipt?.status === "rejected")
+      return {
+        ...result,
+        status: cancelled ? "interrupted" : "failed",
+        issue: restoredIssue(receipt.issue),
+      }
+    if (record?.sessionFile && conversationRunId) {
+      let manager
+      try {
+        manager = await this.fileManager(record)
+      } catch (error) {
+        return {
+          ...result,
+          status: "unknown",
+          issue: publicFailure(error, "conversationRead").issue,
+        }
+      }
+      const terminal = manager
+        .getEntries()
+        .findLast(
+          (item) =>
+            item.type === "custom" &&
+            item.customType === "moon-run-result" &&
+            item.data?.runId === conversationRunId
+        )
+      const accepted =
+        receipt?.status === "handled" || acceptedInput(manager, clientRequestId)
+      if (
+        accepted &&
+        terminal &&
+        ["completed", "failed", "interrupted"].includes(terminal.data.phase)
+      )
+        return {
+          ...result,
+          status: terminal.data.phase,
+          ...(terminal.data.issue && {
+            issue: restoredIssue(terminal.data.issue),
+          }),
+        }
+      if (accepted) return { ...result, status: "interrupted" }
+    }
+    if (
+      receipt?.status === "started" ||
+      receipt?.status === "handled" ||
+      record?.sessionFile
+    )
+      return {
+        ...result,
+        status: "unknown",
+        issue: operationError(
+          "result_unknown",
+          "无法确认原会话的执行结果，请打开会话核对。",
+          "check"
+        ).issue,
+      }
+    if (startError && startError.name !== "AbortError")
+      return {
+        ...result,
+        status: "failed",
+        issue: publicFailure(startError, "conversationSend").issue,
+      }
+    return { ...result, status: "interrupted" }
+  }
+
   async send(
     sessionId,
     workspaceId,

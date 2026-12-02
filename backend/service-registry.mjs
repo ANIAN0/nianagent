@@ -41,6 +41,11 @@ export const serviceRegistry = {
     source: "backend/workspaces.mjs",
     storage: "工作区目录",
   },
+  schedules: {
+    ready: [],
+    source: "backend/schedules.mjs",
+    storage: "数据集定时任务、运行认领和管理写回执",
+  },
   materials: {
     ready: [],
     source: "backend/materials.mjs",

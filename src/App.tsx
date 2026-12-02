@@ -99,6 +99,11 @@ const PluginWorkbench = lazy(() =>
     default: m.PluginWorkbench,
   }))
 )
+const SchedulePage = lazy(() =>
+  import("@/features/schedules/schedule-page").then((m) => ({
+    default: m.SchedulePage,
+  }))
+)
 const loadLiveConversationView = () =>
   import("@/features/conversation/live-conversation-view").then((m) => ({
     default: m.LiveConversationView,
@@ -138,6 +143,7 @@ export default function App() {
     openArchivedSettings,
     openUpdateSettings,
     openPlugins,
+    openSchedules,
     leaveSettings,
     selectConversation,
   } = nav
@@ -382,7 +388,9 @@ export default function App() {
     >
       <AppShell
         data={data}
-        activeConversationId={pluginsOpen ? undefined : selected}
+        activeConversationId={
+          pluginsOpen || view === "schedules" ? undefined : selected
+        }
         historyState={catalog.historyState}
         historyError={catalog.historyError}
         historyIssue={catalog.historyIssue}
@@ -390,6 +398,7 @@ export default function App() {
         onSettings={() => navigation.run(openGeneralSettings)}
         updateIndicator={updateIndicator}
         onPlugins={() => navigation.run(openPlugins)}
+        onSchedules={desktopService ? openSchedules : undefined}
         onSelectConversation={(item) =>
           leaveSettings(() => selectConversation(item.id))
         }
@@ -399,7 +408,9 @@ export default function App() {
           })
         }
         rowActions={rowActions}
-        activeNav={pluginsOpen ? "plugins" : undefined}
+        activeNav={
+          view === "schedules" || view === "plugins" ? view : undefined
+        }
         hideNavigation={settingsOpen}
       >
         <MaintenanceStatus />
@@ -473,6 +484,21 @@ export default function App() {
               </PageErrorBoundary>
             </Suspense>
           </div>
+        )}
+        {view === "schedules" && (
+          <Suspense
+            fallback={<SecondaryViewLoading label="正在打开定时任务" />}
+          >
+            <PageErrorBoundary key="schedules">
+              <SchedulePage
+                workspaces={workspaces}
+                models={models}
+                onOpenConversation={(id) =>
+                  leaveSettings(() => selectConversation(id))
+                }
+              />
+            </PageErrorBoundary>
+          </Suspense>
         )}
         <div
           className={

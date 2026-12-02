@@ -82,6 +82,7 @@ function atomicTemporary(relativePath) {
     [
       "models.json",
       "workspaces.json",
+      "schedules.json",
       "agent/mcp.json",
       "session-config/sessions.json",
       "plugins/configuration.json",
@@ -118,6 +119,8 @@ const excluded = (name, relativePath) =>
     "extensions.lock",
     "agent.lock",
     "workspaces.json.lock",
+    "schedules.json.lock",
+    "schedules.json.owner.lock",
   ].includes(relativePath) ||
   (new RegExp(`^\\.moon-write-${uuidPattern}\\.tmp$`, "i").test(name) &&
     [".", "maintenance", "updates"].includes(

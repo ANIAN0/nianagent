@@ -19,6 +19,16 @@ export const transportRecoveryByOperation = {
   sessionRead: "reload",
   sessionApply: "check",
   save: "check",
+  scheduleList: "reload",
+  scheduleRead: "reload",
+  schedulePreview: "reload",
+  scheduleCreate: "check",
+  scheduleUpdate: "check",
+  scheduleSetPaused: "check",
+  scheduleRunNow: "check",
+  scheduleRuns: "reload",
+  scheduleRemove: "check",
+  scheduleReceiptRead: "reload",
   remove: "check",
   authStart: "check",
   authPoll: "reload",
@@ -1450,6 +1460,230 @@ export type ModelDefinition = {
   /** 上下文 token 上限，保存 API 模型前必填。 */
   contextWindow?: number
   /** 输出 token 上限，不能超过上下文；保存 API 模型前必填。 */
+export type ScheduleTiming =
+  | {
+      /**  */
+      kind: "at"
+      /**  */
+      date: string
+      /**  */
+      time: string
+      /**  */
+      timeZone: string
+    }
+  | {
+      /**  */
+      kind: "every"
+      /**  */
+      minutes: number
+    }
+  | {
+      /**  */
+      kind: "daily"
+      /**  */
+      time: string
+      /**  */
+      timeZone: string
+    }
+  | {
+      /**  */
+      kind: "weekly"
+      /**  */
+      time: string
+      /**  */
+      timeZone: string
+      /**  */
+      weekdays: number[]
+    }
+  | {
+      /**  */
+      kind: "cron"
+      /**  */
+      expression: string
+      /**  */
+      timeZone: string
+    }
+export type ScheduleDefinition = {
+  /**  */
+  name: string
+  /**  */
+  prompt: string
+  /**  */
+  workspaceId: string
+  /**  */
+  connectionId: string
+  /**  */
+  modelId: string
+  /**  */
+  thinking: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+  /**  */
+  permissionMode: "read-only" | "workspace"
+  /**  */
+  timing: ScheduleTiming
+}
+export type ScheduleSummary = {
+  /**  */
+  id: string
+  /**  */
+  revision: number
+  /**  */
+  name: string
+  /**  */
+  workspaceId: string
+  /**  */
+  state: "active" | "paused" | "ended"
+  /**  */
+  timing: ScheduleTiming
+  /**  */
+  nextRunAt: string | null
+  /**  */
+  lastRunStatus:
+    | "preparing"
+    | "running"
+    | "waiting"
+    | "completed"
+    | "failed"
+    | "interrupted"
+    | "unknown"
+    | "skipped"
+    | null
+  /**  */
+  createdAt: string
+  /**  */
+  updatedAt: string
+}
+export type ScheduleTask = {
+  /**  */
+  id: string
+  /**  */
+  revision: number
+  /**  */
+  name: string
+  /**  */
+  workspaceId: string
+  /**  */
+  state: "active" | "paused" | "ended"
+  /**  */
+  timing: ScheduleTiming
+  /**  */
+  nextRunAt: string | null
+  /**  */
+  lastRunStatus:
+    | "preparing"
+    | "running"
+    | "waiting"
+    | "completed"
+    | "failed"
+    | "interrupted"
+    | "unknown"
+    | "skipped"
+    | null
+  /**  */
+  createdAt: string
+  /**  */
+  updatedAt: string
+  /**  */
+  prompt: string
+  /**  */
+  connectionId: string
+  /**  */
+  modelId: string
+  /**  */
+  thinking: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+  /**  */
+  permissionMode: "read-only" | "workspace"
+}
+export type ScheduleRun = {
+  /**  */
+  id: string
+  /**  */
+  taskId: string
+  /**  */
+  taskRevision: number
+  /**  */
+  trigger: "manual" | "scheduled" | "catchup"
+  /**  */
+  scheduledAt: string | null
+  /**  */
+  startedAt: string
+  /**  */
+  finishedAt: string | null
+  /**  */
+  status:
+    | "preparing"
+    | "running"
+    | "waiting"
+    | "completed"
+    | "failed"
+    | "interrupted"
+    | "unknown"
+    | "skipped"
+  /**  */
+  issue?: OperationIssue
+  /**  */
+  sessionId?: string
+  /**  */
+  clientRequestId?: string
+  /**  */
+  conversationRunId?: string
+  /**  */
+  sessionAvailable?: boolean
+}
+export type ScheduleReceipt =
+  | {
+      /**  */
+      state: "unknown"
+      /**  */
+      operation:
+        | "scheduleCreate"
+        | "scheduleUpdate"
+        | "scheduleSetPaused"
+        | "scheduleRunNow"
+        | "scheduleRemove"
+      /**  */
+      requestId: string
+    }
+  | {
+      /**  */
+      state: "rejected"
+      /**  */
+      operation:
+        | "scheduleCreate"
+        | "scheduleUpdate"
+        | "scheduleSetPaused"
+        | "scheduleRunNow"
+        | "scheduleRemove"
+      /**  */
+      requestId: string
+      /**  */
+      issue: OperationIssue
+    }
+  | {
+      /**  */
+      state: "committed"
+      /**  */
+      operation:
+        | "scheduleCreate"
+        | "scheduleUpdate"
+        | "scheduleSetPaused"
+        | "scheduleRunNow"
+        | "scheduleRemove"
+      /**  */
+      requestId: string
+      /**  */
+      result:
+        | ScheduleTask
+        | {
+            /**  */
+            runId: string
+          }
+        | {
+            /**  */
+            id: string
+            /**  */
+            removed: boolean
+          }
+    }
   maxTokens?: number
   /**  */
   metadata?: {
@@ -2131,3 +2365,136 @@ export type RpcResults = {
   logout: ModelConnection
 }
 export type ModelOperation = keyof RpcRequests
+  scheduleList: {
+    /**  */
+    state?: "active" | "paused" | "ended"
+    /**  */
+    query?: string
+    /**  */
+    limit?: number
+    /**  */
+    cursor?: string
+  }
+  scheduleRead: {
+    /**  */
+    id: string
+  }
+  schedulePreview: {
+    /**  */
+    timing: ScheduleTiming
+  }
+  scheduleCreate: {
+    /**  */
+    requestId: string
+    /**  */
+    definition: ScheduleDefinition
+    /**  */
+    state: "active" | "paused"
+  }
+  scheduleUpdate: {
+    /**  */
+    id: string
+    /**  */
+    expectedRevision: number
+    /**  */
+    requestId: string
+    /**  */
+    patch: {
+      /**  */
+      name?: string
+      /**  */
+      prompt?: string
+      /**  */
+      workspaceId?: string
+      /**  */
+      connectionId?: string
+      /**  */
+      modelId?: string
+      /**  */
+      thinking?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+      /**  */
+      permissionMode?: "read-only" | "workspace"
+      /**  */
+      timing?: ScheduleTiming
+    }
+  }
+  scheduleSetPaused: {
+    /**  */
+    id: string
+    /**  */
+    expectedRevision: number
+    /**  */
+    requestId: string
+    /**  */
+    paused: boolean
+  }
+  scheduleRunNow: {
+    /**  */
+    id: string
+    /**  */
+    expectedRevision: number
+    /**  */
+    requestId: string
+  }
+  scheduleRuns: {
+    /**  */
+    id: string
+    /**  */
+    limit?: number
+    /**  */
+    cursor?: string
+  }
+  scheduleRemove: {
+    /**  */
+    id: string
+    /**  */
+    expectedRevision: number
+    /**  */
+    requestId: string
+  }
+  scheduleReceiptRead: {
+    /**  */
+    operation:
+      | "scheduleCreate"
+      | "scheduleUpdate"
+      | "scheduleSetPaused"
+      | "scheduleRunNow"
+      | "scheduleRemove"
+    /**  */
+    requestId: string
+  }
+  scheduleList: {
+    /**  */
+    items: ScheduleSummary[]
+    /**  */
+    nextCursor: string | null
+    /**  */
+    runtimeIssue?: OperationIssue
+  }
+  scheduleRead: ScheduleTask
+  schedulePreview: {
+    /**  */
+    nextRunAt: string
+    /**  */
+    timeZone?: string
+  }
+  scheduleCreate: ScheduleTask
+  scheduleUpdate: ScheduleTask
+  scheduleSetPaused: ScheduleTask
+  scheduleRunNow: {
+    /**  */
+    runId: string
+  }
+  scheduleRuns: {
+    /**  */
+    items: ScheduleRun[]
+    /**  */
+    nextCursor: string | null
+  }
+  scheduleRemove: {
+    /**  */
+    id: string
+    /**  */
+    removed: boolean
+  }
+  scheduleReceiptRead: ScheduleReceipt

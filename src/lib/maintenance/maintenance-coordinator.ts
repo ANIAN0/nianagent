@@ -52,6 +52,7 @@ const maintenanceAllowed = new Set<ModelOperation>([
   "pluginList",
   "pluginResource",
   "writeReceiptRead",
+  "scheduleReceiptRead",
   "conversationPermissionRead",
   "conversationCommandRead",
 ])

@@ -35,6 +35,7 @@ export type HomeSidebarProps = {
   onSettings?: () => void
   updateIndicator?: SidebarUpdateIndicator
   onPlugins?: () => void
+  onSchedules?: () => void
   onNotice: (message: string) => void
   /** 当前主导航视图；导航行据此高亮。 */
   activeNav?: PrimaryNavigationActive
@@ -59,6 +60,7 @@ export function HomeSidebar({
   onSettings,
   updateIndicator,
   onPlugins,
+  onSchedules,
   activeNav,
   shortcuts = true,
   actions,
@@ -137,6 +139,7 @@ export function HomeSidebar({
         active={activeNav}
         onNew={() => onNew()}
         onPlugins={onPlugins ?? (() => onSettings?.())}
+        onSchedules={onSchedules}
       />
       {collapsed ? null : (
         <>

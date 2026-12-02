@@ -19,6 +19,7 @@ export async function validateStorage(ready, directory) {
   // Optional extension corruption remains visible in extensions.list. It may
   // disable those extensions, but cannot prevent an independent local chat.
   await ready.workspaces()
+  await ready.schedules?.()
   await validateQueueAndMaintenance(ready, directory)
   return { readable: true }
 }
@@ -63,7 +64,12 @@ export async function validateDomains(ready, directory, onDomain) {
     }
   }
   const domains = await Promise.all(
-    DOMAIN_CHECKS.map(async ({ name, run }) => {
+    [
+      ...DOMAIN_CHECKS,
+      ...(ready.schedules
+        ? [{ name: "schedules", run: (port) => port.schedules() }]
+        : []),
+    ].map(async ({ name, run }) => {
       const startedAt = Date.now()
       try {
         // AC11：检查器以 ready 为入参（run() 无参调用会让五域全部 TypeError，

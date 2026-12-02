@@ -79,6 +79,7 @@ export function AppShell({
   onSettings,
   updateIndicator,
   onPlugins,
+  onSchedules,
   rowActions,
   activeNav,
   historyState,
@@ -95,6 +96,7 @@ export function AppShell({
   onSettings?: () => void
   updateIndicator?: SidebarUpdateIndicator
   onPlugins?: () => void
+  onSchedules?: () => void
   rowActions?: ConversationRowActions
   activeNav?: PrimaryNavigationActive
   historyState?: HistoryState
@@ -267,6 +269,13 @@ export function AppShell({
           runNavigation(() => {
             setMobileOpen(false)
             onPlugins()
+          })
+      : undefined,
+    onSchedules: onSchedules
+      ? () =>
+          runNavigation(() => {
+            setMobileOpen(false)
+            onSchedules()
           })
       : undefined,
     onNotice: (message: string) => {
