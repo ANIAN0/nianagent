@@ -372,6 +372,7 @@
   "eslint.config.js": "组合 JS、TypeScript、React Hooks 与项目 UI 一致性静态规则。",
   "index.html": "提供 Moon 正式页面的根节点、初始启动保护和模块脚本入口。",
   "official-plugin-releases.json": "固定从官方仓库解析的插件制品、版本和源码坐标。",
+  "scripts/adopt-plugin-catalog.mjs": "从已公开的官方插件集更新桌面随包版本锁。",
   "scripts/fetch-official-plugin.mjs": "按版本锁取得并验证官方插件发布产物。",
   "package.json": "声明前端依赖、项目版本和 dev、构建、静态检查、契约生成等命令。",
   "packages/plugin-sdk/package.json": "声明独立插件 SDK 的公开导出及构建依赖。",

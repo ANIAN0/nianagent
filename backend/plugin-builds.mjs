@@ -64,26 +64,41 @@ export async function developmentPackages(source) {
   const root = await realpath(source)
   check((await stat(root)).isDirectory(), "请选择插件目录。")
   const index = await json(join(root, repositoryFile), true)
-  const paths = index?.packages ?? ["."]
+  const packages = index ? index.packages : ["."]
+  const backends = index?.backends ?? []
   check(
-    Array.isArray(paths) && paths.length > 0 && paths.length <= 64,
+    Array.isArray(packages) &&
+      Array.isArray(backends) &&
+      packages.length + backends.length > 0 &&
+      packages.length + backends.length <= 64,
     "插件仓库索引必须列出 1 至 64 个子包。"
   )
-  const ids = new Set()
-  return Promise.all(
-    paths.map(async (path) => {
+  const result = []
+  const directories = new Set()
+  for (const [paths, backend] of [
+    [packages, false],
+    [backends, true],
+  ]) {
+    const ids = new Set()
+    for (const path of paths) {
       const directory =
         path === "." ? root : await inside(root, path, "directory")
       const { metadata, moon } = await packageMetadata(directory)
-      check(!ids.has(moon.id), "插件仓库存在重复的稳定 ID。")
+      check(
+        !ids.has(moon.id) && !directories.has(directory),
+        "插件仓库重复登记了子包。"
+      )
       ids.add(moon.id)
-      return {
+      directories.add(directory)
+      const name = metadata.displayName || metadata.name || moon.id
+      result.push({
         id: moon.id,
-        name: metadata.displayName || metadata.name || moon.id,
+        name: backend ? name + "（后端）" : name,
         directory,
-      }
-    })
-  )
+      })
+    }
+  }
+  return result
 }
 
 function supportsApi(range) {
@@ -516,6 +531,7 @@ export class PluginBuildStore {
         ...previous,
         buildId,
         previousBuildId,
+        lastPublication: "backend",
         updatedAt: new Date().toISOString(),
       },
       { signal }
@@ -526,7 +542,12 @@ export class PluginBuildStore {
     const previous = await this.selection(id)
     return replaceJson(
       this.pointer(id),
-      { ...previous, frontendBuildId, previousFrontendBuildId },
+      {
+        ...previous,
+        frontendBuildId,
+        previousFrontendBuildId,
+        lastPublication: "frontend",
+      },
       { signal }
     )
   }

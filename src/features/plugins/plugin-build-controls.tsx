@@ -61,7 +61,7 @@ export function PluginBuildDialog({
   const [directory, setDirectory] = useState("")
   const [dataDirectory, setDataDirectory] = useState("")
   const [packages, setPackages] = useState<PluginDevelopmentPackage[]>()
-  const [packageId, setPackageId] = useState("")
+  const [packageDirectory, setPackageDirectory] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const choosePath = async (apply: (path: string) => void) => {
@@ -79,7 +79,7 @@ export function PluginBuildDialog({
   const changeDirectory = (value: string) => {
     setDirectory(value)
     setPackages(undefined)
-    setPackageId("")
+    setPackageDirectory("")
   }
   const submit = async () => {
     setBusy(true)
@@ -90,12 +90,14 @@ export function PluginBuildDialog({
       } else if (!packages) {
         const found = await service.catalog(directory.trim())
         setPackages(found)
-        setPackageId(
-          found.find((item) => item.id === target?.id)?.id ??
-            (found.length === 1 ? found[0].id : "")
+        setPackageDirectory(
+          found.find((item) => item.id === target?.id)?.directory ??
+            (found.length === 1 ? found[0].directory : "")
         )
       } else {
-        const selected = packages.find((item) => item.id === packageId)
+        const selected = packages.find(
+          (item) => item.directory === packageDirectory
+        )
         if (!selected) return
         const plugin =
           target ??
@@ -182,14 +184,14 @@ export function PluginBuildDialog({
                   id="moon-build-package"
                   className="min-w-0 rounded-md border bg-background p-2 text-sm"
                   disabled={busy}
-                  value={packageId}
-                  onChange={(event) => setPackageId(event.target.value)}
+                  value={packageDirectory}
+                  onChange={(event) => setPackageDirectory(event.target.value)}
                 >
                   <option value="" disabled>
                     选择插件包
                   </option>
                   {packages.map((item) => (
-                    <option key={item.id} value={item.id}>
+                    <option key={item.directory} value={item.directory}>
                       {item.name}（{item.id}）
                     </option>
                   ))}
@@ -234,7 +236,9 @@ export function PluginBuildDialog({
           )}
           <Button
             type="submit"
-            disabled={busy || !directory.trim() || (!!packages && !packageId)}
+            disabled={
+              busy || !directory.trim() || (!!packages && !packageDirectory)
+            }
           >
             {busy
               ? "处理中…"

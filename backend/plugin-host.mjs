@@ -20,6 +20,7 @@ import {
   isAbsolute,
   relative,
   sep,
+  basename,
   dirname,
   extname,
 } from "node:path"
@@ -495,6 +496,7 @@ export class PluginHost {
         frontend.buildId === selection.frontendBuildId
           ? selection.previousFrontendBuildId
           : undefined
+      entry.lastPublication = selection.lastPublication
       this.useWebBuild(entry, frontend)
     } catch (error) {
       entry.buildError = safeError(error)
@@ -549,6 +551,7 @@ export class PluginHost {
             build.manifest.defaultConfiguration ?? {}
           )
         entry.publishedBuild = build
+        entry.lastPublication = selection.lastPublication
         entry.previousBuildId =
           build.buildId === selection.buildId
             ? selection.previousBuildId
@@ -589,10 +592,10 @@ export class PluginHost {
         entry.development = record
         this.useBackendBuild(entry, build, record.dataDirectory)
         this.useWebBuild(entry, build)
-        this.watchDevelopment(entry)
       } catch (error) {
         entry.buildError = safeError(error)
       }
+      this.watchDevelopment(entry)
     }
     await this.builds.pending()
     this.watchBuildFiles(
@@ -601,32 +604,53 @@ export class PluginHost {
       (name) => name.endsWith(".ready.json"),
       () => this.consumeDeliveries()
     )
-    this.queueBuildAction(() => this.consumeDeliveries())
   }
 
   watchBuildFiles(key, directory, matches, inspect) {
     this.buildWatchers.get(key)?.()
     let watcher
     let timer
-    try {
-      watcher = watch(directory, { persistent: false }, (_event, name) => {
-        if (name && !matches(String(name))) return
-        clearTimeout(timer)
-        timer = setTimeout(() => this.queueBuildAction(inspect), 150)
-        timer.unref()
-      })
-      watcher.on("error", () => {
-        this.buildWatchers.get(key)?.()
-        this.queueBuildAction(inspect)
-      })
-      this.buildWatchers.set(key, () => {
-        clearTimeout(timer)
-        watcher.close()
-        this.buildWatchers.delete(key)
-      })
-    } catch {
-      this.queueBuildAction(inspect)
+    let retry
+    let delay = 250
+    let disposed = false
+    const reconnect = () => {
+      if (disposed || retry) return
+      watcher?.close()
+      retry = setTimeout(() => {
+        retry = undefined
+        connect()
+      }, delay)
+      retry.unref()
+      delay = Math.min(delay * 2, 5000)
     }
+    const connect = () => {
+      if (disposed) return
+      try {
+        watcher = watch(directory, { persistent: false }, (event, name) => {
+          if (name && !matches(String(name))) {
+            if (event === "rename" && String(name) === basename(directory))
+              reconnect()
+            return
+          }
+          clearTimeout(timer)
+          timer = setTimeout(() => this.queueBuildAction(inspect), 150)
+          timer.unref()
+        })
+        watcher.once("error", reconnect)
+        delay = 250
+        this.queueBuildAction(inspect)
+      } catch {
+        reconnect()
+      }
+    }
+    this.buildWatchers.set(key, () => {
+      disposed = true
+      clearTimeout(retry)
+      clearTimeout(timer)
+      watcher?.close()
+      this.buildWatchers.delete(key)
+    })
+    connect()
   }
 
   queueBuildAction(action) {
@@ -756,10 +780,7 @@ export class PluginHost {
         entry.candidateBuildId = undefined
         entry.buildError = ""
       } else if (action === "rollback") {
-        const previous = entry.previousFrontendBuildId || entry.previousBuildId
-        const published = entry.previousFrontendBuildId
-          ? entry.publishedFrontendBuild
-          : entry.publishedBuild
+        const { previous, published } = this.rollbackTarget(entry)
         check(
           !entry.development && previous && published,
           "请先解除开发覆盖，且须有可回退构建。"
@@ -776,6 +797,19 @@ export class PluginHost {
     return this.descriptor(entry)
   }
 
+  rollbackTarget(entry) {
+    // 旧指针缺少发布顺序，沿用其前端优先的回退规则。
+    const frontend =
+      entry.lastPublication === "frontend" ||
+      (!entry.lastPublication && !!entry.previousFrontendBuildId)
+    return frontend
+      ? {
+          previous: entry.previousFrontendBuildId,
+          published: entry.publishedFrontendBuild,
+        }
+      : { previous: entry.previousBuildId, published: entry.publishedBuild }
+  }
+
   async refreshDevelopment(entry, record, expectation, signal) {
     if (this.safeMode || entry.development !== record) return
     try {
@@ -785,11 +819,17 @@ export class PluginHost {
       entry.buildError = await buildDiagnostic(record.directory)
       if (entry.cancelledBuildId === build.buildId && !expectation) return
       if (expectation) entry.cancelledBuildId = undefined
+      // 后端独立开发时，界面可以一直使用正式版，须按本次开发包的入口判断。
+      const active = build.manifest.webEntry
+        ? entry.webBuild
+        : entry.backendBuild
+      const applied =
+        active?.buildId === build.buildId && samePath(active.root, build.root)
       if (
-        build.buildId === entry.webBuild?.buildId ||
+        applied ||
         (build.buildId === entry.candidateBuildId && !entry.waitingBuild)
       ) {
-        if (expectation && build.buildId === entry.webBuild?.buildId)
+        if (expectation && applied && build.manifest.webEntry)
           entry.webGeneration = ++this.webGeneration
       } else {
         await this.applyDevelopment(
@@ -1078,6 +1118,8 @@ export class PluginHost {
   }
 
   async consumeQueuedDeliveries() {
+    let retry = false
+    const waiting = new Set()
     for (const delivery of await this.builds.pending()) {
       const receipt = await this.builds.receipt(delivery)
       if (["done", "failed", "cancelled"].includes(receipt?.phase)) continue
@@ -1087,6 +1129,7 @@ export class PluginHost {
           delivery,
           (candidate) => this.validateBuild(candidate)
         )
+        if (waiting.has(build.id)) continue
         if (this.entries.get(build.id)?.cancelledBuildId === build.buildId) {
           await this.builds.record(delivery, {
             phase: "cancelled",
@@ -1102,15 +1145,16 @@ export class PluginHost {
           buildId: build.buildId,
         })
       } catch (error) {
-        if (
-          this.changing ||
-          this.frozen ||
-          error.issue?.code === "plugin_build_waiting"
-        ) {
-          this.queueBuildAction(() => this.consumeDeliveries())
-          return
+        if (this.changing || this.frozen) {
+          retry = true
+          break
         }
         const current = await this.builds.receipt(delivery)
+        if (error.issue?.code === "plugin_build_waiting") {
+          waiting.add(current?.id)
+          retry = true
+          continue
+        }
         const entry = this.entries.get(current?.id)
         if (entry) entry.buildError = safeError(error)
         await this.builds.record(delivery, {
@@ -1121,6 +1165,7 @@ export class PluginHost {
         this.notifyBuildChange()
       }
     }
+    if (retry) this.queueBuildAction(() => this.consumeDeliveries())
   }
 
   workbenchJournal(buildId, previousBuildId, signal) {
@@ -1174,6 +1219,7 @@ export class PluginHost {
           ))
         if (entry && build) {
           entry.publishedBuild = build
+          entry.lastPublication = current.lastPublication
           entry.previousBuildId = current.previousBuildId
           this.useBackendBuild(entry, build)
           this.useWebBuild(entry, build)
@@ -1211,6 +1257,7 @@ export class PluginHost {
       false
     )
     entry.publishedFrontendBuild = build
+    entry.lastPublication = "frontend"
     entry.previousFrontendBuildId = previous
     entry.buildError = ""
     if (!entry.development || this.safeMode) this.useWebBuild(entry, build)
@@ -1346,6 +1393,7 @@ export class PluginHost {
       entry.switching = false
     }
     entry.publishedBuild = build
+    entry.lastPublication = "backend"
     entry.previousBuildId = previous
     entry.buildError = ""
     entry.waitingBuild = undefined
@@ -1892,8 +1940,7 @@ export class PluginHost {
               entry.officialFrontend?.buildId ||
               entry.officialBackend?.buildId ||
               (entry.bundledBuild ? "bundled" : ""),
-            previousBuildId:
-              entry.previousFrontendBuildId || entry.previousBuildId,
+            previousBuildId: this.rollbackTarget(entry).previous,
             candidateBuildId: entry.candidateBuildId,
             waitingBuild: entry.waitingBuild,
             buildError:
