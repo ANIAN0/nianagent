@@ -5,7 +5,7 @@ import { createProjectRegistry } from "./project-registry.mjs"
 import { setTranslationEnabled } from "./native-translation.mjs"
 import { setOverlayEnabled, onOverlayAction } from "./native-overlay.mjs"
 import { loadPiSdk } from "./pi-sdk.mjs"
-import { existsSync, watch } from "node:fs"
+import { watch } from "node:fs"
 import {
   mkdir,
   readFile,
@@ -54,6 +54,15 @@ import {
 } from "./request-context.mjs"
 
 const root = fileURLToPath(new URL("./plugins/", import.meta.url))
+// 干净核心模式：仅 6 个核心系统基础设施随核心默认加载，业务插件与工作台由用户按需在线安装。
+const coreBundledPluginIds = new Set([
+  "logs",
+  "mcp-service",
+  "remote-access",
+  "resource-monitor",
+  "screen-pin",
+  "selection-translate",
+])
 // This process's module cache outlives an import record. Removing a record must
 // not erase the fact that Node has already executed that same physical source.
 const executedSources = new Set()
@@ -205,104 +214,16 @@ export class PluginHost {
       }
     )
     for (const directory of directories.filter(
-      (item) => item.isDirectory() && identifier.test(item.name)
+      (item) =>
+        item.isDirectory() &&
+        identifier.test(item.name) &&
+        coreBundledPluginIds.has(item.name)
     )) {
-      const source = join(this.root, directory.name)
-      // 没有 manifest 的目录不是插件（如未完成的占位目录），不产生失败条目。
-      if (!existsSync(join(source, "manifest.json"))) continue
-      const entry = this.entry(directory.name, source, "bundled")
-      try {
-        const manifest = JSON.parse(
-          await readFile(join(entry.source, "manifest.json"), "utf8")
-        )
-        if (manifest?.bundled === false) continue
-        check(
-          manifest.id === entry.id &&
-            manifest.apiVersion === 1 &&
-            typeof manifest.name === "string" &&
-            typeof manifest.version === "string",
-          "插件身份或Moon接口版本无效。"
-        )
-        check(
-          manifest.entries &&
-            Object.entries(manifest.entries).every(
-              ([kind, path]) =>
-                ["app", "pi", "web"].includes(kind) &&
-                typeof path === "string" &&
-                !isAbsolute(path) &&
-                !path.split(/[\\/]/).includes("..")
-            ),
-          "插件入口无效。"
-        )
-        check(
-          !manifest.tools,
-          "工具应由Pi原生factory注册，清单不重复声明工具。"
-        )
-        check(
-          manifest.activationTimeout === undefined ||
-            (Number.isSafeInteger(manifest.activationTimeout) &&
-              manifest.activationTimeout >= 1000 &&
-              manifest.activationTimeout <= 120000),
-          "插件启动超时声明无效。"
-        )
-        this.validateContributions(manifest.contributions || [])
-        entry.manifest = manifest
-        entry.bundledBuild = {
-          root: source,
-          webRoot: source,
-          manifest,
-          buildId: "bundled",
-        }
-        let saved = configuration.entries[entry.id]
-        if (!saved && manifest.migrateFrom?.legacyModule) {
-          try {
-            const previous = JSON.parse(
-              await readFile(
-                join(
-                  dirname(this.directory),
-                  "extensions",
-                  "configuration.json"
-                ),
-                "utf8"
-              )
-            )
-            const old = previous.modules?.[manifest.migrateFrom.legacyModule]
-            if (old)
-              saved = {
-                enabled: old.enabled,
-                configuration: JSON.stringify(old.configuration),
-                revision: 0,
-              }
-          } catch (error) {
-            if (error.code !== "ENOENT") throw error
-          }
-        }
-        entry.enabled = this.storageError
-          ? false
-          : (saved?.enabled ?? manifest.defaultEnabled ?? false)
-        entry.revision = saved?.revision ?? 0
-        entry.configuration =
-          saved?.configuration ??
-          JSON.stringify(manifest.defaultConfiguration ?? {})
-        const { validatePluginValue } = await import("./plugin-helpers.mjs")
-        validatePluginValue(
-          manifest.configurationSchema,
-          JSON.parse(entry.configuration)
-        )
-        check(
-          typeof entry.enabled === "boolean" &&
-            Number.isSafeInteger(entry.revision),
-          "插件保存配置无效。"
-        )
-        if (this.storageError) {
-          entry.state = "failed"
-          entry.error = this.storageError
-        }
-      } catch (error) {
-        entry.state = "failed"
-        entry.error = safeError(error)
-      }
-      this.entries.set(entry.id, entry)
+      const entry = await this.loadBundledDirectory(
+        directory.name,
+        configuration
+      )
+      if (entry) this.entries.set(entry.id, entry)
     }
     for (const imported of configuration.imports) {
       const entry = this.entry(
@@ -505,9 +426,113 @@ export class PluginHost {
     entry.installed = !!build
   }
 
+  async loadBundledDirectory(id, configuration, { defaultEnabled } = {}) {
+    const source = join(this.root, id)
+    const entry = this.entry(id, source, "bundled")
+    try {
+      const raw = await readFile(join(source, "manifest.json"), "utf8").catch(
+        (error) => {
+          if (error.code !== "ENOENT") throw error
+        }
+      )
+      if (raw === undefined) return undefined
+      const manifest = JSON.parse(raw)
+      if (manifest?.bundled === false) return undefined
+      check(
+        manifest.id === entry.id &&
+          manifest.apiVersion === 1 &&
+          typeof manifest.name === "string" &&
+          typeof manifest.version === "string",
+        "插件身份或Moon接口版本无效。"
+      )
+      check(
+        manifest.entries &&
+          Object.entries(manifest.entries).every(
+            ([kind, path]) =>
+              ["app", "pi", "web"].includes(kind) &&
+              typeof path === "string" &&
+              !isAbsolute(path) &&
+              !path.split(/[\\/]/).includes("..")
+          ),
+        "插件入口无效。"
+      )
+      check(!manifest.tools, "工具应由Pi原生factory注册，清单不重复声明工具。")
+      check(
+        manifest.activationTimeout === undefined ||
+          (Number.isSafeInteger(manifest.activationTimeout) &&
+            manifest.activationTimeout >= 1000 &&
+            manifest.activationTimeout <= 120000),
+        "插件启动超时声明无效。"
+      )
+      this.validateContributions(manifest.contributions || [])
+      entry.manifest = manifest
+      entry.bundledBuild = {
+        root: source,
+        webRoot: source,
+        manifest,
+        buildId: "bundled",
+      }
+      let saved = configuration?.entries?.[entry.id]
+      if (!saved && manifest.migrateFrom?.legacyModule) {
+        try {
+          const previous = JSON.parse(
+            await readFile(
+              join(dirname(this.directory), "extensions", "configuration.json"),
+              "utf8"
+            )
+          )
+          const old = previous.modules?.[manifest.migrateFrom.legacyModule]
+          if (old)
+            saved = {
+              enabled: old.enabled,
+              configuration: JSON.stringify(old.configuration),
+              revision: 0,
+            }
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error
+        }
+      }
+      entry.enabled = this.storageError
+        ? false
+        : (saved?.enabled ?? defaultEnabled ?? manifest.defaultEnabled ?? false)
+      entry.revision = saved?.revision ?? 0
+      entry.configuration =
+        saved?.configuration ??
+        JSON.stringify(manifest.defaultConfiguration ?? {})
+      const { validatePluginValue } = await import("./plugin-helpers.mjs")
+      validatePluginValue(
+        manifest.configurationSchema,
+        JSON.parse(entry.configuration)
+      )
+      check(
+        typeof entry.enabled === "boolean" &&
+          Number.isSafeInteger(entry.revision),
+        "插件保存配置无效。"
+      )
+      if (this.storageError) {
+        entry.state = "failed"
+        entry.error = this.storageError
+      }
+    } catch (error) {
+      entry.state = "failed"
+      entry.error = safeError(error)
+    }
+    return entry
+  }
+
+  async workbenchBridge(id) {
+    const existing = this.entryForIdentity(id)
+    if (existing) return existing
+    if (!workbenchModules.has(id)) return undefined
+    const configuration = await this.document()
+    return this.loadBundledDirectory(id, configuration, {
+      defaultEnabled: true,
+    })
+  }
+
   async restoreFrontendSelection(id, selection) {
     if (!selection?.frontendBuildId) return
-    const entry = this.entryForIdentity(id)
+    const entry = await this.workbenchBridge(id)
     if (!entry || !this.baseBuild(entry)) return
     const load = async (buildId) => {
       const build = await readPluginBuild(this.builds.release(id, buildId))
@@ -521,6 +546,7 @@ export class PluginHost {
         if (!selection.previousFrontendBuildId) throw error
         return load(selection.previousFrontendBuildId)
       })
+      this.entries.set(entry.id, entry)
       entry.publishedFrontendBuild = frontend
       entry.previousFrontendBuildId =
         frontend.buildId === selection.frontendBuildId
@@ -530,6 +556,7 @@ export class PluginHost {
       this.useWebBuild(entry, frontend)
     } catch (error) {
       entry.buildError = safeError(error)
+      this.entries.set(entry.id, entry)
     }
   }
 
@@ -1366,7 +1393,7 @@ export class PluginHost {
       async () => {
         if (expectation)
           this.checkBuildExpectation(
-            entry,
+            this.entryForIdentity(build.id),
             expectation.generation,
             expectation.webGeneration
           )
@@ -1380,6 +1407,7 @@ export class PluginHost {
       signal,
       false
     )
+    this.entries.set(entry.id, entry)
     entry.publishedFrontendBuild = build
     entry.lastPublication = "frontend"
     entry.previousFrontendBuildId = previous
@@ -1405,7 +1433,11 @@ export class PluginHost {
       )
       this.validateBuild(pairedWeb)
     }
-    const entry = this.entryForIdentity(build.id) || this.managedEntry(build.id)
+    const entry =
+      this.entryForIdentity(build.id) ||
+      (build.manifest.frontendOnly === true &&
+        (await this.workbenchBridge(build.id))) ||
+      this.managedEntry(build.id)
     this.validateBuild(build, entry)
     this.rememberBase(entry)
     if (build.manifest.frontendOnly === true)

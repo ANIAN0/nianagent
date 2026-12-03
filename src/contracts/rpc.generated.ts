@@ -2595,6 +2595,12 @@ export type RpcResults = {
     items: {
       /** 受信清单声明的稳定标识 */
       id: string
+      /** 插件名称 */
+      name: string
+      /** 插件简介 */
+      description: string
+      /** 候选版本 */
+      version: string
       /**  */
       dependencies: string[]
       /** 已装制品 */

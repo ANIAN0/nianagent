@@ -74,6 +74,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
         "utf8"
       )
     )
+    if (workbench === "") return null
     const metadata = JSON.parse(
       await readFile(join(workbench, "package.json"), "utf8")
     )
@@ -223,6 +224,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
   ) => {
     try {
       const release = candidate ? null : await installedRelease()
+      if (!candidate && !release) return false
       const response = await fetch(`http://127.0.0.1:${port}/api/health`, {
         signal: AbortSignal.timeout(timeoutMs),
         redirect: "error",
@@ -263,6 +265,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
 
   const startChild = async (port) => {
     const release = await installedRelease()
+    check(release, "尚未安装工作台服务。")
     const standaloneEntry =
       pluginRelease?.entry ?? resolve(sharedDir, release.directory, "server.js")
     if (!(await exists(standaloneEntry)))
@@ -596,7 +599,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
   return {
     async installedBuildId() {
       try {
-        return (await installedRelease()).buildId
+        return (await installedRelease())?.buildId ?? ""
       } catch (error) {
         if (error.code === "ENOENT") return ""
         throw error

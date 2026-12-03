@@ -8,6 +8,75 @@ import { readPluginBuild } from "./plugin-builds.mjs"
 
 const repository = "ANIAN0/nianagent-plugins"
 const origin = "https://github.com/" + repository
+const catalogMeta = {
+  "moon-workbench": {
+    name: "共享工作台服务",
+    description: "为笔记、Skill 与会话工作台提供统一的本机页面与数据服务。",
+  },
+  "notes-workbench": {
+    name: "笔记工作台",
+    description: "管理本机笔记、知识条目与 AI 读写工具。",
+  },
+  "skill-workbench": {
+    name: "Skill 工作台",
+    description: "管理、导入、编辑与向项目安装 Agent Skills。",
+  },
+  "session-workbench": {
+    name: "会话工作台",
+    description: "按项目与时间线浏览、检索并复盘历史会话。",
+  },
+  "file-workbench": {
+    name: "文件工作台",
+    description: "在会话侧栏浏览工作区文件、Git 变更、源码与 PDF。",
+  },
+  "project-manager": {
+    name: "项目管理",
+    description: "集中管理本地项目目录、MCP 配置与 AGENTS.md 规则。",
+  },
+  "agents-md": {
+    name: "AGENTS.md 规则管理",
+    description: "组合、预览并向项目写入 AGENTS.md 协作规范。",
+  },
+  "git-repos": {
+    name: "Git 仓库管理",
+    description: "扫描、克隆并管理本机 Git 仓库与上游状态。",
+  },
+  board: {
+    name: "任务看板",
+    description: "通过看板追踪任务进度并支持 AI 读写卡片。",
+  },
+  memos: {
+    name: "Memos 备忘录",
+    description: "连接本机或远端 Memos 服务，支持检索与记录闪念。",
+  },
+  filebrowser: {
+    name: "FileBrowser 远程文件",
+    description: "连接 FileBrowser 管理远程文件上传、下载与目录浏览。",
+  },
+  keydex: {
+    name: "Keydex 凭据管理",
+    description: "接入 Keydex 安全管理本地密钥与服务凭据。",
+  },
+  opencli: {
+    name: "OpenCLI 终端工具",
+    description: "在 Moon 中接入并管理 OpenCLI 扩展命令能力。",
+  },
+  "android-control": {
+    name: "Android 设备控制",
+    description: "基于 ADB 与 scrcpy 查看界面树并操控 Android 设备。",
+  },
+  "desktop-control": {
+    name: "桌面自动化控制",
+    description: "截屏、识别界面元素并执行桌面自动化操作。",
+  },
+  "example-note": {
+    name: "短记录样例",
+    description: "用于演示和验证插件独立开发与热更新的轻量示例插件。",
+  },
+}
+const firstText = (...values) =>
+  values.find((value) => typeof value === "string" && value.trim())?.trim() ??
+  ""
 const legacyDependencies = Object.fromEntries(
   ["notes-workbench", "session-workbench", "skill-workbench"].map((id) => [
     id,
@@ -35,8 +104,10 @@ export class PublishedPlugins {
   }
   async sources(action, source, signal) {
     this.host.assertLocalManagement()
-    if (action === "list")
-      return (await this.host.document()).publishedRepositories ?? []
+    if (action === "list") {
+      const saved = (await this.host.document()).publishedRepositories
+      return saved === undefined ? [origin] : saved
+    }
     check(
       source?.replace(/(?:\.git)?\/?$/, "").toLowerCase() ===
         origin.toLowerCase(),
@@ -105,11 +176,13 @@ export class PublishedPlugins {
       const backend = entry && this.host.baseBuild(entry)
       const web = entry && this.host.baseWebBuild(entry)
       const standalone = id === "moon-workbench"
+      const serviceBuildId = standalone
+        ? await this.host.workbench.installedBuildId()
+        : ""
       const installed = {
         backend: backend?.buildId,
         plugin: standalone
-          ? (entry?.publishedBuild?.buildId ??
-            (await this.host.workbench.installedBuildId()))
+          ? (entry?.publishedBuild?.buildId ?? serviceBuildId)
           : (web?.buildId ?? entry?.publishedBuild?.buildId),
       }
       const dependencies = deps?.[id] ?? []
@@ -125,11 +198,25 @@ export class PublishedPlugins {
         (kind) => installed[kind] || ""
       )
       const running = standalone
-        ? [await this.host.workbench.installedBuildId()]
+        ? [serviceBuildId]
         : [entry?.backendBuild?.buildId, entry?.webBuild?.buildId].filter(
             Boolean
           )
       const candidate = Object.values(pins).map((pin) => pin.buildId)
+      const primaryPin = pins.plugin || pins.backend
+      const meta = catalogMeta[id]
+      const displayName = firstText(
+        primaryPin?.name,
+        entry?.manifest?.name,
+        meta?.name,
+        id
+      )
+      const displayDescription = firstText(
+        primaryPin?.description,
+        entry?.manifest?.description,
+        meta?.description
+      )
+      const candidateVersion = firstText(primaryPin?.version)
       items.push({
         id,
         pins,
@@ -137,6 +224,9 @@ export class PublishedPlugins {
         installed,
         view: {
           id,
+          name: displayName,
+          description: displayDescription,
+          version: candidateVersion,
           dependencies,
           installed: installedIds.filter(Boolean).join(" / "),
           running: running.join(" / "),
@@ -232,10 +322,15 @@ export class PublishedPlugins {
       }
       if (live) {
         for (const { id, next } of record.pages) {
-          const entry = this.host.entryForIdentity(id)
+          const entry = await this.host.workbenchBridge(id)
+          check(
+            entry && this.host.baseBuild(entry),
+            "缺少工作台页面所需的宿主模块。"
+          )
           const build = await readPluginBuild(
             this.host.builds.release(id, next.frontendBuildId)
           )
+          this.host.entries.set(entry.id, entry)
           entry.publishedFrontendBuild = build
           entry.previousFrontendBuildId = next.previousFrontendBuildId
           entry.lastPublication = "frontend"
@@ -253,7 +348,7 @@ export class PublishedPlugins {
     for (const item of pages) {
       const build = prepared.get(item.id).plugin
       if (!build) continue
-      const entry = this.host.entryForIdentity(item.id)
+      const entry = await this.host.workbenchBridge(item.id)
       check(
         entry &&
           this.host.baseBuild(entry) &&
@@ -262,7 +357,11 @@ export class PublishedPlugins {
         "共享工作台组合要求页面包声明独立前端，并已安装基础应用。"
       )
       const exp = prepared.get(item.id).expectation
-      this.host.checkBuildExpectation(entry, exp.generation, exp.webGeneration)
+      this.host.checkBuildExpectation(
+        this.host.entryForIdentity(item.id),
+        exp.generation,
+        exp.webGeneration
+      )
       const pointer = await this.host.builds.selection(item.id)
       records.push({
         id: item.id,
@@ -380,12 +479,13 @@ export class PublishedPlugins {
               builds.expectation,
               builds.plugin
             )
-          else if (builds.plugin)
+          else if (builds.plugin) {
             await this.host.applyPublication(
               builds.plugin,
               signal,
               builds.expectation
             )
+          }
           results.push({ id, ok: true, message: "已是所选构建" })
         } catch (error) {
           const message = safeError(error)

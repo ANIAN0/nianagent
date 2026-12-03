@@ -407,6 +407,9 @@ export const pluginOperations = {
       items: a(
         o({
           id,
+          name: s("插件名称"),
+          description: s("插件简介"),
+          version: s("候选版本"),
           dependencies: a(id),
           installed: s("已装制品"),
           running: s("实际运行制品"),
