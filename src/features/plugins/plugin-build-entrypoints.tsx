@@ -3,6 +3,14 @@ import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { rpcCall } from "@/lib/rpc/client"
 import type {
   PluginCliReceipt,
@@ -25,6 +33,7 @@ export function PluginBuildEntrypoints({
 }) {
   const commands = plugin.cliCommands ?? []
   const [command, setCommand] = useState("")
+  const [argsInput, setArgsInput] = useState("")
   const [receipt, setReceipt] = useState<PluginCliReceipt>()
   const [callId, setCallId] = useState("")
   const [busy, setBusy] = useState(false)
@@ -55,10 +64,7 @@ export function PluginBuildEntrypoints({
   )
     return null
   return (
-    <section
-      className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4"
-      aria-label="插件入口"
-    >
+    <div className="flex min-w-0 flex-col gap-3" aria-label="插件调试入口">
       {plugin.staticService && (
         <Button
           type="button"
@@ -79,19 +85,37 @@ export function PluginBuildEntrypoints({
       )}
       {commands.length > 0 && (
         <div className="flex flex-wrap items-end gap-2">
-          <Field className="w-auto min-w-32">
-            <FieldLabel htmlFor="moon-cli-command">运行命令</FieldLabel>
-            <select
-              id="moon-cli-command"
-              className="rounded-md border bg-background p-2 text-sm"
+          <Field className="w-auto min-w-36">
+            <FieldLabel htmlFor="moon-cli-command">命令</FieldLabel>
+            <Select
               value={selected}
+              onValueChange={(value) => {
+                if (value) setCommand(value)
+              }}
               disabled={busy}
-              onChange={(event) => setCommand(event.target.value)}
             >
-              {commands.map((name) => (
-                <option key={name}>{name}</option>
-              ))}
-            </select>
+              <SelectTrigger id="moon-cli-command" className="h-8 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {commands.map((name) => (
+                  <SelectItem key={name} value={name}>
+                    {name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field className="min-w-40 flex-1">
+            <FieldLabel htmlFor="moon-cli-args">参数（可选）</FieldLabel>
+            <Input
+              id="moon-cli-args"
+              className="h-8 text-xs"
+              placeholder="空格分隔参数"
+              value={argsInput}
+              disabled={busy}
+              onChange={(event) => setArgsInput(event.target.value)}
+            />
           </Field>
           <Button
             size="sm"
@@ -104,6 +128,9 @@ export function PluginBuildEntrypoints({
                 setRunningCli(true)
                 setCallId(id)
                 setReceipt(undefined)
+                const parsedArgs = argsInput.trim()
+                  ? argsInput.trim().split(/\s+/)
+                  : []
                 try {
                   setReceipt(
                     await rpcCall(
@@ -111,7 +138,7 @@ export function PluginBuildEntrypoints({
                       {
                         ...expectation,
                         command: selected,
-                        args: [],
+                        args: parsedArgs,
                         callId: id,
                       },
                       controller.signal
@@ -174,6 +201,6 @@ export function PluginBuildEntrypoints({
           {[receipt.stdout, receipt.stderr].filter(Boolean).join("\n")}
         </pre>
       )}
-    </section>
+    </div>
   )
 }

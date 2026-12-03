@@ -15,15 +15,16 @@ import {
   FileText,
   FolderOpen,
   GitBranch,
+  MoreHorizontal,
   Network,
   NotebookPen,
-  Plus,
   Puzzle,
   ScrollText,
   Search,
   Smartphone,
   Sparkles,
   StickyNote,
+  Store,
   Terminal,
   X,
 } from "lucide-react"
@@ -47,8 +48,14 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import {
   Empty,
   EmptyHeader,
@@ -403,46 +410,63 @@ export function PluginWorkbench({
                 )}
                 <h1 className="leading-none">插件</h1>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-2">
                 {service.builds && (
-                  <>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => setBuildDialog({ mode: "develop" })}
-                    >
-                      关联开发目录
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => setPublishedOpen(true)}
-                    >
-                      发布仓库
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() => setBuildDialog({ mode: "install" })}
-                    >
-                      安装产物
-                    </Button>
-                  </>
-                )}
-                {updatable.length > 0 && (
                   <Button
                     type="button"
-                    variant="outline"
-                    className="text-xs"
+                    size="sm"
                     disabled={busy}
-                    onClick={checkAllUpdates}
+                    onClick={() => setPublishedOpen(true)}
                   >
-                    全部更新
+                    <Store data-icon="inline-start" className="size-3.5" />
+                    插件市场
                   </Button>
                 )}
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon-sm"
+                        aria-label="更多插件操作"
+                        disabled={busy}
+                      >
+                        <MoreHorizontal className="size-4" />
+                      </Button>
+                    }
+                  />
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem
+                      onClick={() => {
+                        setError("")
+                        setImportOpen(true)
+                      }}
+                    >
+                      导入外部插件…
+                    </DropdownMenuItem>
+                    {updatable.length > 0 && (
+                      <DropdownMenuItem onClick={checkAllUpdates}>
+                        检查全部更新
+                      </DropdownMenuItem>
+                    )}
+                    {service.builds && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          onClick={() => setBuildDialog({ mode: "install" })}
+                        >
+                          安装本机产物…
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => setBuildDialog({ mode: "develop" })}
+                        >
+                          关联本地开发目录…
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
                 <Dialog
                   open={importOpen}
                   onOpenChange={(open) => {
@@ -450,17 +474,9 @@ export function PluginWorkbench({
                     setImportOpen(open)
                   }}
                 >
-                  <DialogTrigger
-                    render={
-                      <Button type="button" className="text-xs" disabled={busy}>
-                        <Plus data-icon="inline-start" className="size-3.5" />
-                        导入插件
-                      </Button>
-                    }
-                  />
                   <DialogContent>
                     <DialogHeader>
-                      <DialogTitle>导入插件</DialogTitle>
+                      <DialogTitle>导入外部插件</DialogTitle>
                       <DialogDescription>
                         添加本地来源、npm 包或 Git 来源。
                       </DialogDescription>
@@ -670,123 +686,166 @@ export function PluginWorkbench({
               const systemPlugins = visible.filter((item) =>
                 SYSTEM_PLUGIN_IDS.has(item.id)
               )
+              const showMarketplacePrompt =
+                service.builds &&
+                statusFilter === "all" &&
+                !query.trim() &&
+                workspacePlugins.length === 0
               const groups = [
                 { title: "工作台与扩展", items: workspacePlugins },
                 { title: "系统能力与诊断", items: systemPlugins },
               ].filter((group) => group.items.length > 0)
-              const showGroupHeaders = groups.length > 1
-              return groups.map((group) => (
-                <section key={group.title} className="flex flex-col gap-2">
-                  {showGroupHeaders && (
-                    <h2 className="px-1 text-xs font-medium text-muted-foreground">
-                      {group.title}
-                    </h2>
+              const showGroupHeaders =
+                groups.length > 1 || showMarketplacePrompt
+              return (
+                <>
+                  {showMarketplacePrompt && (
+                    <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-border bg-card/60 px-4 py-4">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-foreground">
+                          尚未安装扩展插件
+                        </p>
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          可从官方插件市场按需安装笔记、Skill、文件工作台等扩展。
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => setPublishedOpen(true)}
+                      >
+                        <Store data-icon="inline-start" className="size-3.5" />
+                        浏览插件市场
+                      </Button>
+                    </section>
                   )}
-                  <div
-                    role="list"
-                    className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
-                  >
-                    {group.items.map((plugin) => {
-                      const Icon = pluginIconFor(plugin.id)
-                      const status = pluginNormalizedStatus(
-                        plugin,
-                        tasks[plugin.id]
-                      )
-                      const hasIssue = status.tone === "destructive"
-                      const showInlineStatus =
-                        status.tone !== "active" && status.tone !== "muted"
-                      return (
-                        <div
-                          key={plugin.id}
-                          role="listitem"
-                          className="group flex items-center gap-3 px-4 py-3 transition-colors hover:bg-accent/35"
-                        >
-                          <ButtonPrimitive
-                            type="button"
-                            className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                            onClick={() => setSelectedId(plugin.id)}
-                          >
-                            <span
-                              className={
-                                hasIssue
-                                  ? "flex size-8 shrink-0 items-center justify-center rounded-lg border border-destructive/30 bg-destructive/5 text-destructive"
-                                  : "flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/40 text-muted-foreground transition-colors group-hover:text-foreground"
-                              }
-                              aria-hidden="true"
+                  {groups.map((group) => (
+                    <section key={group.title} className="flex flex-col gap-2">
+                      {showGroupHeaders && (
+                        <h2 className="px-1 text-xs font-medium text-muted-foreground">
+                          {group.title}
+                        </h2>
+                      )}
+                      <div
+                        role="list"
+                        className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
+                      >
+                        {group.items.map((plugin) => {
+                          const Icon = pluginIconFor(plugin.id)
+                          const status = pluginNormalizedStatus(
+                            plugin,
+                            tasks[plugin.id]
+                          )
+                          const hasIssue = status.tone === "destructive"
+                          const showInlineStatus =
+                            status.tone !== "active" && status.tone !== "muted"
+                          return (
+                            <div
+                              key={plugin.id}
+                              role="listitem"
+                              className="group flex items-center gap-3 px-4 py-3 transition-colors hover:bg-accent/35"
                             >
-                              <Icon className="size-4" />
-                            </span>
-                            <span className="min-w-0 flex-1">
-                              <span className="flex items-center gap-2">
-                                <span className="truncate text-sm font-medium text-foreground">
-                                  {plugin.name}
+                              <ButtonPrimitive
+                                type="button"
+                                className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                onClick={() => setSelectedId(plugin.id)}
+                              >
+                                <span
+                                  className={
+                                    hasIssue
+                                      ? "flex size-8 shrink-0 items-center justify-center rounded-lg border border-destructive/30 bg-destructive/5 text-destructive"
+                                      : "flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/40 text-muted-foreground transition-colors group-hover:text-foreground"
+                                  }
+                                  aria-hidden="true"
+                                >
+                                  <Icon className="size-4" />
                                 </span>
-                                {showInlineStatus && (
-                                  <span
-                                    className={
-                                      hasIssue
-                                        ? "inline-flex shrink-0 items-center gap-1.5 text-xs text-destructive"
-                                        : "inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
-                                    }
-                                  >
-                                    <span
-                                      className="plugin-status-dot"
-                                      data-tone={status.tone}
-                                      aria-hidden="true"
-                                    />
-                                    {status.label}
+                                <span className="min-w-0 flex-1">
+                                  <span className="flex items-center gap-2">
+                                    <span className="truncate text-sm font-medium text-foreground">
+                                      {plugin.name}
+                                    </span>
+                                    {showInlineStatus && (
+                                      <span
+                                        className={
+                                          hasIssue
+                                            ? "inline-flex shrink-0 items-center gap-1.5 text-xs text-destructive"
+                                            : "inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
+                                        }
+                                      >
+                                        <span
+                                          className="plugin-status-dot"
+                                          data-tone={status.tone}
+                                          aria-hidden="true"
+                                        />
+                                        {status.label}
+                                      </span>
+                                    )}
+                                    {plugin.development && (
+                                      <Badge
+                                        variant="secondary"
+                                        className="h-5 px-1.5 text-xs font-normal"
+                                      >
+                                        开发
+                                      </Badge>
+                                    )}
+                                    {draftChanged(drafts[plugin.id]) && (
+                                      <Badge
+                                        variant="outline"
+                                        className="h-5 px-1.5 text-xs font-normal"
+                                      >
+                                        未保存
+                                      </Badge>
+                                    )}
+                                    {plugin.integrityChanged && !hasIssue && (
+                                      <Badge
+                                        variant="outline"
+                                        className="h-5 px-1.5 text-xs font-normal text-amber-600"
+                                      >
+                                        来源变更
+                                      </Badge>
+                                    )}
                                   </span>
-                                )}
-                                {draftChanged(drafts[plugin.id]) && (
-                                  <Badge
-                                    variant="outline"
-                                    className="h-5 px-1.5 text-xs font-normal"
-                                  >
-                                    未保存
-                                  </Badge>
-                                )}
-                                {plugin.integrityChanged && !hasIssue && (
-                                  <Badge
-                                    variant="outline"
-                                    className="h-5 px-1.5 text-xs font-normal text-amber-600"
-                                  >
-                                    来源变更
-                                  </Badge>
-                                )}
-                              </span>
-                              {plugin.description && (
-                                <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                                  {plugin.description}
+                                  {plugin.description && (
+                                    <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                                      {plugin.description}
+                                    </span>
+                                  )}
                                 </span>
-                              )}
-                            </span>
-                          </ButtonPrimitive>
-                          <div className="flex shrink-0 items-center gap-2.5">
-                            <Switch
-                              aria-label={`启用${plugin.name}`}
-                              checked={plugin.enabled}
-                              disabled={
-                                busy ||
-                                taskLabel(tasks[plugin.id]) !== "" ||
-                                (!plugin.enabled &&
-                                  (!plugin.installed ||
-                                    !configurationReadable(plugin)))
-                              }
-                              onCheckedChange={(enabled) =>
-                                configure(plugin, enabled, plugin.configuration)
-                              }
-                            />
-                            <ChevronRight
-                              className="size-4 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 group-hover:text-muted-foreground"
-                              aria-hidden="true"
-                            />
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                </section>
-              ))
+                              </ButtonPrimitive>
+                              <div className="flex shrink-0 items-center gap-2.5">
+                                <Switch
+                                  aria-label={`启用${plugin.name}`}
+                                  checked={plugin.enabled}
+                                  disabled={
+                                    busy ||
+                                    taskLabel(tasks[plugin.id]) !== "" ||
+                                    (!plugin.enabled &&
+                                      (!plugin.installed ||
+                                        !configurationReadable(plugin)))
+                                  }
+                                  onCheckedChange={(enabled) =>
+                                    configure(
+                                      plugin,
+                                      enabled,
+                                      plugin.configuration
+                                    )
+                                  }
+                                />
+                                <ChevronRight
+                                  className="size-4 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 group-hover:text-muted-foreground"
+                                  aria-hidden="true"
+                                />
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </section>
+                  ))}
+                </>
+              )
             })()}
           </nav>
         ) : (

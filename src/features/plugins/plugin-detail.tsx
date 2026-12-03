@@ -28,7 +28,10 @@ import {
   reportPluginRenderFailure,
 } from "./plugin-web"
 import { PluginBuildEntrypoints } from "./plugin-build-entrypoints"
-import { PluginWorkbenchLink } from "./plugin-workbench-link"
+import {
+  PluginWorkbenchLink,
+  PluginWorkbenchRecoveryBanner,
+} from "./plugin-workbench-link"
 import {
   configurationReadable,
   pluginNormalizedStatus,
@@ -250,6 +253,12 @@ export function PluginDetail(props: PluginDetailProps) {
       ? plugin.businessState.trim()
       : ""
 
+  const isWorkbenchPlugin = [
+    "notes-workbench",
+    "skill-workbench",
+    "session-workbench",
+  ].includes(plugin.id)
+
   return (
     <article
       id="plugin-detail"
@@ -367,108 +376,56 @@ export function PluginDetail(props: PluginDetailProps) {
           </AlertDescription>
         </Alert>
       )}
-      {props.onChangeBuild && (
-        <section
-          className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4 text-sm"
-          aria-label="插件构建"
-        >
-          {plugin.buildId && (
-            <p className="break-words text-muted-foreground">
-              当前构建 {plugin.buildId}
-              {plugin.backendBuildId && plugin.backendBuildId !== plugin.buildId
-                ? ` · 后端 ${plugin.backendBuildId}`
-                : ""}
-            </p>
-          )}
-          {plugin.development && (
-            <p className="break-all">
-              开发目录 {plugin.development}
-              {plugin.safeMode ? "（安全模式，已跳过）" : ""}
-            </p>
-          )}
-          {plugin.installedBuildId &&
-            plugin.installedBuildId !== plugin.buildId && (
-              <p className="break-words text-muted-foreground">
-                已安装构建 {plugin.installedBuildId}
-              </p>
-            )}
-          {plugin.candidateBuildId && (
-            <p className="break-words text-muted-foreground">
-              候选构建 {plugin.candidateBuildId}
-            </p>
-          )}
-          {plugin.waitingBuild && (
-            <p role="status" className="break-words">
-              {plugin.waitingBuild}
-            </p>
-          )}
-          {plugin.dataDirectory && (
-            <p className="break-all text-muted-foreground">
-              数据目录 {plugin.dataDirectory}
-            </p>
-          )}
-          <div className="flex flex-wrap gap-2">
-            {!plugin.development &&
-              props.onAttachBuild &&
-              plugin.sourceKind !== "legacy" && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy || plugin.safeMode}
-                  onClick={props.onAttachBuild}
-                >
-                  关联开发目录
-                </Button>
-              )}
-            {plugin.development && (
-              <>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy || plugin.safeMode}
-                  onClick={() => props.onChangeBuild?.("reload")}
-                >
-                  重新加载构建
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => props.onChangeBuild?.("detach")}
-                >
-                  解除开发关联
-                </Button>
-              </>
-            )}
-            {plugin.waitingBuild && (
+      {isWorkbenchPlugin && <PluginWorkbenchRecoveryBanner />}
+      {plugin.waitingBuild && (
+        <Alert>
+          <AlertTitle>新构建等待生效</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+            <span className="break-words">{plugin.waitingBuild}</span>
+            {props.onChangeBuild && (
               <Button
                 size="sm"
-                variant="ghost"
+                variant="outline"
                 disabled={busy}
                 onClick={() => props.onChangeBuild?.("cancel")}
               >
                 取消更新
               </Button>
             )}
-            {[
-              "notes-workbench",
-              "skill-workbench",
-              "session-workbench",
-            ].includes(plugin.id) && <PluginWorkbenchLink />}
-            {!plugin.development && plugin.previousBuildId && (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy}
-                onClick={() => props.onChangeBuild?.("rollback")}
-              >
-                回退上一构建
-              </Button>
-            )}
-          </div>
-        </section>
+          </AlertDescription>
+        </Alert>
       )}
-      {props.onChangeBuild && <PluginBuildEntrypoints plugin={plugin} />}
+      {plugin.development && props.onChangeBuild && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-xs"
+          aria-label="开发目录状态"
+        >
+          <span className="min-w-0 flex-1 font-mono break-all text-muted-foreground">
+            本地开发 · {plugin.development}
+            {plugin.safeMode ? "（安全模式已跳过）" : ""}
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 px-2.5 text-xs"
+              disabled={busy || plugin.safeMode}
+              onClick={() => props.onChangeBuild?.("reload")}
+            >
+              重新加载
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2.5 text-xs"
+              disabled={busy}
+              onClick={() => props.onChangeBuild?.("detach")}
+            >
+              解除关联
+            </Button>
+          </div>
+        </div>
+      )}
       {plugin.integrityChanged && (
         <Alert>
           <AlertTitle>来源文件与导入时不一致</AlertTitle>
@@ -671,6 +628,109 @@ export function PluginDetail(props: PluginDetailProps) {
           )}
         </div>
       </details>
+      {props.onChangeBuild && (
+        <details className="group rounded-xl border bg-card px-5 py-4 text-sm">
+          <summary className="flex cursor-pointer list-none items-center gap-2 font-medium text-foreground select-none [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
+            <span>开发与构建</span>
+            {plugin.development && (
+              <Badge
+                variant="secondary"
+                className="h-5 px-1.5 text-xs font-normal"
+              >
+                已关联开发目录
+              </Badge>
+            )}
+          </summary>
+          <div className="mt-4 flex flex-col gap-4 border-t pt-4">
+            <div className="grid gap-x-6 gap-y-2 text-xs sm:grid-cols-[84px_minmax(0,1fr)]">
+              {plugin.buildId && (
+                <>
+                  <span className="text-muted-foreground">当前构建</span>
+                  <span className="font-mono break-all text-foreground">
+                    {plugin.buildId}
+                    {plugin.backendBuildId &&
+                    plugin.backendBuildId !== plugin.buildId
+                      ? `（后端 ${plugin.backendBuildId}）`
+                      : ""}
+                  </span>
+                </>
+              )}
+              {plugin.installedBuildId &&
+                plugin.installedBuildId !== plugin.buildId && (
+                  <>
+                    <span className="text-muted-foreground">已安装构建</span>
+                    <span className="font-mono break-all text-foreground">
+                      {plugin.installedBuildId}
+                    </span>
+                  </>
+                )}
+              {plugin.candidateBuildId && (
+                <>
+                  <span className="text-muted-foreground">候选构建</span>
+                  <span className="font-mono break-all text-foreground">
+                    {plugin.candidateBuildId}
+                  </span>
+                </>
+              )}
+              {plugin.dataDirectory && (
+                <>
+                  <span className="text-muted-foreground">数据目录</span>
+                  <span className="font-mono break-all text-foreground">
+                    {plugin.dataDirectory}
+                  </span>
+                </>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {!plugin.development &&
+                props.onAttachBuild &&
+                plugin.sourceKind !== "legacy" && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy || plugin.safeMode}
+                    onClick={props.onAttachBuild}
+                  >
+                    关联开发目录
+                  </Button>
+                )}
+              {plugin.development && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy || plugin.safeMode}
+                    onClick={() => props.onChangeBuild?.("reload")}
+                  >
+                    重新加载构建
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => props.onChangeBuild?.("detach")}
+                  >
+                    解除开发关联
+                  </Button>
+                </>
+              )}
+              {isWorkbenchPlugin && <PluginWorkbenchLink />}
+              {!plugin.development && plugin.previousBuildId && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => props.onChangeBuild?.("rollback")}
+                >
+                  回退上一构建
+                </Button>
+              )}
+            </div>
+            <PluginBuildEntrypoints plugin={plugin} />
+          </div>
+        </details>
+      )}
       {!plugin.buildId &&
         ["local", "npm", "git"].includes(plugin.sourceKind) && (
           <div className="plugin-package-actions">

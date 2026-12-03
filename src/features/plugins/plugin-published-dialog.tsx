@@ -1,13 +1,19 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
+import { RefreshCw, Search, X } from "lucide-react"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogDescription,
 } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Skeleton } from "@/components/ui/skeleton"
 import { rpcCall } from "@/lib/rpc/client"
 import type { RpcResults } from "@/contracts/rpc.generated"
 
@@ -18,175 +24,355 @@ export function PublishedPluginDialog({
   onClose(): void
   onApplied(): void
 }) {
-  const [sources, setSources] = useState<string[]>([])
-  const [source, setSource] = useState(
-    "https://github.com/ANIAN0/nianagent-plugins"
-  )
   const [catalog, setCatalog] = useState<RpcResults["pluginPublishedCatalog"]>()
   const [selection, setSelection] = useState<string[]>([])
-  const [busy, setBusy] = useState(true)
-  const [message, setMessage] = useState("")
+  const [query, setQuery] = useState("")
+  const [loading, setLoading] = useState(true)
+  const [applying, setApplying] = useState(false)
+  const [error, setError] = useState("")
+  const [results, setResults] = useState<
+    { id: string; ok: boolean; message: string }[]
+  >([])
+
+  const fetchCatalog = useCallback(
+    (signal?: AbortSignal) =>
+      rpcCall("pluginPublishedCatalog", {}, signal).then(
+        (next) => {
+          if (signal?.aborted) return
+          setCatalog(next)
+          setError("")
+          setLoading(false)
+        },
+        (failure: unknown) => {
+          if (signal?.aborted) return
+          setError(
+            failure instanceof Error
+              ? failure.message
+              : "无法读取官方插件目录，请检查网络连接后重试。"
+          )
+          setLoading(false)
+        }
+      ),
+    []
+  )
+
+  const loadCatalog = useCallback(async () => {
+    setLoading(true)
+    setError("")
+    await fetchCatalog()
+  }, [fetchCatalog])
+
   useEffect(() => {
     const controller = new AbortController()
-    async function load() {
-      try {
-        const origins = await rpcCall(
-          "pluginPublishedSources",
-          { action: "list" },
-          controller.signal
-        )
-        setSources(origins)
-        if (origins.length)
-          setCatalog(
-            await rpcCall("pluginPublishedCatalog", {}, controller.signal)
-          )
-      } catch (error) {
-        if (!controller.signal.aborted) setMessage(String(error))
-      } finally {
-        if (!controller.signal.aborted) setBusy(false)
+    void fetchCatalog(controller.signal)
+    return () => controller.abort()
+  }, [fetchCatalog])
+
+  const items = useMemo(() => catalog?.items ?? [], [catalog])
+  const selected = useMemo(() => {
+    const next = new Set(selection)
+    for (const item of items) {
+      if (!next.has(item.id)) continue
+      for (const dep of item.dependencies) {
+        if (items.some((candidate) => candidate.id === dep && candidate.update))
+          next.add(dep)
       }
     }
-    void load()
-    return () => controller.abort()
-  }, [])
-  const items = catalog?.items ?? []
-  const selected = new Set(selection)
-  for (const item of items)
-    if (selected.has(item.id))
-      for (const dep of item.dependencies)
-        if (items.some((candidate) => candidate.id === dep && candidate.update))
-          selected.add(dep)
-  const impacted = items.filter(
-    (item) =>
-      item.installed.trim() && item.dependencies.some((id) => selected.has(id))
+    return next
+  }, [items, selection])
+
+  const actionable = useMemo(
+    () => items.filter((item) => item.update && item.id !== "moon-workbench"),
+    [items]
   )
-  async function act(action: "refresh" | "add" | "remove" | "install") {
-    setBusy(true)
-    setMessage("")
+
+  const filtered = useMemo(() => {
+    const text = query.trim().toLowerCase()
+    const visible = items.filter((item) => {
+      if (
+        item.id === "moon-workbench" &&
+        !selected.has(item.id) &&
+        !item.installed
+      )
+        return false
+      if (!text) return true
+      return (
+        item.name.toLowerCase().includes(text) ||
+        item.description.toLowerCase().includes(text) ||
+        item.id.toLowerCase().includes(text)
+      )
+    })
+    return visible.sort((a, b) => {
+      if (a.id === "moon-workbench") return 1
+      if (b.id === "moon-workbench") return -1
+      return Number(b.update) - Number(a.update)
+    })
+  }, [items, query, selected])
+
+  const toggleAll = () => {
+    const allSelected =
+      actionable.length > 0 &&
+      actionable.every((item) => selection.includes(item.id))
+    setSelection(allSelected ? [] : actionable.map((item) => item.id))
+  }
+
+  const applySelected = async () => {
+    if (!catalog || !selected.size) return
+    setApplying(true)
+    setError("")
+    setResults([])
     try {
-      if (action === "add" || action === "remove") {
-        setSources(await rpcCall("pluginPublishedSources", { action, source }))
-        setCatalog(undefined)
-      }
-      if (action === "install" && catalog) {
-        const result = await rpcCall("pluginPublishedApply", {
-          tag: catalog.tag,
-          selection: items
-            .filter((item) => selected.has(item.id))
-            .map(({ id, state }) => ({ id, state })),
-        })
-        setMessage(
-          result.map((item) => item.id + " · " + item.message).join("\n")
-        )
-        onApplied()
-      }
+      const applied = await rpcCall("pluginPublishedApply", {
+        tag: catalog.tag,
+        selection: items
+          .filter((item) => selected.has(item.id))
+          .map(({ id, state }) => ({ id, state })),
+      })
+      setResults(applied)
       setSelection([])
-      if (action !== "remove")
-        setCatalog(await rpcCall("pluginPublishedCatalog", {}))
-    } catch (error) {
-      setMessage((previous) =>
-        [previous, String(error)].filter(Boolean).join("\n")
+      onApplied()
+      await loadCatalog()
+    } catch (failure) {
+      setError(
+        failure instanceof Error ? failure.message : "安装或更新未能完成。"
       )
     } finally {
-      setBusy(false)
+      setApplying(false)
     }
   }
+
+  const nameById = useMemo(
+    () => new Map(items.map((item) => [item.id, item.name])),
+    [items]
+  )
+  const busy = loading || applying
+
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) onClose()
+        if (!open && !applying) onClose()
       }}
     >
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
+      <DialogContent className="flex max-h-[85vh] flex-col gap-4 sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>发布仓库</DialogTitle>
-          <DialogDescription>选择要安装或升级的插件。</DialogDescription>
+          <div className="flex items-center justify-between gap-2 pr-6">
+            <DialogTitle>官方插件市场</DialogTitle>
+            {catalog?.tag && (
+              <Badge variant="secondary" className="font-normal">
+                {catalog.tag.replace(/^catalog-/, "")}
+              </Badge>
+            )}
+          </div>
+          <DialogDescription>
+            按需安装或升级官方插件，安装后即刻生效。
+          </DialogDescription>
         </DialogHeader>
-        {sources.length ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="min-w-0 flex-1 break-all">{sources[0]}</span>
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => void act("refresh")}
-            >
-              刷新目录
-            </Button>
-            <Button
-              variant="ghost"
-              disabled={busy}
-              onClick={() => void act("remove")}
-            >
-              移除来源
-            </Button>
-          </div>
-        ) : (
-          <div className="flex gap-2">
-            <Input
-              aria-label="GitHub 仓库地址"
-              value={source}
-              onChange={(e) => setSource(e.target.value)}
+
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
             />
-            <Button disabled={busy} onClick={() => void act("add")}>
-              关联仓库
-            </Button>
+            <Input
+              aria-label="搜索官方插件"
+              className="h-8 pr-8 pl-8 text-xs"
+              placeholder="搜索插件名称或用途"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label="清除搜索"
+                className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                onClick={() => setQuery("")}
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
           </div>
-        )}
-        {catalog && (
-          <fieldset className="grid gap-2">
-            <legend>{catalog.tag}</legend>
-            {items.map((item) => (
-              <label key={item.id} className="flex min-w-0 items-start gap-2">
-                <input
-                  type="checkbox"
-                  checked={selected.has(item.id)}
-                  disabled={
-                    busy ||
-                    !item.update ||
-                    (selected.has(item.id) && !selection.includes(item.id))
-                  }
-                  onChange={(event) =>
-                    setSelection(
-                      event.target.checked
-                        ? [...selection, item.id]
-                        : selection.filter((id) => id !== item.id)
-                    )
-                  }
-                />
-                <span className="min-w-0 break-all">
-                  {item.id}
-                  <small className="block text-muted-foreground">
-                    已装 {item.installed || "无"} · 运行 {item.running || "无"}{" "}
-                    · 候选 {item.candidate}
-                  </small>
-                </span>
-              </label>
-            ))}
-          </fieldset>
-        )}
-        {impacted.length > 0 && (
-          <p className="text-sm">
-            共享服务变更影响 {impacted.map((i) => i.id).join("、")}
-          </p>
-        )}
-        {message && (
-          <p role="status" className="text-sm break-words whitespace-pre-line">
-            {message}
-          </p>
-        )}
-        {busy ? (
-          <p role="status">处理中…</p>
-        ) : (
-          catalog && (
+          {actionable.length > 0 && (
             <Button
-              disabled={!selected.size}
-              onClick={() => void act("install")}
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={toggleAll}
             >
-              应用所选更新（{selected.size}）
+              {actionable.every((item) => selection.includes(item.id))
+                ? "取消全选"
+                : `全选可装（${actionable.length}）`}
             </Button>
-          )
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="刷新目录"
+            disabled={busy}
+            onClick={() => void loadCatalog()}
+          >
+            <RefreshCw className={loading ? "size-4 animate-spin" : "size-4"} />
+          </Button>
+        </div>
+
+        {error && (
+          <Alert>
+            <AlertTitle>目录读取或安装受阻</AlertTitle>
+            <AlertDescription className="flex flex-col gap-2">
+              <span className="break-words">{error}</span>
+              <div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void loadCatalog()}
+                >
+                  重试
+                </Button>
+              </div>
+            </AlertDescription>
+          </Alert>
         )}
+
+        {results.length > 0 && (
+          <Alert>
+            <AlertTitle>
+              {results.every((item) => item.ok)
+                ? "所选插件已应用"
+                : "部分插件未能应用"}
+            </AlertTitle>
+            <AlertDescription className="space-y-1 text-xs">
+              {results.map((item) => (
+                <div key={item.id} className="flex items-center gap-1.5">
+                  <span
+                    className={item.ok ? "text-foreground" : "text-destructive"}
+                  >
+                    {nameById.get(item.id) || item.id}：{item.message}
+                  </span>
+                </div>
+              ))}
+            </AlertDescription>
+          </Alert>
+        )}
+
+        <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-border">
+          {loading && !catalog ? (
+            <div
+              className="flex flex-col gap-2 p-3"
+              aria-label="正在加载官方插件"
+            >
+              <Skeleton className="h-14 w-full rounded-md" />
+              <Skeleton className="h-14 w-full rounded-md" />
+              <Skeleton className="h-14 w-full rounded-md" />
+              <Skeleton className="h-14 w-full rounded-md" />
+            </div>
+          ) : filtered.length > 0 ? (
+            <div className="divide-y divide-border">
+              {filtered.map((item) => {
+                const isSelected = selected.has(item.id)
+                const isAutoDependency =
+                  isSelected && !selection.includes(item.id)
+                const isInstalled = Boolean(item.installed.trim())
+                const statusBadge = !item.update ? (
+                  <Badge
+                    variant="secondary"
+                    className="h-5 px-1.5 text-xs font-normal"
+                  >
+                    已是最新
+                  </Badge>
+                ) : isInstalled ? (
+                  <Badge
+                    variant="outline"
+                    className="h-5 px-1.5 text-xs font-normal text-amber-600"
+                  >
+                    可升级
+                  </Badge>
+                ) : (
+                  <Badge
+                    variant="outline"
+                    className="h-5 px-1.5 text-xs font-normal"
+                  >
+                    未安装
+                  </Badge>
+                )
+                return (
+                  <label
+                    key={item.id}
+                    className="flex cursor-pointer items-start gap-3 px-3.5 py-3 transition-colors hover:bg-accent/35 has-[:disabled]:cursor-default has-[:disabled]:opacity-75"
+                  >
+                    <Checkbox
+                      className="mt-0.5"
+                      checked={isSelected}
+                      disabled={busy || !item.update || isAutoDependency}
+                      onCheckedChange={(checked) =>
+                        setSelection(
+                          checked === true
+                            ? [...selection, item.id]
+                            : selection.filter((id) => id !== item.id)
+                        )
+                      }
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium text-foreground">
+                          {item.name}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {item.version
+                            ? item.version.replace(/^(?:v)?(?=\d)/, "v")
+                            : catalog?.tag}
+                        </span>
+                        {statusBadge}
+                        {isAutoDependency && (
+                          <span className="text-xs text-muted-foreground">
+                            随工作台自动安装
+                          </span>
+                        )}
+                      </div>
+                      {item.description && (
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          {item.description}
+                        </p>
+                      )}
+                    </div>
+                  </label>
+                )
+              })}
+            </div>
+          ) : (
+            <p className="p-6 text-center text-xs text-muted-foreground">
+              {query.trim() ? "没有匹配的官方插件。" : "暂无可显示的官方插件。"}
+            </p>
+          )}
+        </div>
+
+        <DialogFooter className="gap-2 sm:justify-between">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={applying}
+            onClick={onClose}
+          >
+            关闭
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={busy || !selected.size}
+            onClick={() => void applySelected()}
+          >
+            {applying
+              ? "正在安装…"
+              : selected.size
+                ? `安装所选（${selected.size}）`
+                : "选择要安装的插件"}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

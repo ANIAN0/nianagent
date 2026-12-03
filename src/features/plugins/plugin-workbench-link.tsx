@@ -6,24 +6,21 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import { Field, FieldLabel } from "@/components/ui/field"
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { rpcCall } from "@/lib/rpc/client"
 import { pluginsChanged } from "./plugin-service"
 
-export function PluginWorkbenchLink() {
-  const [port, setPort] = useState("")
-  const [identity, setIdentity] = useState("")
-  const [token, setToken] = useState("")
+export function PluginWorkbenchRecoveryBanner() {
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState("")
-  const [open, setOpen] = useState(false)
   const [pending, setPending] = useState<WorkbenchRecovery | null>(null)
   const [recoveryError, setRecoveryError] = useState("")
+
   useEffect(() => {
     const controller = new AbortController()
     const refresh = () => {
@@ -43,8 +40,10 @@ export function PluginWorkbenchLink() {
       window.removeEventListener("moon:plugins-changed", refresh)
     }
   }, [])
+
+  if (!pending) return null
+
   const recover = async (action: "restore" | "resume") => {
-    if (!pending) return
     setBusy(true)
     setRecoveryError("")
     try {
@@ -64,6 +63,56 @@ export function PluginWorkbenchLink() {
       setBusy(false)
     }
   }
+
+  return (
+    <Alert>
+      <AlertTitle>共享工作台等待恢复</AlertTitle>
+      <AlertDescription className="space-y-2">
+        <p>{pending.reason}</p>
+        <p className="text-xs text-muted-foreground">
+          候选构建 {pending.targetBuildId}
+          {pending.actualVersion !== undefined
+            ? ` · 数据版本 ${pending.actualVersion}`
+            : ""}
+        </p>
+        {recoveryError && (
+          <p role="alert" className="text-destructive">
+            {recoveryError}
+          </p>
+        )}
+        <div className="flex flex-wrap gap-2">
+          {pending.canRestore && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void recover("restore")}
+            >
+              恢复备份
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void recover("resume")}
+          >
+            重试候选
+          </Button>
+        </div>
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+export function PluginWorkbenchLink() {
+  const [port, setPort] = useState("")
+  const [identity, setIdentity] = useState("")
+  const [token, setToken] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const [open, setOpen] = useState(false)
+
   const setConnection = async (connect: boolean) => {
     setBusy(true)
     setError("")
@@ -90,42 +139,7 @@ export function PluginWorkbenchLink() {
       setBusy(false)
     }
   }
-  if (pending)
-    return (
-      <Alert>
-        <AlertTitle>共享工作台等待恢复</AlertTitle>
-        <AlertDescription>
-          <p>{pending.reason}</p>
-          <p>
-            候选构建 {pending.targetBuildId}
-            {pending.actualVersion !== undefined
-              ? ` · 数据版本 ${pending.actualVersion}`
-              : ""}
-          </p>
-          {recoveryError && <p role="alert">{recoveryError}</p>}
-          <div className="mt-2 flex flex-wrap gap-2">
-            {pending.canRestore && (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy}
-                onClick={() => void recover("restore")}
-              >
-                恢复备份
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => void recover("resume")}
-            >
-              重试候选
-            </Button>
-          </div>
-        </AlertDescription>
-      </Alert>
-    )
+
   return (
     <Dialog
       open={open}
@@ -140,15 +154,15 @@ export function PluginWorkbenchLink() {
       <DialogTrigger
         render={
           <Button variant="outline" size="sm">
-            工作台开发服务
+            连接本地工作台服务
           </Button>
         }
       />
-      <DialogContent>
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>本机 Next 开发服务</DialogTitle>
           <DialogDescription>
-            笔记、Skill 和会话工作台共用此连接。
+            笔记、Skill 与会话工作台共用此开发连接。
           </DialogDescription>
         </DialogHeader>
         <form
@@ -165,6 +179,7 @@ export function PluginWorkbenchLink() {
               type="number"
               min={1024}
               max={65535}
+              placeholder="例如 3000"
               value={port}
               disabled={busy}
               onChange={(event) => setPort(event.target.value)}
@@ -176,6 +191,7 @@ export function PluginWorkbenchLink() {
             </FieldLabel>
             <Input
               id="workbench-dev-identity"
+              placeholder="输入启动脚本输出的实例 ID"
               value={identity}
               disabled={busy}
               onChange={(event) => setIdentity(event.target.value)}
@@ -187,10 +203,14 @@ export function PluginWorkbenchLink() {
               id="workbench-dev-token"
               type="password"
               autoComplete="off"
+              placeholder="至少 24 位连接凭据"
               value={token}
               disabled={busy}
               onChange={(event) => setToken(event.target.value)}
             />
+            {token.length > 0 && token.trim().length < 24 && (
+              <FieldDescription>连接凭据至少需要 24 个字符。</FieldDescription>
+            )}
           </Field>
           {error && (
             <Alert>
@@ -198,14 +218,14 @@ export function PluginWorkbenchLink() {
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-          <div className="flex flex-wrap justify-end gap-2">
+          <DialogFooter className="gap-2">
             <Button
               type="button"
               variant="outline"
               disabled={busy}
               onClick={() => void setConnection(false)}
             >
-              断开开发服务
+              断开连接
             </Button>
             <Button
               type="submit"
@@ -213,9 +233,9 @@ export function PluginWorkbenchLink() {
                 busy || !port || !identity.trim() || token.trim().length < 24
               }
             >
-              {busy ? "处理中…" : "连接"}
+              {busy ? "连接中…" : "连接"}
             </Button>
-          </div>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

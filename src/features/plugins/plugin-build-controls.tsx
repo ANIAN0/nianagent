@@ -1,10 +1,13 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
@@ -15,6 +18,13 @@ import {
   FieldLabel,
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import type {
   PluginDescriptor,
   PluginDevelopmentPackage,
@@ -68,8 +78,10 @@ export function PluginBuildDialog({
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [repositories, setRepositories] = useState<string[]>([])
   const [completed, setCompleted] = useState<string[]>([])
+  const [scanning, setScanning] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+
   useEffect(() => {
     if (mode !== "develop") return
     let active = true
@@ -85,6 +97,54 @@ export function PluginBuildDialog({
       active = false
     }
   }, [mode, service])
+
+  const scanDirectory = useCallback(
+    async (value: string) => {
+      const trimmed = value.trim()
+      if (!trimmed || mode !== "develop") return
+      setScanning(true)
+      setError("")
+      try {
+        const found = await service.catalog(trimmed)
+        const choices = target
+          ? found.filter(
+              (item) =>
+                item.id === (target.stableId || target.id) ||
+                item.directory === target.source
+            )
+          : found
+        if (!choices.length) {
+          setPackages(undefined)
+          setSelectedIds([])
+          setError("此目录未找到匹配的插件包。")
+          return
+        }
+        setPackages(choices)
+        setSelectedIds(choices.length === 1 ? [choices[0].id] : [])
+      } catch (failure) {
+        setPackages(undefined)
+        setSelectedIds([])
+        setError(
+          failure instanceof Error
+            ? failure.message
+            : "无法读取此目录中的插件包。"
+        )
+      } finally {
+        setScanning(false)
+      }
+    },
+    [mode, service, target]
+  )
+
+  const updateDirectory = (value: string, autoScan = false) => {
+    setDirectory(value)
+    setPackages(undefined)
+    setSelectedIds([])
+    setCompleted([])
+    setError("")
+    if (autoScan && value.trim()) void scanDirectory(value)
+  }
+
   const choosePath = async (apply: (path: string) => void) => {
     setBusy(true)
     setError("")
@@ -97,75 +157,58 @@ export function PluginBuildDialog({
       setBusy(false)
     }
   }
-  const changeDirectory = (value: string) => {
-    setDirectory(value)
-    setPackages(undefined)
-    setSelectedIds([])
-    setCompleted([])
-  }
+
   const submit = async () => {
     setBusy(true)
     setError("")
     try {
       if (mode === "install") {
         onApplied(await service.install(directory.trim()))
-      } else if (!packages) {
-        const found = await service.catalog(directory.trim())
-        const choices = target
-          ? found.filter(
-              (item) =>
-                item.id === (target.stableId || target.id) ||
-                item.directory === target.source
-            )
-          : found
-        if (!choices.length) throw new Error("此仓库未声明所选插件。")
-        setRepositories(await service.repositories("add", directory.trim()))
-        setPackages(choices)
-        setSelectedIds(choices.length === 1 ? [choices[0].id] : [])
-      } else {
-        if (selectedIds.length > 1 && dataDirectory.trim())
-          throw new Error("多个插件需使用各自的数据目录，请留空或逐个指定。")
-        let last: PluginDescriptor | undefined
-        const failures: string[] = []
-        const succeeded: string[] = []
-        for (const selected of packages.filter((item) =>
-          selectedIds.includes(item.id)
-        )) {
-          const plugin =
-            target ??
-            plugins.find(
-              (item) =>
-                item.id === selected.id ||
-                item.stableId === selected.id ||
-                item.source === selected.directory
-            )
-          try {
-            last = await service.change({
-              id: plugin?.id ?? selected.id,
-              action: "attach",
-              directory: directory.trim(),
-              ...(dataDirectory.trim()
-                ? { dataDirectory: dataDirectory.trim() }
-                : {}),
-              generation: plugin?.generation ?? 0,
-              webGeneration: plugin ? pluginWebGeneration(plugin) : 0,
-            })
-            succeeded.push(selected.id)
-          } catch (failure) {
-            failures.push(
-              selected.name +
-                "：" +
-                (failure instanceof Error ? failure.message : String(failure))
-            )
-          }
-        }
-        setCompleted((previous) => [...previous, ...succeeded])
-        setSelectedIds((previous) =>
-          previous.filter((id) => !succeeded.includes(id))
-        )
-        if (failures.length) setError(failures.join("；"))
-        else if (last) onApplied(last)
+        return
       }
+      if (!packages) {
+        await scanDirectory(directory)
+        return
+      }
+      const trimmed = directory.trim()
+      setRepositories(await service.repositories("add", trimmed))
+      let last: PluginDescriptor | undefined
+      const failures: string[] = []
+      const succeeded: string[] = []
+      const useCustomData = selectedIds.length === 1 && dataDirectory.trim()
+      for (const selected of packages.filter((item) =>
+        selectedIds.includes(item.id)
+      )) {
+        const plugin =
+          target ??
+          plugins.find(
+            (item) =>
+              item.id === selected.id ||
+              item.stableId === selected.id ||
+              item.source === selected.directory
+          )
+        try {
+          last = await service.change({
+            id: plugin?.id ?? selected.id,
+            action: "attach",
+            directory: trimmed,
+            ...(useCustomData ? { dataDirectory: dataDirectory.trim() } : {}),
+            generation: plugin?.generation ?? 0,
+            webGeneration: plugin ? pluginWebGeneration(plugin) : 0,
+          })
+          succeeded.push(selected.id)
+        } catch (failure) {
+          failures.push(
+            `${selected.name}：${failure instanceof Error ? failure.message : String(failure)}`
+          )
+        }
+      }
+      setCompleted((previous) => [...previous, ...succeeded])
+      setSelectedIds((previous) =>
+        previous.filter((id) => !succeeded.includes(id))
+      )
+      if (failures.length) setError(failures.join("；"))
+      else if (last) onApplied(last)
     } catch (failure) {
       setError(
         failure instanceof Error
@@ -176,7 +219,10 @@ export function PluginBuildDialog({
       setBusy(false)
     }
   }
-  const title = mode === "develop" ? "关联开发目录" : "安装插件产物"
+
+  const title = mode === "develop" ? "关联开发目录" : "安装本机产物"
+  const pending = busy || scanning
+
   return (
     <Dialog
       open
@@ -184,14 +230,14 @@ export function PluginBuildDialog({
         if (!open && !busy) onClose()
       }}
     >
-      <DialogContent>
+      <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
             {target?.name ||
               (mode === "develop"
-                ? "选择本机插件包或多包仓库。"
-                : "选择已完成构建的本机插件目录。")}
+                ? "选择本机插件包或多包仓库，选定后自动扫描可用插件。"
+                : "选择已完成构建的本机插件产物目录。")}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -202,126 +248,195 @@ export function PluginBuildDialog({
           }}
         >
           <FieldGroup>
+            {mode === "develop" && repositories.length > 0 && (
+              <Field>
+                <FieldLabel htmlFor="moon-build-repository">
+                  最近使用仓库
+                </FieldLabel>
+                <div className="flex items-center gap-2">
+                  <Select
+                    value={repositories.includes(directory) ? directory : ""}
+                    onValueChange={(value) => {
+                      if (value) updateDirectory(value, true)
+                    }}
+                    disabled={pending}
+                  >
+                    <SelectTrigger
+                      id="moon-build-repository"
+                      className="min-w-0 flex-1"
+                    >
+                      <SelectValue placeholder="从历史仓库快速选择" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {repositories.map((path) => (
+                        <SelectItem key={path} value={path}>
+                          {path}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {repositories.includes(directory) && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={pending}
+                      onClick={async () => {
+                        setBusy(true)
+                        try {
+                          setRepositories(
+                            await service.repositories("remove", directory)
+                          )
+                          updateDirectory("")
+                        } catch (failure) {
+                          setError(
+                            failure instanceof Error
+                              ? failure.message
+                              : String(failure)
+                          )
+                        } finally {
+                          setBusy(false)
+                        }
+                      }}
+                    >
+                      移除
+                    </Button>
+                  )}
+                </div>
+              </Field>
+            )}
+
             <Field>
               <FieldLabel htmlFor="moon-build-directory">目录路径</FieldLabel>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex gap-2">
                 <Input
                   id="moon-build-directory"
-                  className="min-w-36 flex-1"
+                  className="min-w-0 flex-1"
+                  placeholder="选择或输入本地绝对路径"
                   value={directory}
-                  disabled={busy}
-                  onChange={(event) => changeDirectory(event.target.value)}
+                  disabled={pending}
+                  onChange={(event) => updateDirectory(event.target.value)}
+                  onBlur={() => {
+                    if (mode === "develop" && directory.trim() && !packages)
+                      void scanDirectory(directory)
+                  }}
                 />
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={busy}
-                  onClick={() => void choosePath(changeDirectory)}
+                  disabled={pending}
+                  onClick={() =>
+                    void choosePath((path) =>
+                      updateDirectory(path, mode === "develop")
+                    )
+                  }
                 >
-                  选择目录
+                  浏览
                 </Button>
               </div>
             </Field>
-            {mode === "develop" && repositories.length > 0 && (
+
+            {mode === "develop" && packages && packages.length > 0 && (
               <Field>
-                <FieldLabel htmlFor="moon-build-repository">
-                  已关联仓库
-                </FieldLabel>
-                <div className="flex flex-wrap gap-2">
-                  <select
-                    id="moon-build-repository"
-                    disabled={busy}
-                    className="min-w-0 flex-1 rounded-md border bg-background p-2 text-sm"
-                    value={repositories.includes(directory) ? directory : ""}
-                    onChange={(event) => changeDirectory(event.target.value)}
-                  >
-                    <option value="">选择仓库</option>
-                    {repositories.map((path) => (
-                      <option key={path}>{path}</option>
-                    ))}
-                  </select>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={busy || !repositories.includes(directory)}
-                    onClick={async () => {
-                      setBusy(true)
-                      try {
-                        setRepositories(
-                          await service.repositories("remove", directory)
+                <div className="flex items-center justify-between">
+                  <FieldLabel>选择要关联的插件（{packages.length}）</FieldLabel>
+                  {packages.length > 1 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-2 text-xs"
+                      disabled={pending}
+                      onClick={() => {
+                        const available = packages
+                          .filter((item) => !completed.includes(item.id))
+                          .map((item) => item.id)
+                        setSelectedIds(
+                          selectedIds.length === available.length
+                            ? []
+                            : available
                         )
-                        changeDirectory("")
-                        setError("")
-                      } catch (failure) {
-                        setError(
-                          failure instanceof Error
-                            ? failure.message
-                            : String(failure)
-                        )
-                      } finally {
-                        setBusy(false)
-                      }
-                    }}
-                  >
-                    移除来源
-                  </Button>
+                      }}
+                    >
+                      {selectedIds.length ===
+                      packages.filter((item) => !completed.includes(item.id))
+                        .length
+                        ? "取消全选"
+                        : "全选"}
+                    </Button>
+                  )}
+                </div>
+                <div className="max-h-52 divide-y divide-border overflow-y-auto rounded-lg border border-border">
+                  {packages.map((item) => {
+                    const isDone = completed.includes(item.id)
+                    const checked = selectedIds.includes(item.id) || isDone
+                    return (
+                      <label
+                        key={item.id}
+                        className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm hover:bg-accent/35"
+                      >
+                        <Checkbox
+                          disabled={pending || isDone}
+                          checked={checked}
+                          onCheckedChange={(value) =>
+                            setSelectedIds(
+                              value === true
+                                ? [...selectedIds, item.id]
+                                : selectedIds.filter((id) => id !== item.id)
+                            )
+                          }
+                        />
+                        <span className="min-w-0 flex-1 truncate">
+                          {item.name}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {item.id}
+                        </span>
+                        {isDone && (
+                          <Badge
+                            variant="secondary"
+                            className="text-xs font-normal"
+                          >
+                            已关联
+                          </Badge>
+                        )}
+                      </label>
+                    )
+                  })}
                 </div>
               </Field>
             )}
-            {packages && (
-              <fieldset className="max-h-56 overflow-y-auto">
-                <legend>选择开发插件</legend>
-                {packages.map((item) => (
-                  <label key={item.id} className="flex items-center gap-2 py-1">
-                    <input
-                      type="checkbox"
-                      disabled={busy || completed.includes(item.id)}
-                      checked={
-                        selectedIds.includes(item.id) ||
-                        completed.includes(item.id)
-                      }
-                      onChange={(event) =>
-                        setSelectedIds(
-                          event.target.checked
-                            ? [...selectedIds, item.id]
-                            : selectedIds.filter((id) => id !== item.id)
-                        )
-                      }
-                    />
-                    {item.name}（{item.id}）
-                    {completed.includes(item.id) && " · 已关联"}
-                  </label>
-                ))}
-              </fieldset>
-            )}
-            {mode === "develop" && (
+
+            {mode === "develop" && packages && selectedIds.length === 1 && (
               <Field>
                 <FieldLabel htmlFor="moon-development-data">
                   独立数据目录（可选）
                 </FieldLabel>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex gap-2">
                   <Input
                     id="moon-development-data"
-                    className="min-w-36 flex-1"
+                    className="min-w-0 flex-1"
+                    placeholder="留空沿用现有数据目录"
                     value={dataDirectory}
-                    disabled={busy}
+                    disabled={pending}
                     onChange={(event) => setDataDirectory(event.target.value)}
                   />
                   <Button
                     type="button"
                     variant="outline"
-                    disabled={busy}
+                    disabled={pending}
                     onClick={() => void choosePath(setDataDirectory)}
                   >
-                    选择数据目录
+                    浏览
                   </Button>
                 </div>
                 <FieldDescription>
-                  留空时沿用插件现有数据目录。
+                  指定隔离目录可避免调试写入污染正式数据。
                 </FieldDescription>
               </Field>
             )}
           </FieldGroup>
+
           {error && (
             <Alert>
               <AlertTitle>操作未完成</AlertTitle>
@@ -330,18 +445,33 @@ export function PluginBuildDialog({
               </AlertDescription>
             </Alert>
           )}
-          <Button
-            type="submit"
-            disabled={
-              busy || !directory.trim() || (!!packages && !selectedIds.length)
-            }
-          >
-            {busy
-              ? "处理中…"
-              : mode === "develop" && !packages
-                ? "读取插件包"
-                : title}
-          </Button>
+
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy}
+              onClick={onClose}
+            >
+              取消
+            </Button>
+            <Button
+              type="submit"
+              disabled={
+                pending ||
+                !directory.trim() ||
+                (mode === "develop" && !!packages && !selectedIds.length)
+              }
+            >
+              {scanning
+                ? "扫描插件包…"
+                : busy
+                  ? "处理中…"
+                  : mode === "develop" && !packages
+                    ? "扫描目录"
+                    : title}
+            </Button>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
