@@ -62,7 +62,11 @@ async function mergeProjects(custom, items, signal) {
 }
 
 // Workbench readers must never initialize the host's registry or default workspace.
-export async function readRegisteredProjects(directory, readWorkspaceDocument, signal) {
+export async function readRegisteredProjects(
+  directory,
+  readWorkspaceDocument,
+  signal
+) {
   if (!directory)
     throw Object.assign(new Error("未连接 Moon 项目登记目录。"), {
       status: 503,

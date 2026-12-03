@@ -42,7 +42,10 @@ export async function activate(host) {
           off()
           if (line === "READY") resolve()
           else if (line.startsWith("START_FAILED ")) {
-            const detail = Buffer.from(line.slice("START_FAILED ".length), "base64").toString("utf8")
+            const detail = Buffer.from(
+              line.slice("START_FAILED ".length),
+              "base64"
+            ).toString("utf8")
             reject(new Error(`截图贴图启动失败：${detail}`))
           } else
             reject(

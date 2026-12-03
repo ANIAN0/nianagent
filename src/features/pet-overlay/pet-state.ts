@@ -128,7 +128,12 @@ export const SHIMA_RIN_PACK: PetCharacterPack = {
       media: { kind: "strip", src: "/pet-rin/pat.webp" },
       ringColor: "#b85d6f",
       auraColor: "rgba(229, 134, 152, 0.30)",
-      quotes: ["……别揉丸子头了", "嗯，手还挺暖和的", "头发要被揉乱了啦", "……就一下哦"],
+      quotes: [
+        "……别揉丸子头了",
+        "嗯，手还挺暖和的",
+        "头发要被揉乱了啦",
+        "……就一下哦",
+      ],
     },
     poked: {
       id: "poked",

@@ -579,8 +579,13 @@ export const desktopCommands = {
     source: "src-tauri/src/pet_overlay.rs",
   },
   pet_overlay_set_region: {
-    ...command("桌面浮窗", "更新可见窗口区域", "PetOverlayRegionInput", null,
-      "按窗口物理像素矩形更新 Windows 浮窗区域。失败保留原区域。"),
+    ...command(
+      "桌面浮窗",
+      "更新可见窗口区域",
+      "PetOverlayRegionInput",
+      null,
+      "按窗口物理像素矩形更新 Windows 浮窗区域。失败保留原区域。"
+    ),
     source: "src-tauri/src/pet_overlay.rs",
   },
   pet_overlay_set_avoid_fullscreen: {

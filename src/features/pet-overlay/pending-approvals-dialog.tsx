@@ -41,9 +41,9 @@ export function PendingApprovalsDialog({
     let timer: number
     async function read(first: boolean) {
       try {
-        const rows = (await rpcCall("conversationList", { filter: {} }, controller.signal)).filter(
-          (row) => (row.pending?.approvals ?? 0) > 0
-        )
+        const rows = (
+          await rpcCall("conversationList", { filter: {} }, controller.signal)
+        ).filter((row) => (row.pending?.approvals ?? 0) > 0)
         if (controller.signal.aborted) return
         if (first && rows.length === 1) {
           setRequest(0)
