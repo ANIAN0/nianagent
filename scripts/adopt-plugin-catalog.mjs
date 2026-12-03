@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { readFile, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -9,40 +8,41 @@ if (!/^catalog-v\d+\.\d+\.\d+$/.test(tag))
 const path = join(import.meta.dirname, "../official-plugin-releases.json")
 const current = JSON.parse(await readFile(path, "utf8"))
 const repository = current.plugins["moon-workbench"].repository
-function gh(...args) {
-  const result = spawnSync("gh", args, { encoding: "utf8", timeout: 60_000 })
-  if (result.error) throw result.error
-  if (result.status !== 0) throw new Error(result.stderr.trim())
-  return result.stdout.trim()
+const token =
+  process.env.MOON_OFFICIAL_PLUGINS_READ_TOKEN || process.env.GH_TOKEN
+const api = "https://api.github.com/repos/" + repository
+async function github(path, accept = "application/vnd.github+json") {
+  const response = await fetch(api + path, {
+    headers: {
+      Accept: accept,
+      ...(token && { Authorization: "Bearer " + token }),
+    },
+    signal: AbortSignal.timeout(60000),
+  })
+  if (!response.ok)
+    throw new Error(`读取插件集失败：HTTP ${response.status}（${path}）。`)
+  return response.json()
 }
-const release = JSON.parse(
-  gh(
-    "release",
-    "view",
-    tag,
-    "--repo",
-    repository,
-    "--json",
-    "assets,isDraft,tagName"
-  )
-)
-if (release.isDraft || release.tagName !== tag)
+const [release, reference] = await Promise.all([
+  github("/releases/tags/" + tag),
+  github("/commits/" + tag),
+])
+if (release.draft || release.tag_name !== tag)
   throw new Error("插件集尚未正式发布。")
-const assets = new Set(release.assets.map((asset) => asset.name))
-const commit = gh("api", `repos/${repository}/commits/${tag}`, "--jq", ".sha")
+const assets = new Set(
+  release.assets
+    .filter((asset) => asset.state === "uploaded")
+    .map((asset) => asset.name)
+)
+const commit = reference.sha
 const coordinate = tag + ".json"
-const catalog = JSON.parse(
-  gh(
-    "release",
-    "download",
-    tag,
-    "--repo",
-    repository,
-    "--pattern",
-    coordinate,
-    "--output",
-    "-"
-  )
+const index = release.assets.find(
+  (asset) => asset.name === coordinate && asset.state === "uploaded"
+)
+if (!index) throw new Error("插件集缺少已上传的索引。")
+const catalog = await github(
+  "/releases/assets/" + index.id,
+  "application/octet-stream"
 )
 const origin = "https://github.com/" + repository
 if (
