@@ -46,7 +46,7 @@
 
 ## 开发与复验
 
-在仓库根目录运行 `pnpm tauri dev`，宿主通过本机 HTTP 连接 Next.js 工作台。设置 `MOON_WORKBENCH_DEV=1` 可指定使用 Next.js 开发服务。
+在仓库根目录运行 `pnpm tauri dev`，宿主通过本机 HTTP 连接 Next.js 工作台。默认加载版本锁中的工作台制品。在插件仓库启动 Next.js 开发服务后，可在工作台插件详情连接该实例。
 正式回归源码位于对应领域的 `.test.mjs`，运行数据只写入独立临时目录并自行清理。
 固定规模样本生成规则位于 `scripts/workbench/test-fixtures/scale.mjs`，只接受调用者提供的空隔离目录，
 不得将真实数据目录作为验收夹具。

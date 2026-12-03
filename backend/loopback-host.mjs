@@ -25,11 +25,7 @@ import {
   workbenchSettingsFile,
   readWorkbenchSettings,
 } from "./workbench-settings.mjs"
-import {
-  activeReleaseFile,
-  readWorkbenchRelease,
-  workbenchAppPath,
-} from "./workbench-paths.mjs"
+import { activeReleaseFile, readWorkbenchRelease } from "./workbench-paths.mjs"
 
 export const sendJson = (res, status, value) => {
   res.writeHead(status, {
@@ -41,20 +37,6 @@ export const sendJson = (res, status, value) => {
 
 const sharedDir = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(sharedDir, "..")
-const workbenchAppDir = join(repoRoot, workbenchAppPath)
-const workbenchReleasesPointer = join(
-  workbenchAppDir,
-  ".releases",
-  "current.json"
-)
-const workbenchLegacyStandaloneEntry = join(
-  workbenchAppDir,
-  ".next",
-  "standalone",
-  workbenchAppPath,
-  "server.js"
-)
-
 const exists = async (path) => {
   try {
     await access(path)
@@ -62,22 +44,6 @@ const exists = async (path) => {
   } catch {
     return false
   }
-}
-
-const resolveStandaloneEntry = async () => {
-  try {
-    const pointer = JSON.parse(await readFile(workbenchReleasesPointer, "utf8"))
-    if (typeof pointer?.entry === "string" && pointer.entry.trim()) {
-      const candidate = resolve(workbenchAppDir, pointer.entry)
-      if (await exists(candidate)) return candidate
-    }
-  } catch {
-    /* 无 release 指针时回退到旧路径 */
-  }
-  if (await exists(workbenchLegacyStandaloneEntry)) {
-    return workbenchLegacyStandaloneEntry
-  }
-  return null
 }
 
 const pause = (ms) =>
@@ -99,9 +65,20 @@ export function createWorkbenchSupervisor(plugins, logs) {
     "moon-workbench-migration",
     migrationScope.scope
   )
-  const installedRelease = () =>
-    pluginRelease ||
-    (packaged ? readWorkbenchRelease(sharedDir, activeReleaseFile) : null)
+  const installedRelease = async () => {
+    if (pluginRelease) return pluginRelease
+    if (packaged) return readWorkbenchRelease(sharedDir, activeReleaseFile)
+    const { workbench } = JSON.parse(
+      await readFile(
+        join(repoRoot, ".dev/official-runtime/current.json"),
+        "utf8"
+      )
+    )
+    const metadata = JSON.parse(
+      await readFile(join(workbench, "package.json"), "utf8")
+    )
+    return { buildId: metadata.moon.buildId, directory: join(workbench, "app") }
+  }
   const requestHeaders = (candidate = development) => {
     const token = candidate?.token || linkToken
     return token ? { "x-moon-workbench-token": token } : {}
@@ -285,28 +262,13 @@ export function createWorkbenchSupervisor(plugins, logs) {
     Boolean(await probeInstance(port, timeoutMs))
 
   const startChild = async (port) => {
-    // 默认走版本化 standalone 产物（支持运行中构建新版后「重启服务」无缝切换，无 Windows EBUSY 锁）；
-    // 设置 MOON_WORKBENCH_DEV=1 可使用 Next 开发服务。
-    const devEnv = (process.env.MOON_WORKBENCH_DEV || "").trim()
     const release = await installedRelease()
-    const devMode =
-      !packaged &&
-      !pluginRelease &&
-      devEnv
-        .split(",")
-        .some((value) =>
-          ["1", "notes", "skills", "sessions"].includes(value.trim())
-        )
-    const packagedEntry =
-      pluginRelease?.entry ??
-      (release ? join(sharedDir, release.directory, "server.js") : null)
-    if (packagedEntry && !(await exists(packagedEntry))) {
-      throw Object.assign(new Error(`缺少随包工作台入口：${packagedEntry}`), {
+    const standaloneEntry =
+      pluginRelease?.entry ?? resolve(sharedDir, release.directory, "server.js")
+    if (!(await exists(standaloneEntry)))
+      throw Object.assign(new Error(`缺少工作台制品入口：${standaloneEntry}`), {
         category: "config_error",
       })
-    }
-    const standaloneEntry =
-      packagedEntry ?? (devMode ? null : await resolveStandaloneEntry())
     const sessionsEnabled = [...activeModules].some(
       (token) => token.description === "sessions"
     )
@@ -347,7 +309,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
           windowsHide: true,
         }
       )
-    } else if (!devMode && standaloneEntry) {
+    } else {
       proc = spawn(process.execPath, [standaloneEntry], {
         detached: process.platform !== "win32",
         cwd: dirname(standaloneEntry),
@@ -355,26 +317,6 @@ export function createWorkbenchSupervisor(plugins, logs) {
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
       })
-    } else {
-      const nextBin = join(
-        workbenchAppDir,
-        "node_modules",
-        "next",
-        "dist",
-        "bin",
-        "next"
-      )
-      proc = spawn(
-        process.execPath,
-        [nextBin, "dev", "--hostname", "127.0.0.1", "--port", String(port)],
-        {
-          cwd: workbenchAppDir,
-          env,
-          stdio: ["ignore", "pipe", "pipe"],
-          detached: process.platform !== "win32",
-          windowsHide: true,
-        }
-      )
     }
 
     const launch = { error: /** @type {NodeJS.ErrnoException | null} */ (null) }
@@ -398,9 +340,8 @@ export function createWorkbenchSupervisor(plugins, logs) {
       }
     })
 
-    // next dev 首次访问还需编译健康路由。
-    const startupTimeoutMs = standaloneEntry ? 25_000 : 300_000
-    const probeTimeoutMs = standaloneEntry ? 1000 : 5000
+    const startupTimeoutMs = 25_000
+    const probeTimeoutMs = 1000
     const deadline = Date.now() + startupTimeoutMs
     while (!closed && Date.now() < deadline) {
       if (launch.error) {
@@ -417,23 +358,6 @@ export function createWorkbenchSupervisor(plugins, logs) {
       }
       const remainingMs = Math.max(1, deadline - Date.now())
       if (await probeHealth(port, Math.min(probeTimeoutMs, remainingMs))) {
-        // Compile the development reader while the desktop plugin is showing its controls.
-        // Readiness and the packaged server do not depend on this warm-up.
-        if (!standaloneEntry && sessionsEnabled) {
-          const origin = `http://127.0.0.1:${port}`
-          const warmup = AbortSignal.any([
-            lifecycle.signal,
-            AbortSignal.timeout(90_000),
-          ])
-          for (const path of [
-            "/sessions",
-            "/api/sessions/library?open=first",
-          ]) {
-            void fetch(origin + path, { signal: warmup, redirect: "error" })
-              .then((response) => response.body?.cancel())
-              .catch(() => {})
-          }
-        }
         return proc
       }
       await pause(300)
@@ -670,6 +594,14 @@ export function createWorkbenchSupervisor(plugins, logs) {
   }
 
   return {
+    async installedBuildId() {
+      try {
+        return (await installedRelease()).buildId
+      } catch (error) {
+        if (error.code === "ENOENT") return ""
+        throw error
+      }
+    },
     async connectDevelopment(candidate) {
       return change(async () => {
         if (!candidate && !development) return

@@ -1,11 +1,10 @@
-import { mkdir, rename, rm, readFile, lstat, writeFile } from "node:fs/promises"
+import { rename, rm, readFile, lstat, writeFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { resolve, relative } from "node:path"
 import { spawnSync } from "node:child_process"
 import { backendSourceFiles } from "../backend/extensions/source-files.mjs"
 import {
   packagedReleaseFile,
-  workbenchAppPath,
   workbenchReleasePath,
 } from "../backend/workbench-paths.mjs"
 import { packageNodeRuntime } from "./package-node-runtime.mjs"
@@ -14,7 +13,6 @@ import {
   verifyRuntimeResources,
   writeRuntimeInventory,
 } from "./runtime-packaging.mjs"
-import { assembleWorkbench, buildWorkbench } from "./workbench-packaging.mjs"
 import { assembleBundledPluginWeb } from "./bundled-plugin-web.mjs"
 import {
   fetchOfficialPlugin,
@@ -24,8 +22,8 @@ import {
 const root = fileURLToPath(new URL("../", import.meta.url))
 const output = resolve(root, "src-tauri/runtime")
 const sourceFiles = await backendSourceFiles(resolve(root, "backend"))
-const externalWorkbench = officialPluginPins["moon-workbench"]?.bundled === true
-if (!externalWorkbench) buildWorkbench()
+const workbench = officialPluginPins["moon-workbench"]
+if (!workbench?.bundled) throw new Error("桌面发行缺少共享工作台制品坐标。")
 if (relative(root, output).replaceAll("\\", "/") !== "src-tauri/runtime")
   throw new Error("Invalid backend output path")
 for (const directory of [resolve(root, "src-tauri"), output]) {
@@ -72,19 +70,12 @@ for (const file of sourceFiles) {
     throw new Error(`Backend deployment omitted or changed ${file}`)
 }
 await packageNodeRuntime(output)
-const buildId = externalWorkbench
-  ? officialPluginPins["moon-workbench"].buildId
-  : (
-      await readFile(resolve(root, workbenchAppPath, ".next/BUILD_ID"), "utf8")
-    ).trim()
+const buildId = workbench.buildId
 const workbenchOutput = resolve(output, workbenchReleasePath(buildId))
-if (externalWorkbench) {
-  const workbenchArtifact = resolve(output, "workbench/official-staging")
-  await fetchOfficialPlugin("moon-workbench", workbenchArtifact)
-  await mkdir(resolve(output, "workbench"), { recursive: true })
-  await rename(resolve(workbenchArtifact, "app"), workbenchOutput)
-  await rm(workbenchArtifact, { recursive: true })
-} else await assembleWorkbench(workbenchOutput)
+const workbenchArtifact = resolve(output, "workbench/official-staging")
+await fetchOfficialPlugin("moon-workbench", workbenchArtifact)
+await rename(resolve(workbenchArtifact, "app"), workbenchOutput)
+await rm(workbenchArtifact, { recursive: true })
 for (const [id, pin] of Object.entries(officialPluginPins)) {
   if (id !== "moon-workbench" && pin.bundled === true)
     await fetchOfficialPlugin(id, resolve(output, "official-plugins", id))

@@ -28,7 +28,9 @@
   },
   "include": [
     "src",
-    "backend/plugins/**/*.tsx",
+    "backend/plugins/logs/web-app",
+    "backend/plugins/mcp-service/web-app",
+    "backend/plugins/remote-access/web-app",
     "devtools"
   ]
 }

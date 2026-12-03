@@ -211,11 +211,15 @@ export const pluginSchemas = {
     data: s("资源base64编码", { maxLength: 12000000 }),
     mime: s("资源MIME"),
   }),
-  PluginDevelopmentPackage: o({
-    id,
-    name: s("包名称"),
-    directory: s("包目录"),
-  }),
+  PluginDevelopmentPackage: o(
+    {
+      webDirectory: s("组合插件前端包目录"),
+      id,
+      name: s("包名称"),
+      directory: s("包目录"),
+    },
+    ["id", "name", "directory"]
+  ),
   PluginStaticLocation: o({ url: s("版本专属回环地址"), buildId: id }),
   PluginCliReceipt: o(
     {
@@ -378,6 +382,66 @@ export const pluginOperations = {
     "调用注册的插件操作",
     { id: "plugin-id", operation: "state", payload: "{}" },
     "none"
+  ),
+  pluginPublishedSources: op(
+    "plugins.publishedSources",
+    ["action", "source", "$signal"],
+    o(
+      {
+        action: s("操作", { enum: ["list", "add", "remove"] }),
+        source: s("官方 GitHub 仓库地址"),
+      },
+      ["action"]
+    ),
+    a(s("发布来源")),
+    "管理插件发布仓库",
+    { action: "list" },
+    "check"
+  ),
+  pluginPublishedCatalog: op(
+    "plugins.publishedCatalog",
+    ["$signal"],
+    o({}),
+    o({
+      tag: s("发布标签"),
+      items: a(
+        o({
+          id,
+          dependencies: a(id),
+          installed: s("已装制品"),
+          running: s("实际运行制品"),
+          candidate: s("候选制品"),
+          update: { type: "boolean" },
+          state: id,
+        })
+      ),
+    }),
+    "读取可选插件及更新",
+    {}
+  ),
+  pluginPublishedApply: op(
+    "plugins.publishedApply",
+    ["tag", "selection", "$signal"],
+    o({ tag: s("目录版本"), selection: a(o({ id, state: id })) }),
+    a(o({ id, ok: { type: "boolean" }, message: s("应用结果") })),
+    "安装选中的发布构建",
+    { tag: "catalog-v1.0.0", selection: [] },
+    "check"
+  ),
+  pluginDevelopmentRepositories: op(
+    "plugins.developmentRepositories",
+    ["action", "directory", "$signal"],
+    o(
+      {
+        action: s("仓库操作", { enum: ["list", "add", "remove"] }),
+        directory: s("本机开发仓库绝对路径", { maxLength: 4096 }),
+      },
+      ["action"]
+    ),
+    a(s("已登记的本地仓库")),
+    "管理本地开发仓库",
+    { action: "list" },
+    "check"
   ),
   pluginDevelopmentCatalog: op(
     "plugins.developmentCatalog",

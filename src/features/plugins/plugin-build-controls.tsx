@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -24,6 +24,10 @@ import { pluginWebGeneration } from "./plugin-web"
 
 type BuildMode = "develop" | "install"
 export type PluginBuildManagement = {
+  repositories(
+    action: "list" | "add" | "remove",
+    directory?: string
+  ): Promise<string[]>
   catalog(directory: string): Promise<PluginDevelopmentPackage[]>
   pick(): Promise<string | null>
   change(input: RpcRequests["pluginChangeBuild"]): Promise<PluginDescriptor>
@@ -61,9 +65,26 @@ export function PluginBuildDialog({
   const [directory, setDirectory] = useState("")
   const [dataDirectory, setDataDirectory] = useState("")
   const [packages, setPackages] = useState<PluginDevelopmentPackage[]>()
-  const [packageDirectory, setPackageDirectory] = useState("")
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [repositories, setRepositories] = useState<string[]>([])
+  const [completed, setCompleted] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  useEffect(() => {
+    if (mode !== "develop") return
+    let active = true
+    service
+      .repositories("list")
+      .then((values) => {
+        if (active) setRepositories(values)
+      })
+      .catch((failure) => {
+        if (active) setError(String(failure))
+      })
+    return () => {
+      active = false
+    }
+  }, [mode, service])
   const choosePath = async (apply: (path: string) => void) => {
     setBusy(true)
     setError("")
@@ -79,7 +100,8 @@ export function PluginBuildDialog({
   const changeDirectory = (value: string) => {
     setDirectory(value)
     setPackages(undefined)
-    setPackageDirectory("")
+    setSelectedIds([])
+    setCompleted([])
   }
   const submit = async () => {
     setBusy(true)
@@ -89,37 +111,60 @@ export function PluginBuildDialog({
         onApplied(await service.install(directory.trim()))
       } else if (!packages) {
         const found = await service.catalog(directory.trim())
-        setPackages(found)
-        setPackageDirectory(
-          found.find((item) => item.id === target?.id)?.directory ??
-            (found.length === 1 ? found[0].directory : "")
-        )
+        const choices = target
+          ? found.filter(
+              (item) =>
+                item.id === (target.stableId || target.id) ||
+                item.directory === target.source
+            )
+          : found
+        if (!choices.length) throw new Error("此仓库未声明所选插件。")
+        setRepositories(await service.repositories("add", directory.trim()))
+        setPackages(choices)
+        setSelectedIds(choices.length === 1 ? [choices[0].id] : [])
       } else {
-        const selected = packages.find(
-          (item) => item.directory === packageDirectory
+        if (selectedIds.length > 1 && dataDirectory.trim())
+          throw new Error("多个插件需使用各自的数据目录，请留空或逐个指定。")
+        let last: PluginDescriptor | undefined
+        const failures: string[] = []
+        const succeeded: string[] = []
+        for (const selected of packages.filter((item) =>
+          selectedIds.includes(item.id)
+        )) {
+          const plugin =
+            target ??
+            plugins.find(
+              (item) =>
+                item.id === selected.id ||
+                item.stableId === selected.id ||
+                item.source === selected.directory
+            )
+          try {
+            last = await service.change({
+              id: plugin?.id ?? selected.id,
+              action: "attach",
+              directory: directory.trim(),
+              ...(dataDirectory.trim()
+                ? { dataDirectory: dataDirectory.trim() }
+                : {}),
+              generation: plugin?.generation ?? 0,
+              webGeneration: plugin ? pluginWebGeneration(plugin) : 0,
+            })
+            succeeded.push(selected.id)
+          } catch (failure) {
+            failures.push(
+              selected.name +
+                "：" +
+                (failure instanceof Error ? failure.message : String(failure))
+            )
+          }
+        }
+        setCompleted((previous) => [...previous, ...succeeded])
+        setSelectedIds((previous) =>
+          previous.filter((id) => !succeeded.includes(id))
         )
-        if (!selected) return
-        const plugin =
-          target ??
-          plugins.find(
-            (item) =>
-              item.id === selected.id ||
-              item.stableId === selected.id ||
-              item.webPluginId === selected.id ||
-              item.source === selected.directory
-          )
-        onApplied(
-          await service.change({
-            id: plugin?.id ?? selected.id,
-            action: "attach",
-            directory: selected.directory,
-            ...(dataDirectory.trim()
-              ? { dataDirectory: dataDirectory.trim() }
-              : {}),
-            generation: plugin?.generation ?? 0,
-            webGeneration: plugin ? pluginWebGeneration(plugin) : 0,
-          })
-        )
+        if (failures.length) setError(failures.join("；"))
+        else if (last) onApplied(last)
       }
     } catch (failure) {
       setError(
@@ -177,26 +222,77 @@ export function PluginBuildDialog({
                 </Button>
               </div>
             </Field>
-            {packages && (
+            {mode === "develop" && repositories.length > 0 && (
               <Field>
-                <FieldLabel htmlFor="moon-build-package">插件包</FieldLabel>
-                <select
-                  id="moon-build-package"
-                  className="min-w-0 rounded-md border bg-background p-2 text-sm"
-                  disabled={busy}
-                  value={packageDirectory}
-                  onChange={(event) => setPackageDirectory(event.target.value)}
-                >
-                  <option value="" disabled>
-                    选择插件包
-                  </option>
-                  {packages.map((item) => (
-                    <option key={item.directory} value={item.directory}>
-                      {item.name}（{item.id}）
-                    </option>
-                  ))}
-                </select>
+                <FieldLabel htmlFor="moon-build-repository">
+                  已关联仓库
+                </FieldLabel>
+                <div className="flex flex-wrap gap-2">
+                  <select
+                    id="moon-build-repository"
+                    disabled={busy}
+                    className="min-w-0 flex-1 rounded-md border bg-background p-2 text-sm"
+                    value={repositories.includes(directory) ? directory : ""}
+                    onChange={(event) => changeDirectory(event.target.value)}
+                  >
+                    <option value="">选择仓库</option>
+                    {repositories.map((path) => (
+                      <option key={path}>{path}</option>
+                    ))}
+                  </select>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy || !repositories.includes(directory)}
+                    onClick={async () => {
+                      setBusy(true)
+                      try {
+                        setRepositories(
+                          await service.repositories("remove", directory)
+                        )
+                        changeDirectory("")
+                        setError("")
+                      } catch (failure) {
+                        setError(
+                          failure instanceof Error
+                            ? failure.message
+                            : String(failure)
+                        )
+                      } finally {
+                        setBusy(false)
+                      }
+                    }}
+                  >
+                    移除来源
+                  </Button>
+                </div>
               </Field>
+            )}
+            {packages && (
+              <fieldset className="max-h-56 overflow-y-auto">
+                <legend>选择开发插件</legend>
+                {packages.map((item) => (
+                  <label key={item.id} className="flex items-center gap-2 py-1">
+                    <input
+                      type="checkbox"
+                      disabled={busy || completed.includes(item.id)}
+                      checked={
+                        selectedIds.includes(item.id) ||
+                        completed.includes(item.id)
+                      }
+                      onChange={(event) =>
+                        setSelectedIds(
+                          event.target.checked
+                            ? [...selectedIds, item.id]
+                            : selectedIds.filter((id) => id !== item.id)
+                        )
+                      }
+                    />
+                    {item.name}（{item.id}）
+                    {completed.includes(item.id) && " · 已关联"}
+                  </label>
+                ))}
+              </fieldset>
             )}
             {mode === "develop" && (
               <Field>
@@ -237,7 +333,7 @@ export function PluginBuildDialog({
           <Button
             type="submit"
             disabled={
-              busy || !directory.trim() || (!!packages && !packageDirectory)
+              busy || !directory.trim() || (!!packages && !selectedIds.length)
             }
           >
             {busy

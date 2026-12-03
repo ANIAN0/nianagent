@@ -13,7 +13,7 @@ node --run desktop:dev
 
 `node --run desktop:dev` 使用项目本地的 Tauri 和 Vite，同一条命令启动开发页面和本机服务，省去两层 pnpm 常驻进程。原入口 `pnpm tauri dev` 仍可使用。浏览器可访问终端显示的地址，并复用运行中的桌面宿主；单独运行 `pnpm dev` 只启动页面。
 
-从插件详情选择「打开工作台」，或在仓库根目录运行 `pnpm --filter @moon/workbench dev` 单独启动。笔记（`/notes`）和 Skill（`/skills`）共用一个服务。默认端口 19830；已有配置优先沿用笔记端口，其次沿用 Skill 端口。可用 `MOON_WORKBENCH_PORT` 覆盖独立启动端口，或用 `MOON_DATA_DIR` 指向原 Moon 数据根目录。两项业务分别使用原插件目录，也可通过 `MOON_NOTES_DATA_DIR` 和 `MOON_SKILLS_DATA_DIR` 分别指定。Moon 首次使用时连接匹配的服务或启动一个新实例，退出时只关闭自己启动的进程。
+桌面开发启动时按核心版本锁准备随包插件，首次需下载制品，后续复用本机缓存。从插件详情选择「打开工作台」即可运行该版本。开发工作台本身时，在插件仓库根目录运行 `pnpm --filter @moon/workbench dev` 单独启动。笔记（`/notes`）和 Skill（`/skills`）共用一个服务。默认端口 19830；已有配置优先沿用笔记端口，其次沿用 Skill 端口。可用 `MOON_WORKBENCH_PORT` 覆盖独立启动端口，或用 `MOON_DATA_DIR` 指向原 Moon 数据根目录。两项业务分别使用原插件目录，也可通过 `MOON_NOTES_DATA_DIR` 和 `MOON_SKILLS_DATA_DIR` 分别指定。Moon 首次使用时连接匹配的服务或启动一个新实例，退出时只关闭自己启动的进程。
 
 ## 使用
 

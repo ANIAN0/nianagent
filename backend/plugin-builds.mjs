@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { constants } from "node:fs"
 import {
   cp,
@@ -91,14 +91,57 @@ export async function developmentPackages(source) {
       ids.add(moon.id)
       directories.add(directory)
       const name = metadata.displayName || metadata.name || moon.id
-      result.push({
-        id: moon.id,
-        name: backend ? name + "（后端）" : name,
-        directory,
-      })
+      const frontend = backend && result.find((item) => item.id === moon.id)
+      if (frontend) {
+        frontend.webDirectory = frontend.directory
+        frontend.directory = directory
+      } else {
+        result.push({ id: moon.id, name, directory })
+      }
     }
   }
   return result
+}
+
+export async function readDevelopmentBuild(record, restore = false) {
+  if (!record.webDirectory)
+    return readPluginBuild(record.directory, {
+      development: true,
+      pinned: restore ? record.applied : undefined,
+    })
+  const [app, web] = await Promise.all([
+    readPluginBuild(record.directory, {
+      development: true,
+      pinned: restore ? record.applied?.app : undefined,
+    }),
+    readPluginBuild(record.webDirectory, {
+      development: true,
+      pinned: restore ? record.applied?.web : undefined,
+    }),
+  ])
+  check(
+    app.id === web.id &&
+      web.manifest.frontendOnly === true &&
+      web.manifest.webEntry &&
+      !app.manifest.frontendOnly,
+    "开发仓库的前后端声明不匹配。"
+  )
+  return {
+    ...app,
+    buildId: createHash("sha256")
+      .update(JSON.stringify([app.buildId, web.buildId]))
+      .digest("hex"),
+    marker: { app: app.marker, web: web.marker },
+    changedEntries:
+      record.applied?.app?.buildId === app.buildId ? ["web"] : ["app", "web"],
+    webRoot: web.webRoot,
+    manifest: {
+      ...app.manifest,
+      webEntry: web.manifest.webEntry,
+      webStyle: web.manifest.webStyle,
+      contributions: web.manifest.contributions ?? app.manifest.contributions,
+    },
+  }
 }
 
 function supportsApi(range) {
@@ -523,7 +566,7 @@ export class PluginBuildStore {
     })
   }
 
-  async select(id, buildId, previousBuildId, signal) {
+  async select(id, buildId, previousBuildId, signal, pairedWeb) {
     const { pendingTarget: _pending, ...previous } = await this.selection(id)
     return replaceJson(
       this.pointer(id),
@@ -531,6 +574,11 @@ export class PluginBuildStore {
         ...previous,
         buildId,
         previousBuildId,
+        paired: !!pairedWeb,
+        ...(pairedWeb && {
+          frontendBuildId: pairedWeb.buildId,
+          previousFrontendBuildId: previous.frontendBuildId,
+        }),
         lastPublication: "backend",
         updatedAt: new Date().toISOString(),
       },
@@ -546,6 +594,7 @@ export class PluginBuildStore {
         ...previous,
         frontendBuildId,
         previousFrontendBuildId,
+        paired: false,
         lastPublication: "frontend",
       },
       { signal }

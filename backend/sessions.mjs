@@ -37,9 +37,14 @@ export class SessionService {
     this.closing = new Set()
   }
   /** 活动快照端口（G01）：外部（装配/维护）只读摘要，不查看内部 Map 字段。 */
-  hasBusyWork() {
+  hasBusyWork(tools) {
     for (const entry of this.active.values())
-      if (entry.busy || !entry.session.isIdle) return true
+      if (
+        (entry.busy || !entry.session.isIdle) &&
+        (!tools ||
+          entry.session.getActiveToolNames().some((name) => tools.has(name)))
+      )
+        return true
     return false
   }
   commandRunner(sessionId) {

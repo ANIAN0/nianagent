@@ -1105,8 +1105,10 @@ export class ConversationService {
     })
   }
   /** 待决工作摘要端口（G01）：运行/审批未决时返回 true；外部不读内部状态。 */
-  hasPendingWork() {
+  hasPendingWork(tools) {
     for (const state of this.active.values()) {
+      const names = tools && state.entry?.session?.getActiveToolNames()
+      if (names && !names.some((name) => tools.has(name))) continue
       if (
         state.entry?.busy ||
         state.controlBusy ||

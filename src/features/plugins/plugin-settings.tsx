@@ -1,3 +1,4 @@
+import { PublishedPluginDialog } from "./plugin-published-dialog"
 import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import {
   useCallback,
@@ -54,13 +55,7 @@ import {
   EmptyTitle,
   EmptyDescription,
 } from "@/components/ui/empty"
-import {
-  bundledPluginLoader,
-  getPluginModule,
-  usePluginRegistry,
-  validateWebModule,
-  type PluginWebModule,
-} from "./plugin-web"
+import { getPluginModule, usePluginRegistry } from "./plugin-web"
 import { pluginsChanged } from "./plugin-service"
 import {
   PluginBuildDialog,
@@ -101,6 +96,8 @@ const managementService: PluginManagementService = {
   packageCancel: (id) => rpcCall("pluginPackageCancel", { id }),
   recover: () => rpcCall("pluginRecover", {}),
   builds: {
+    repositories: (action, directory) =>
+      rpcCall("pluginDevelopmentRepositories", { action, directory }),
     catalog: (directory) => rpcCall("pluginDevelopmentCatalog", { directory }),
     pick: () => rpcCall("pluginPickBuildDirectory", {}),
     change: (input) => rpcCall("pluginChangeBuild", input),
@@ -146,70 +143,6 @@ const matchesQuery = (plugin: PluginDescriptor, query: string) => {
     plugin.tools.some((tool) => tool.name.toLowerCase().includes(text))
   )
 }
-function BundledBusinessPage({
-  plugin,
-  registered,
-  pageId,
-  openPlugin,
-}: {
-  registered?: PluginWebModule
-  plugin: PluginDescriptor
-  pageId?: string
-  openPlugin?: (id: string) => void
-}) {
-  const [loaded, setLoaded] = useState<PluginWebModule>()
-  const [error, setError] = useState("")
-  const [attempt, setAttempt] = useState(0)
-  const loader = bundledPluginLoader(plugin.id)
-  useEffect(() => {
-    if (registered || !loader) return
-    let active = true
-    void loader()
-      .then(({ default: module }) => {
-        if (active) setLoaded(module)
-      })
-      .catch(() => {
-        if (active) setError("插件页面加载失败。")
-      })
-    return () => {
-      active = false
-    }
-  }, [loader, registered, attempt])
-  const module = registered ?? loaded
-  if (!module && !loader) return <p role="alert">此内置插件缺少页面入口。</p>
-  if (!module && error)
-    return (
-      <div role="alert">
-        {error}{" "}
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            setError("")
-            setAttempt((value) => value + 1)
-          }}
-        >
-          重新读取
-        </Button>
-      </div>
-    )
-  if (!module) return <p role="status">正在加载插件页面…</p>
-  if (!registered) validateWebModule(plugin, module)
-  const Page = module.pages?.find(
-    (page) => !pageId || page.id === pageId
-  )?.component
-  return Page ? (
-    <div
-      data-moon-plugin-root={plugin.webPluginId || plugin.id}
-      className="contents"
-    >
-      <Page pluginId={plugin.id} openPlugin={openPlugin} />
-    </div>
-  ) : (
-    <p role="alert">插件未提供此页面。</p>
-  )
-}
-
 function renderBusinessPage(
   plugin: PluginDescriptor,
   pageId?: string,
@@ -219,17 +152,6 @@ function renderBusinessPage(
   const Page = module?.pages?.find(
     (page) => !pageId || page.id === pageId
   )?.component
-  if (plugin.sourceKind === "bundled" && !plugin.webEntry) {
-    return (
-      <BundledBusinessPage
-        key={plugin.id}
-        plugin={plugin}
-        registered={module}
-        pageId={pageId}
-        openPlugin={openPlugin}
-      />
-    )
-  }
   return Page ? (
     <div
       data-moon-plugin-root={plugin.webPluginId || plugin.id}
@@ -267,6 +189,7 @@ export function PluginWorkbench({
   const [selectedId, setSelectedId] = useState("")
   const [source, setSource] = useState("")
   const [importOpen, setImportOpen] = useState(false)
+  const [publishedOpen, setPublishedOpen] = useState(false)
   const [buildDialog, setBuildDialog] = useState<{
     mode: "develop" | "install"
     target?: PluginDescriptor
@@ -490,6 +413,14 @@ export function PluginWorkbench({
                       onClick={() => setBuildDialog({ mode: "develop" })}
                     >
                       关联开发目录
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => setPublishedOpen(true)}
+                    >
+                      发布仓库
                     </Button>
                     <Button
                       variant="outline"
@@ -919,6 +850,12 @@ export function PluginWorkbench({
             </div>
           </DialogContent>
         </Dialog>
+        {publishedOpen && (
+          <PublishedPluginDialog
+            onClose={() => setPublishedOpen(false)}
+            onApplied={pluginsChanged}
+          />
+        )}
         {buildDialog && service.builds && (
           <PluginBuildDialog
             {...buildDialog}

@@ -281,9 +281,6 @@ impl ModelBackend {
         }
         if bridge.is_none() {
             let mut command = Command::new(dunce::simplified(&self.node));
-            if cfg!(debug_assertions) && std::env::var_os("MOON_WORKBENCH_DEV").is_none() {
-                command.env("MOON_WORKBENCH_DEV", "1");
-            }
             if std::env::args_os().any(|argument| argument == "--plugin-safe-mode") {
                 command.env("MOON_PLUGIN_SAFE_MODE", "1");
             }

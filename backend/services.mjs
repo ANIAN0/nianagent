@@ -53,8 +53,11 @@ export class MoonServices {
     this.plugins = new PluginHost(directory, {
       authorizeSession: this.authorizeSession.bind(this),
       // G01：装配只消费领域活动快照端口，不遍历会话/对话内部状态
-      assertIdle: () => {
-        if (this.sessions.hasBusyWork() || this.conversations.hasPendingWork())
+      assertIdle: (tools) => {
+        if (
+          this.sessions.hasBusyWork(tools) ||
+          this.conversations.hasPendingWork(tools)
+        )
           throw new Error("当前执行或审批结束后才能更改插件。")
       },
       agentActivitySummary: () => this.conversations.petActivitySummary(),

@@ -5,6 +5,10 @@ export const transportRecoveryByOperation = {
   pluginList: "reload",
   pluginConfigure: "check",
   pluginCall: "none",
+  pluginPublishedSources: "check",
+  pluginPublishedCatalog: "reload",
+  pluginPublishedApply: "check",
+  pluginDevelopmentRepositories: "check",
   pluginDevelopmentCatalog: "reload",
   pluginPickBuildDirectory: "reload",
   pluginChangeBuild: "check",
@@ -359,6 +363,8 @@ export type PluginResource = {
   mime: string
 }
 export type PluginDevelopmentPackage = {
+  /** 组合插件前端包目录 */
+  webDirectory?: string
   /** 受信清单声明的稳定标识 */
   id: string
   /** 包名称 */
@@ -1950,6 +1956,30 @@ export type RpcRequests = {
     /**  */
     webGeneration?: number
   }
+  pluginPublishedSources: {
+    /** 操作 */
+    action: "list" | "add" | "remove"
+    /** 官方 GitHub 仓库地址 */
+    source?: string
+  }
+  pluginPublishedCatalog: Record<string, never>
+  pluginPublishedApply: {
+    /** 目录版本 */
+    tag: string
+    /**  */
+    selection: {
+      /** 受信清单声明的稳定标识 */
+      id: string
+      /** 受信清单声明的稳定标识 */
+      state: string
+    }[]
+  }
+  pluginDevelopmentRepositories: {
+    /** 仓库操作 */
+    action: "list" | "add" | "remove"
+    /** 本机开发仓库绝对路径 */
+    directory?: string
+  }
   pluginDevelopmentCatalog: {
     /** 本地开发包或多包仓库的绝对路径 */
     directory: string
@@ -2557,6 +2587,37 @@ export type RpcResults = {
   pluginList: PluginDescriptor[]
   pluginConfigure: PluginDescriptor
   pluginCall: PluginResponse
+  pluginPublishedSources: string[]
+  pluginPublishedCatalog: {
+    /** 发布标签 */
+    tag: string
+    /**  */
+    items: {
+      /** 受信清单声明的稳定标识 */
+      id: string
+      /**  */
+      dependencies: string[]
+      /** 已装制品 */
+      installed: string
+      /** 实际运行制品 */
+      running: string
+      /** 候选制品 */
+      candidate: string
+      /**  */
+      update: boolean
+      /** 受信清单声明的稳定标识 */
+      state: string
+    }[]
+  }
+  pluginPublishedApply: {
+    /** 受信清单声明的稳定标识 */
+    id: string
+    /**  */
+    ok: boolean
+    /** 应用结果 */
+    message: string
+  }[]
+  pluginDevelopmentRepositories: string[]
   pluginDevelopmentCatalog: PluginDevelopmentPackage[]
   pluginPickBuildDirectory: string | null
   pluginChangeBuild: PluginDescriptor

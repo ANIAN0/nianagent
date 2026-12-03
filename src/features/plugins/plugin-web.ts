@@ -20,9 +20,6 @@ import { pluginWebHostExtras } from "./plugin-web-host"
 import { inlinePluginSourceMap } from "./plugin-source-map"
 export type { PluginWebModule } from "./plugin-api"
 
-const bundled = import.meta.glob<{ default: PluginWebModule }>(
-  "../../../backend/plugins/*/web.tsx"
-)
 const listeners = new Set<() => void>()
 type Entry = {
   descriptor: PluginDescriptor
@@ -68,10 +65,6 @@ export function reportPluginRenderFailure(
   current.runtimeError = stack
   notify()
 }
-export function bundledPluginLoader(id: string) {
-  return bundled[`../../../backend/plugins/${id}/web.tsx`]
-}
-
 export function validateWebModule(
   descriptor: PluginDescriptor,
   module: PluginWebModule
@@ -173,17 +166,14 @@ async function load(descriptor: PluginDescriptor): Promise<Entry> {
     }
   }
   try {
-    if (descriptor.sourceKind === "bundled" && !descriptor.webEntry) {
-      const loader = bundledPluginLoader(descriptor.id)
-      if (loader) module = (await loader()).default
-    } else if (descriptor.webEntry) {
+    if (descriptor.webEntry) {
       const resource = async (path: string, signal?: AbortSignal) => {
         const result = await rpcCall(
           "pluginResource",
           {
             id: descriptor.id,
             path,
-            generation: descriptor.generation,
+            generation,
             webGeneration: descriptor.webGeneration,
           },
           AbortSignal.any([lifetime.signal, ...(signal ? [signal] : [])])

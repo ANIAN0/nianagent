@@ -212,7 +212,9 @@ MCP 服务及日志独立页面只能从各自插件详情打开。
 
 在 `package.json` 的 `moon` 字段声明稳定 `id`、`apiVersion: 1`，以及需要的 `app`、`pi`、`web`、`configurationSchema`、`defaultConfiguration`、`effects` 和 `contributions`。文件路径相对于包根。`hostRange` 可声明 API 版本约束，如 `^1` 或 `>=1 <2`。原生 `moon.pi` 接收 `{ configuration, application, context, scope }`。纯 Pi 扩展继续通过现有导入入口登记。
 
-在插件页选择「关联开发目录」。单包目录直接包含 `package.json`，多包仓库使用 `moon.plugins.json`，其 `packages` 是子包相对目录数组。可为关联填入独立数据目录。解除关联后，保留插件 ID 并恢复原发布来源。可用 `moon.exe --plugin-safe-mode` 或 `MOON_PLUGIN_SAFE_MODE=1` 跳过开发覆盖，再在详情解除关联。
+在插件页选择「关联开发目录」。单包目录直接包含 `package.json`，多包仓库使用 `moon.plugins.json`，其 `packages` 和 `backends` 分别列出插件包与独立后台的相对目录。同一稳定 ID 的前后端呈现为一个选项，须先完成两端的本地构建。登记一次仓库后可多选插件；重新打开关联窗口即可从已登记仓库刷新目录。单端开发可以直接关联子包目录。可为关联填入独立数据目录。解除关联后，保留插件 ID 并恢复原发布来源。可用 `moon.exe --plugin-safe-mode` 或 `MOON_PLUGIN_SAFE_MODE=1` 跳过开发覆盖，再在详情解除关联。
+
+在「插件 → 发布仓库」关联官方 GitHub 仓库后，刷新目录可查看已装、生效与候选构建。勾选插件并应用更新；需要同步更新共享工作台时，页面会列出受影响插件。开发覆盖期间安装的版本保留为发布基线，解除开发关联后生效。
 
 `@moon/plugin-sdk/vite` 导出的 `moonPluginWeb({ id, entry, application? })` 生成独立 ESM、作用域 CSS 和开发 SourceMap。React、JSX runtime 与 React DOM 在浏览器中复用宿主实例。Portal 使用 `sdk.portalContainer`，样式通过主题变量继承宿主主题。构建将产物写入 `.moon-builds/<buildId>/`，成功后原子更新 `.moon-ready.json`。编译失败写 `.moon-build-error.json`，原成功标记仍可用。短记录样例由[官方插件仓库](https://github.com/ANIAN0/nianagent-plugins)构建和发布。在插件仓库执行 `pnpm install --frozen-lockfile` 和 `pnpm --filter moon-example-note dev:web`。核心维护 [official-plugin-releases.json](../official-plugin-releases.json) 作为随包版本锁。按插件 ID 拉取 Web 和服务制品使用 `node scripts/fetch-official-plugin.mjs <插件 ID> <目标绝对目录>`，后台制品在命令末尾追加 `backend`。Windows 发行工作流可以直接读取公开的 GitHub Release。使用私有插件仓库时，可配置 `MOON_OFFICIAL_PLUGINS_READ_TOKEN`，权限限于该仓库的 Contents 读取。本地有完整制品时，可将 `MOON_OFFICIAL_PLUGIN_CACHE` 指向相应绝对目录，继续按版本锁核对坐标和包内入口。
 

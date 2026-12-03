@@ -1,5 +1,4 @@
 import { fileURLToPath } from "node:url"
-import { setTimeout as delay } from "node:timers/promises"
 import { bounded } from "./plugin-scope.mjs"
 import { operationError } from "./operation-issue.mjs"
 import { check } from "./plugin-primitives.mjs"
@@ -66,33 +65,34 @@ export function createProcessApplication(build, runtime, options) {
     calls.clear()
   }
 
+  function canRelease() {
+    return (
+      processHandle &&
+      !closing &&
+      !paused &&
+      !keepAlive &&
+      !hostWork.size &&
+      !services.size &&
+      !taskSummary.some((item) => !item.terminal) &&
+      [...calls.values()].every(
+        (call) => call.method === "execute" && call.signal?.aborted
+      )
+    )
+  }
+
   function scheduleIdle() {
     clearTimeout(idle)
-    if (
-      !processHandle ||
-      calls.size ||
-      hostWork.size ||
-      taskSummary.some((item) => !item.terminal) ||
-      services.size ||
-      keepAlive ||
-      paused ||
-      closing
+    if (!canRelease()) return
+    // 只剩已取消请求时给插件释放资源的时间，然后回收不响应取消的进程。
+    idle = setTimeout(
+      () => {
+        if (!canRelease()) return
+        void release().catch(() => {
+          status = "子进程退出未确认"
+        })
+      },
+      calls.size ? 4000 : (spec.appIdleMs ?? 30_000)
     )
-      return
-    idle = setTimeout(() => {
-      if (
-        calls.size ||
-        hostWork.size ||
-        taskSummary.some((item) => !item.terminal) ||
-        services.size ||
-        keepAlive ||
-        paused
-      )
-        return
-      void release().catch(() => {
-        status = "子进程退出未确认"
-      })
-    }, spec.appIdleMs ?? 30_000)
     idle.unref()
   }
 
@@ -127,6 +127,7 @@ export function createProcessApplication(build, runtime, options) {
         onAbort = () => {
           try {
             send(handle, { type: "cancel", id })
+            scheduleIdle()
           } catch {
             // The process may already have exited during cancellation.
           }
@@ -491,13 +492,17 @@ export function createProcessApplication(build, runtime, options) {
         ...definition,
         async execute(input, context, signal) {
           const handle = await start()
+          const timeout = new AbortController()
+          const requestSignal = signal
+            ? AbortSignal.any([signal, timeout.signal])
+            : timeout.signal
           try {
             return await bounded(
               request(
                 handle,
                 "execute",
                 { name, input, context },
-                signal,
+                requestSignal,
                 context?.onUpdate
               ),
               definition.timeoutMs ?? 60_000,
@@ -506,7 +511,7 @@ export function createProcessApplication(build, runtime, options) {
           } catch (error) {
             if (signal?.aborted) throw signal.reason
             if (error.message === "插件操作超时。") {
-              await Promise.race([release(), delay(4000)]).catch(() => {})
+              timeout.abort(error)
               throw operationError(
                 "result_unknown",
                 "插件操作超时，请核对实际结果。",
@@ -562,6 +567,7 @@ export function createProcessApplication(build, runtime, options) {
     },
     get keepAlive() {
       return (
+        calls.size > 0 ||
         keepAlive ||
         hostWork.size > 0 ||
         services.size > 0 ||

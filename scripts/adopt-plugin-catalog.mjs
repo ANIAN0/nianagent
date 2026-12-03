@@ -46,13 +46,44 @@ const catalog = await github(
 )
 const origin = "https://github.com/" + repository
 if (
-  catalog.schema !== 1 ||
+  ![1, 2].includes(catalog.schema) ||
   catalog.tag !== tag ||
   catalog.origin !== origin ||
   catalog.sourceCommit !== commit ||
   !/^[0-9a-f]{40}$/.test(commit)
 )
   throw new Error("插件集索引与标签来源不一致。")
+const releases = new Map([[tag, { commit, assets, catalog }]])
+async function sourceRelease(sourceTag) {
+  if (releases.has(sourceTag)) return releases.get(sourceTag)
+  if (catalog.schema !== 2 || !/^catalog-v\d+\.\d+\.\d+$/.test(sourceTag))
+    throw new Error("无效的制品来源标签。")
+  const [source, ref] = await Promise.all([
+    github("/releases/tags/" + sourceTag),
+    github("/commits/" + sourceTag),
+  ])
+  const uploaded = source.assets.filter((asset) => asset.state === "uploaded")
+  const index = uploaded.find((asset) => asset.name === sourceTag + ".json")
+  if (source.draft || source.tag_name !== sourceTag || !index)
+    throw new Error("制品的原始发布缺失。")
+  const original = await github(
+    "/releases/assets/" + index.id,
+    "application/octet-stream"
+  )
+  if (
+    original.origin !== origin ||
+    original.tag !== sourceTag ||
+    original.sourceCommit !== ref.sha
+  )
+    throw new Error("制品原始索引与标签不一致。")
+  const result = {
+    commit: ref.sha,
+    catalog: original,
+    assets: new Set(uploaded.map((asset) => asset.name)),
+  }
+  releases.set(sourceTag, result)
+  return result
+}
 const next = {}
 for (const group of ["plugins", "backends"]) {
   const entries = Object.entries(catalog[group])
@@ -62,17 +93,30 @@ for (const group of ["plugins", "backends"]) {
   }
   next[group] = Object.create(null)
   for (const [id, entry] of entries) {
+    const source = await sourceRelease(entry.tag)
+    const original = source.catalog[group]?.[id]
     if (
       !/^[a-z][a-z0-9-]{0,63}$/.test(id) ||
       entry.id !== id ||
-      entry.tag !== tag ||
-      entry.sourceCommit !== commit ||
+      !original ||
+      ![
+        "version",
+        "buildId",
+        "hostRange",
+        "platform",
+        "sourceCommit",
+        "tag",
+        "asset",
+        "id",
+        "origin",
+      ].every((key) => original[key] === entry[key]) ||
+      entry.sourceCommit !== source.commit ||
       entry.origin !== origin ||
       !/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/.test(entry.version) ||
       !/^[a-zA-Z0-9_-]{1,100}$/.test(entry.buildId) ||
       typeof entry.hostRange !== "string" ||
       !["any", "win32-x64"].includes(entry.platform) ||
-      !assets.delete(entry.asset) ||
+      !source.assets.delete(entry.asset) ||
       !/^[\w.-]+\.tar\.gz$/.test(entry.asset)
     )
       throw new Error("插件制品坐标无效：" + id)
@@ -80,7 +124,7 @@ for (const group of ["plugins", "backends"]) {
     next[group][id] = {
       ...pin,
       repository,
-      coordinate,
+      coordinate: entry.tag + ".json",
       bundled: current[group][id]?.bundled ?? false,
     }
   }
