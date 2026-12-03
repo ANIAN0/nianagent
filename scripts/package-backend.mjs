@@ -1,12 +1,8 @@
-import { rename, rm, readFile, lstat, writeFile } from "node:fs/promises"
+import { rm, readFile, lstat } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { resolve, relative } from "node:path"
 import { spawnSync } from "node:child_process"
 import { backendSourceFiles } from "../backend/extensions/source-files.mjs"
-import {
-  packagedReleaseFile,
-  workbenchReleasePath,
-} from "../backend/workbench-paths.mjs"
 import { packageNodeRuntime } from "./package-node-runtime.mjs"
 import { packagingEnvironment } from "./release-settings.mjs"
 import {
@@ -14,16 +10,9 @@ import {
   writeRuntimeInventory,
 } from "./runtime-packaging.mjs"
 import { assembleBundledPluginWeb } from "./bundled-plugin-web.mjs"
-import {
-  fetchOfficialPlugin,
-  officialPluginBackendPins,
-  officialPluginPins,
-} from "./fetch-official-plugin.mjs"
 const root = fileURLToPath(new URL("../", import.meta.url))
 const output = resolve(root, "src-tauri/runtime")
 const sourceFiles = await backendSourceFiles(resolve(root, "backend"))
-const workbench = officialPluginPins["moon-workbench"]
-if (!workbench?.bundled) throw new Error("桌面发行缺少共享工作台制品坐标。")
 if (relative(root, output).replaceAll("\\", "/") !== "src-tauri/runtime")
   throw new Error("Invalid backend output path")
 for (const directory of [resolve(root, "src-tauri"), output]) {
@@ -70,25 +59,7 @@ for (const file of sourceFiles) {
     throw new Error(`Backend deployment omitted or changed ${file}`)
 }
 await packageNodeRuntime(output)
-const buildId = workbench.buildId
-const workbenchOutput = resolve(output, workbenchReleasePath(buildId))
-const workbenchArtifact = resolve(output, "workbench/official-staging")
-await fetchOfficialPlugin("moon-workbench", workbenchArtifact)
-await rename(resolve(workbenchArtifact, "app"), workbenchOutput)
-await rm(workbenchArtifact, { recursive: true })
-for (const [id, pin] of Object.entries(officialPluginPins)) {
-  if (id !== "moon-workbench" && pin.bundled === true)
-    await fetchOfficialPlugin(id, resolve(output, "official-plugins", id))
-}
-for (const [id, pin] of Object.entries(officialPluginBackendPins)) {
-  if (pin.bundled === true)
-    await fetchOfficialPlugin(
-      id,
-      resolve(output, "official-plugin-backends", id),
-      "backend"
-    )
-}
-await writeFile(resolve(output, packagedReleaseFile), buildId, "utf8")
+// 干净核心发行包仅内嵌 3 个系统基础设施前端，业务插件与共享工作台由应用启动后按需在线安装。
 await assembleBundledPluginWeb(output)
 await writeRuntimeInventory(output)
 await verifyRuntimeResources(output)

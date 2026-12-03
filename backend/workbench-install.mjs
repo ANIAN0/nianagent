@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process"
 import {
   access,
   readdir,
+  readFile,
   realpath,
   rename,
   rm,
@@ -30,9 +31,28 @@ async function assertOrdinaryPath(path) {
     throw new Error(`拒绝通过链接操作工作台目录：${path}`)
 }
 
-await assertOrdinaryPath(workbench)
-let keep
+let activateRelease = false
 if (mode === "activate") {
+  const inventory = JSON.parse(
+    await readFile(join(root, "moon-runtime-resources.json"), "utf8")
+  )
+  if (
+    inventory.format !== 1 ||
+    !inventory.files ||
+    typeof inventory.files !== "object" ||
+    Array.isArray(inventory.files)
+  )
+    throw new Error("安装包资源清单无效")
+  activateRelease = Object.hasOwn(inventory.files, packagedReleaseFile)
+}
+try {
+  await assertOrdinaryPath(workbench)
+} catch (error) {
+  if (!activateRelease && error?.code === "ENOENT") process.exit(0)
+  throw error
+}
+let keep
+if (activateRelease) {
   const { buildId, directory } = await readWorkbenchRelease(
     root,
     packagedReleaseFile

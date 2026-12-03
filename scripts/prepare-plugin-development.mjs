@@ -2,40 +2,11 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { replaceJson } from "../backend/atomic-file.mjs"
 import { assembleBundledPluginWeb } from "./bundled-plugin-web.mjs"
-import {
-  fetchOfficialPlugin,
-  officialPluginPins,
-  officialPluginBackendPins,
-} from "./fetch-official-plugin.mjs"
 
 const root = resolve(import.meta.dirname, "../.dev/official-runtime")
 await mkdir(root, { recursive: true })
+// 干净核心模式：开发启动仅增量构建同仓 3 个系统基础设施前端，不联网拉取业务插件。
 const resources = { web: {}, app: {}, workbench: "" }
-for (const [kind, pins] of [
-  ["plugin", officialPluginPins],
-  ["backend", officialPluginBackendPins],
-]) {
-  for (const [id, pin] of Object.entries(pins)) {
-    if (!pin.bundled) continue
-    const directory = join(root, kind, pin.buildId, id)
-    const exists = async () =>
-      (
-        await stat(join(directory, "package.json")).catch((error) => {
-          if (error.code !== "ENOENT") throw error
-        })
-      )?.isFile()
-    if (!(await exists())) {
-      try {
-        await fetchOfficialPlugin(id, directory, kind)
-      } catch (error) {
-        if (!(await exists())) throw error
-      }
-    }
-    if (id === "moon-workbench") resources.workbench = directory
-    else resources[kind === "backend" ? "app" : "web"][id] = directory
-  }
-}
-// 三个宿主界面也通过制品入口加载，只在其构建输入发生变化时重建。
 const sources = ["logs", "mcp-service", "remote-access"]
 const inputs = [
   resolve(import.meta.dirname, "bundled-plugin-web.mjs"),

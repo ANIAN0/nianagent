@@ -386,10 +386,10 @@ export async function verifyRuntimeResources(directory) {
   const { files, graph, packages, edges } =
     await verifyRuntimeDependencies(root)
   await verifyInventory(root, files)
-  const { directory: workbench } = await readWorkbenchRelease(
-    root,
-    packagedReleaseFile
-  )
+  const hasPackagedWorkbench = files.has(packagedReleaseFile)
+  const workbench = hasPackagedWorkbench
+    ? (await readWorkbenchRelease(root, packagedReleaseFile)).directory
+    : null
   for (const name of [
     "NODE-LICENSE.txt",
     "rpc.mjs",
@@ -398,19 +398,6 @@ export async function verifyRuntimeResources(directory) {
     "migration-worker.mjs",
     "migration-launcher.mjs",
     "workbench-install.mjs",
-    packagedReleaseFile,
-    `${workbench}/server.js`,
-    `${workbench}/.next/BUILD_ID`,
-    `${workbench}/.next/server/app/notes/page.js`,
-    `${workbench}/.next/server/app/notes.html`,
-    `${workbench}/.next/server/app/skills/page.js`,
-    `${workbench}/node_modules/next/package.json`,
-    "plugins/file-workbench/manifest.json",
-    "plugins/memos/manifest.json",
-    "plugins/keydex/manifest.json",
-    "plugins/git-repos/manifest.json",
-    "plugins/filebrowser/manifest.json",
-    "plugins/opencli/manifest.json",
     "plugins/selection-translate/manifest.json",
     "plugins/screen-pin/manifest.json",
     "plugins/screen-pin/ScreenPin.cs",
@@ -422,10 +409,8 @@ export async function verifyRuntimeResources(directory) {
     "plugins/resource-monitor/ResourceMonitor.cs",
     "plugins/resource-monitor/host.mjs",
     "plugins/resource-monitor/manifest.json",
-    "plugins/board/manifest.json",
     "plugins/remote-access/manifest.json",
     "plugins/mcp-service/manifest.json",
-    "plugins/agents-md/manifest.json",
     "plugins/logs/manifest.json",
     "plugins/notes-workbench/manifest.json",
     "plugins/notes-workbench/tool-catalog.mjs",
@@ -433,23 +418,39 @@ export async function verifyRuntimeResources(directory) {
     "plugins/skill-workbench/tool-catalog.mjs",
     "plugins/session-workbench/manifest.json",
     "plugins/session-workbench/tool-catalog.mjs",
+    "official-plugins/logs/package.json",
+    "official-plugins/mcp-service/package.json",
+    "official-plugins/remote-access/package.json",
+    ...(workbench
+      ? [
+          packagedReleaseFile,
+          `${workbench}/server.js`,
+          `${workbench}/.next/BUILD_ID`,
+          `${workbench}/.next/server/app/notes/page.js`,
+          `${workbench}/.next/server/app/notes.html`,
+          `${workbench}/.next/server/app/skills/page.js`,
+          `${workbench}/node_modules/next/package.json`,
+        ]
+      : []),
   ])
     if (!files.has(name)) throw new Error(`安装包缺少正式运行入口：${name}`)
-  if (
-    ![...files.keys()].some((name) =>
-      name.startsWith(`${workbench}/.next/static/`)
+  if (workbench) {
+    if (
+      ![...files.keys()].some((name) =>
+        name.startsWith(`${workbench}/.next/static/`)
+      )
     )
-  )
-    throw new Error("安装包缺少工作台静态资源")
-  const appPages = `${workbench}/.next/server/app/`
-  for (const name of files.keys()) {
-    if (!name.startsWith(appPages) || !name.endsWith(".html")) continue
-    const html = await readFile(resolve(root, name), "utf8")
-    for (const [, asset] of html.matchAll(
-      /(?:src|href)=["']\/_next\/(static\/[^"'?#]+)[^"']*["']/gi
-    )) {
-      if (!files.has(`${workbench}/.next/${decodeURIComponent(asset)}`))
-        throw new Error(`工作台页面 ${name} 引用了缺失的资源：${asset}`)
+      throw new Error("安装包缺少工作台静态资源")
+    const appPages = `${workbench}/.next/server/app/`
+    for (const name of files.keys()) {
+      if (!name.startsWith(appPages) || !name.endsWith(".html")) continue
+      const html = await readFile(resolve(root, name), "utf8")
+      for (const [, asset] of html.matchAll(
+        /(?:src|href)=["']\/_next\/(static\/[^"'?#]+)[^"']*["']/gi
+      )) {
+        if (!files.has(`${workbench}/.next/${decodeURIComponent(asset)}`))
+          throw new Error(`工作台页面 ${name} 引用了缺失的资源：${asset}`)
+      }
     }
   }
   const pluginEntries = []
