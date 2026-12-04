@@ -1,6 +1,6 @@
 {
   "name": "@moon/plugin-sdk",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "files": [
     "web.d.ts",
     "vite.mjs",
