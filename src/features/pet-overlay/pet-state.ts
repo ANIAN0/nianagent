@@ -14,6 +14,8 @@ export const MAP_CYCLE_MS = 5200
 
 export type PetSize = "sm" | "md" | "lg"
 export type DockSide = "left" | "right"
+export type DockMode = "edge" | "free"
+export type PowerSaveMode = "auto" | "on" | "off"
 export type SessionSource = "all" | "moon" | "codex" | "antigravity"
 export type CopyMode = "id" | "prompt"
 
@@ -24,6 +26,11 @@ export interface PetPreferences {
   muteSounds: boolean
   avoidFullscreen: boolean
   dockSide: DockSide
+  dockMode: DockMode
+  roamEnabled: boolean
+  powerSave: PowerSaveMode
+  opacity: number
+  pinnedMoods: PetMood[]
 }
 
 /** 角色包媒体项：既支持静态 WebP/PNG，也预留透明 WebM 循环动作无缝扩展 */
@@ -169,6 +176,11 @@ const DEFAULT_PREFS: PetPreferences = {
   muteSounds: false,
   avoidFullscreen: true,
   dockSide: "right",
+  dockMode: "edge",
+  roamEnabled: false,
+  powerSave: "auto",
+  opacity: 1,
+  pinnedMoods: ["idle", "working", "petted"],
 }
 
 export function loadPetPreferences(): PetPreferences {
@@ -176,6 +188,18 @@ export function loadPetPreferences(): PetPreferences {
     const raw = window.localStorage.getItem(PREFS_KEY)
     if (!raw) return DEFAULT_PREFS
     const parsed = JSON.parse(raw) as Partial<PetPreferences>
+    const pinned = Array.isArray(parsed.pinnedMoods)
+      ? parsed.pinnedMoods.filter((m): m is PetMood =>
+          PET_MOOD_LIST.includes(m as PetMood)
+        )
+      : DEFAULT_PREFS.pinnedMoods
+    const opacity =
+      typeof parsed.opacity === "number" &&
+      Number.isFinite(parsed.opacity) &&
+      parsed.opacity >= 0.55 &&
+      parsed.opacity <= 1
+        ? parsed.opacity
+        : DEFAULT_PREFS.opacity
     return {
       size:
         parsed.size === "sm" || parsed.size === "md" || parsed.size === "lg"
@@ -201,6 +225,22 @@ export function loadPetPreferences(): PetPreferences {
         parsed.dockSide === "left" || parsed.dockSide === "right"
           ? parsed.dockSide
           : DEFAULT_PREFS.dockSide,
+      dockMode:
+        parsed.dockMode === "edge" || parsed.dockMode === "free"
+          ? parsed.dockMode
+          : DEFAULT_PREFS.dockMode,
+      roamEnabled:
+        typeof parsed.roamEnabled === "boolean"
+          ? parsed.roamEnabled
+          : DEFAULT_PREFS.roamEnabled,
+      powerSave:
+        parsed.powerSave === "auto" ||
+        parsed.powerSave === "on" ||
+        parsed.powerSave === "off"
+          ? parsed.powerSave
+          : DEFAULT_PREFS.powerSave,
+      opacity,
+      pinnedMoods: pinned,
     }
   } catch {
     return DEFAULT_PREFS

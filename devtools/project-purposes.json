@@ -296,6 +296,7 @@
   "src/features/pet-overlay/pet-sound.ts": "使用 WebAudio 合成零依赖柔和桌宠按压与互动反馈音效。",
   "src/features/pet-overlay/pet-overlay-bridge.ts": "封装桌面浮窗 Tauri 命令调用、窗口吸附缩放与事件订阅。",
   "src/features/pet-overlay/pet-overlay.css": "定义浮窗透明画布、QQ 弹压、呼吸光环、露营粒子与面板动效样式。",
+  "src/features/pet-overlay/bubble-layout.ts": "计算桌宠气泡在窗口边缘的水平补偿量。",
   "src/features/pet-overlay/pet-avatar.tsx": "渲染志摩凛 Q 版头像本体、状态光环、微粒子、拖拽倾斜与气泡。",
   "src/features/pet-overlay/pet-panel.tsx": "渲染浮窗展开态毛玻璃双页签面板（最近会话与实例状态）。",
   "src/features/pet-overlay/pet-context-menu.tsx": "提供浮窗右键快捷菜单（尺寸、表情切换、贴边探头、勿扰与关闭）。",

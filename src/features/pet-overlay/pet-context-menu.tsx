@@ -6,16 +6,20 @@ import {
   MessageSquare,
   Moon,
   Power,
+  RotateCcw,
   Settings2,
+  Star,
   X,
 } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import {
   PET_MOODS,
   PET_MOOD_LIST,
+  type DockMode,
   type PetMood,
   type PetPreferences,
   type PetSize,
+  type PowerSaveMode,
 } from "./pet-state"
 
 interface PetContextMenuProps {
@@ -28,6 +32,12 @@ interface PetContextMenuProps {
   prefs: PetPreferences
   onClose: () => void
   onSizeChange: (size: PetSize) => void
+  onDockModeChange: (mode: DockMode) => void
+  onPowerSaveChange: (mode: PowerSaveMode) => void
+  onOpacityChange: (opacity: number) => void
+  onToggleRoam: () => void
+  onTogglePinMood: (mood: PetMood) => void
+  onResetPosition: () => void
   onToggleEdgePeek: () => void
   onToggleMuteBubbles: () => void
   onToggleMuteSounds: () => void
@@ -41,6 +51,23 @@ const SIZE_LABELS: { id: PetSize; label: string }[] = [
   { id: "sm", label: "小" },
   { id: "md", label: "中" },
   { id: "lg", label: "大" },
+]
+
+const DOCK_MODE_LABELS: { id: DockMode; label: string }[] = [
+  { id: "edge", label: "贴边" },
+  { id: "free", label: "自由" },
+]
+
+const POWER_SAVE_LABELS: { id: PowerSaveMode; label: string }[] = [
+  { id: "auto", label: "自动" },
+  { id: "on", label: "开" },
+  { id: "off", label: "关" },
+]
+
+const OPACITY_LABELS: { value: number; label: string }[] = [
+  { value: 1, label: "100%" },
+  { value: 0.85, label: "85%" },
+  { value: 0.7, label: "70%" },
 ]
 
 const ACTION_LABELS: Partial<Record<PetMood, string>> = {
@@ -61,6 +88,12 @@ export function PetContextMenu({
   prefs,
   onClose,
   onSizeChange,
+  onDockModeChange,
+  onPowerSaveChange,
+  onOpacityChange,
+  onToggleRoam,
+  onTogglePinMood,
+  onResetPosition,
   onToggleEdgePeek,
   onToggleMuteBubbles,
   onToggleMuteSounds,
@@ -139,7 +172,21 @@ export function PetContextMenu({
   }, [page, x, y])
 
   const settings = [
-    { label: "贴边探头", checked: prefs.edgePeek, toggle: onToggleEdgePeek },
+    ...(prefs.dockMode === "edge"
+      ? [
+          {
+            label: "贴边探头",
+            checked: prefs.edgePeek,
+            toggle: onToggleEdgePeek,
+          },
+        ]
+      : [
+          {
+            label: "空闲漫游",
+            checked: prefs.roamEnabled,
+            toggle: onToggleRoam,
+          },
+        ]),
     {
       label: "全屏时隐藏",
       checked: prefs.avoidFullscreen,
@@ -156,6 +203,11 @@ export function PetContextMenu({
       toggle: onToggleMuteSounds,
     },
   ]
+  const sortedMoods = [...PET_MOOD_LIST].sort((a, b) => {
+    const aPin = prefs.pinnedMoods.includes(a) ? 0 : 1
+    const bPin = prefs.pinnedMoods.includes(b) ? 0 : 1
+    return aPin - bPin
+  })
   const run = (action: () => void) => {
     onClose()
     action()
@@ -260,14 +312,32 @@ export function PetContextMenu({
           </header>
           {page === "actions" ? (
             <div className="pet-action-grid">
-              {PET_MOOD_LIST.map((mood) => (
-                <button
-                  key={mood}
-                  onClick={() => run(() => onPreviewMood(mood))}
-                >
-                  {ACTION_LABELS[mood] ?? PET_MOODS[mood].label}
-                </button>
-              ))}
+              {sortedMoods.map((mood) => {
+                const pinned = prefs.pinnedMoods.includes(mood)
+                const label = ACTION_LABELS[mood] ?? PET_MOODS[mood].label
+                return (
+                  <div key={mood} className="pet-action-cell">
+                    <button onClick={() => run(() => onPreviewMood(mood))}>
+                      {label}
+                    </button>
+                    <button
+                      type="button"
+                      className="pet-action-pin"
+                      data-pinned={pinned ? "true" : undefined}
+                      aria-label={pinned ? `取消收藏${label}` : `收藏${label}`}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        onTogglePinMood(mood)
+                      }}
+                    >
+                      <Star
+                        className="h-2.5 w-2.5"
+                        fill={pinned ? "currentColor" : "none"}
+                      />
+                    </button>
+                  </div>
+                )
+              })}
             </div>
           ) : (
             <>
@@ -289,6 +359,60 @@ export function PetContextMenu({
                   ))}
                 </div>
               </div>
+              <div className="pet-setting-row">
+                <span>停靠模式</span>
+                <div
+                  className="pet-size-options"
+                  role="group"
+                  aria-label="停靠模式"
+                >
+                  {DOCK_MODE_LABELS.map((item) => (
+                    <button
+                      key={item.id}
+                      aria-pressed={prefs.dockMode === item.id}
+                      onClick={() => onDockModeChange(item.id)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="pet-setting-row">
+                <span>透明度</span>
+                <div
+                  className="pet-size-options"
+                  role="group"
+                  aria-label="透明度"
+                >
+                  {OPACITY_LABELS.map((item) => (
+                    <button
+                      key={item.value}
+                      aria-pressed={Math.abs(prefs.opacity - item.value) < 0.02}
+                      onClick={() => onOpacityChange(item.value)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="pet-setting-row">
+                <span>省电模式</span>
+                <div
+                  className="pet-size-options"
+                  role="group"
+                  aria-label="省电模式"
+                >
+                  {POWER_SAVE_LABELS.map((item) => (
+                    <button
+                      key={item.id}
+                      aria-pressed={prefs.powerSave === item.id}
+                      onClick={() => onPowerSaveChange(item.id)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div className="pet-menu-divider" />
               {settings.map((item) => (
                 <button
@@ -303,6 +427,13 @@ export function PetContextMenu({
                 </button>
               ))}
               <div className="pet-menu-divider" />
+              <button
+                className="pet-menu-action"
+                onClick={() => run(onResetPosition)}
+              >
+                <RotateCcw />
+                重置位置到右下角
+              </button>
               <button
                 className="pet-menu-action pet-disable"
                 onClick={() => run(onCloseOverlay)}

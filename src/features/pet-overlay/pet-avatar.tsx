@@ -1,5 +1,12 @@
 import { MoreHorizontal } from "lucide-react"
-import { useEffect, useRef, useState, type CSSProperties } from "react"
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react"
+import { computeBubbleEdgeShift } from "./bubble-layout"
 import { playPetSound } from "./pet-sound"
 import {
   HEAD_PAT_MS,
@@ -23,6 +30,10 @@ interface PetAvatarProps {
   mood: PetMood
   size: PetSize
   dockSide: DockSide
+  freeMove: boolean
+  opacity: number
+  roamX: number
+  roamFacing: 1 | -1 | null
   peeking: boolean
   muteSounds: boolean
   bubbleText: string | null
@@ -34,12 +45,17 @@ interface PetAvatarProps {
   onContextMenu: (x: number, y: number) => void
   onDockChange: (side: DockSide) => void
   onHoverChange: (hovered: boolean) => void
+  onDragStateChange: (dragging: boolean) => void
 }
 
 export function PetAvatar({
   mood,
   size,
   dockSide,
+  freeMove,
+  opacity,
+  roamX,
+  roamFacing,
   peeking,
   muteSounds,
   bubbleText,
@@ -51,10 +67,13 @@ export function PetAvatar({
   onContextMenu,
   onDockChange,
   onHoverChange,
+  onDragStateChange,
 }: PetAvatarProps) {
   const [pressed, setPressed] = useState(false)
+  const [dragging, setDragging] = useState(false)
   const [tilt, setTilt] = useState(0)
   const [lean, setLean] = useState<{ deg: number; x: number }>({ deg: 0, x: 0 })
+  const bubbleRef = useRef<HTMLDivElement | null>(null)
 
   const dragOrigin = useRef<{ x: number; y: number } | null>(null)
   const grabPoint = useRef({ x: 0, y: 0 })
@@ -80,6 +99,45 @@ export function PetAvatar({
     cooldownUntil: 0,
   })
 
+  useLayoutEffect(() => {
+    const bubble = bubbleRef.current
+    if (!bubble) return
+    let shift = 0
+    function align() {
+      if (!bubble) return
+      const rect = bubble.getBoundingClientRect()
+      shift = Math.round(
+        computeBubbleEdgeShift(
+          { left: rect.left - shift, right: rect.right - shift },
+          window.innerWidth
+        )
+      )
+      bubble.style.setProperty("--bubble-shift-x", `${shift}px`)
+      window.dispatchEvent(new Event("pet-region-sync"))
+    }
+    const anchor = bubble.parentElement
+    const settled = (event: TransitionEvent) => {
+      if (event.target === anchor && event.propertyName === "transform") align()
+    }
+    align()
+    const sizes = new ResizeObserver(align)
+    sizes.observe(bubble)
+    anchor?.addEventListener("transitionend", settled)
+    window.addEventListener("pet-window-placed", align)
+    window.addEventListener("resize", align)
+    return () => {
+      sizes.disconnect()
+      anchor?.removeEventListener("transitionend", settled)
+      window.removeEventListener("pet-window-placed", align)
+      window.removeEventListener("resize", align)
+      bubble.style.removeProperty("--bubble-shift-x")
+    }
+  }, [bubbleText, dockSide])
+
+  useLayoutEffect(() => {
+    window.dispatchEvent(new Event("pet-region-sync"))
+  }, [peeking, roamX])
+
   useEffect(
     () => () => {
       if (clickTimer.current !== null) window.clearTimeout(clickTimer.current)
@@ -90,16 +148,20 @@ export function PetAvatar({
 
   const meta = PET_MOODS[mood]
   const px = PET_SIZE_PX[size]
-  const flip = dockSide === "left" ? -1 : 1
+  const flip = roamFacing ?? (dockSide === "left" ? -1 : 1)
 
   const mascotStyle = {
     width: `${px}px`,
     height: `${px}px`,
+    opacity,
     "--pet-aura-color": meta.auraColor,
     "--pet-flip": String(flip),
     "--pet-pat-duration": `${HEAD_PAT_MS}ms`,
     "--pet-map-duration": `${MAP_CYCLE_MS}ms`,
-    transform: !pressed && tilt !== 0 ? `rotate(${tilt}deg)` : undefined,
+    transform:
+      !pressed && (tilt !== 0 || roamX !== 0)
+        ? `translateX(${roamX.toFixed(1)}px) rotate(${tilt}deg)`
+        : undefined,
   } as CSSProperties
 
   const leanStyle: CSSProperties = {
@@ -184,6 +246,8 @@ export function PetAvatar({
     if (clickTimer.current !== null) window.clearTimeout(clickTimer.current)
     clickCount.current = 0
     didDrag.current = true
+    setDragging(true)
+    onDragStateChange(true)
     setPressed(false)
     setTilt(Math.max(-8, Math.min(8, dx * 0.4)))
 
@@ -196,10 +260,14 @@ export function PetAvatar({
     } else if (isDesktopOverlay()) {
       void startNativeDragging().finally(() => {
         dragOrigin.current = null
+        setDragging(false)
+        onDragStateChange(false)
         setTilt(0)
-        void snapWindowToEdge().then((side) => {
-          if (side) onDockChange(side)
-        })
+        if (!freeMove) {
+          void snapWindowToEdge().then((side) => {
+            if (side) onDockChange(side)
+          })
+        }
       })
     }
   }
@@ -207,10 +275,12 @@ export function PetAvatar({
   const finishCanvasDrag = () => {
     const drag = canvasDrag.current
     canvasDrag.current = null
+    setDragging(false)
+    onDragStateChange(false)
     if (drag)
       void drag
         .finish()
-        .then(() => placePetCanvas(px, dockSide, true))
+        .then(() => placePetCanvas(px, dockSide, !freeMove, freeMove))
         .then(onDockChange)
   }
 
@@ -263,6 +333,7 @@ export function PetAvatar({
       {/* 二次元漫画风思想泡泡（单击切台词，再次点击收起） */}
       {bubbleText && (
         <div
+          ref={bubbleRef}
           className="pet-comic-bubble"
           data-dock={dockSide}
           role="button"
@@ -307,6 +378,7 @@ export function PetAvatar({
         style={mascotStyle}
         data-mood={mood}
         data-pressed={pressed ? "true" : undefined}
+        data-dragging={dragging ? "true" : undefined}
         role="button"
         tabIndex={0}
         aria-label={`Moon 志摩凛桌面宠物（${meta.label}），单击展开面板，双击互动，摸头触发彩蛋，右键菜单`}
@@ -333,7 +405,7 @@ export function PetAvatar({
         )}
         <div className="pet-lean-layer" style={leanStyle}>
           <div className="pet-motion-layer">
-            <div key={mood} className="pet-mood-swap">
+            <div className="pet-mood-swap" key={mood} data-pulse="true">
               {meta.media.kind === "strip" ? (
                 <div
                   className="pet-cutout-img pet-action-strip"

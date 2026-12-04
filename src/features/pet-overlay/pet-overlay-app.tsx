@@ -14,9 +14,12 @@ import {
   closeOverlayWindow,
   dispatchOverlayAction,
   fetchOverlayPerf,
+  fetchOverlayPowerState,
   isDesktopOverlay,
+  notifyOverlayReady,
   resizeOverlayWindow,
   placePetCanvas,
+  resetPetCanvasPosition,
   usesPetCanvas,
   openPendingApprovals,
   setOverlayAvoidFullscreen,
@@ -39,10 +42,12 @@ import {
   PET_SIZE_PX,
   SHIMA_RIN_PACK,
   type CopyMode,
+  type DockMode,
   type DockSide,
   type PetMood,
   type PetPreferences,
   type PetSize,
+  type PowerSaveMode,
   type SessionSource,
 } from "./pet-state"
 
@@ -81,7 +86,6 @@ const PREVIEW_SESSIONS: OverlaySessionsPayload = {
 }
 
 export function PetOverlayApp() {
-  usePetRegion()
   const [pendingApprovals, setPendingApprovals] = useState(0)
   const activitySeen = useRef(false)
   const [taskActive, setTaskActive] = useState(false)
@@ -90,11 +94,20 @@ export function PetOverlayApp() {
   const [expanded, setExpanded] = useState(false)
   const [activeTab, setActiveTab] = useState<OverlayTab>("sessions")
   const [hovered, setHovered] = useState(false)
+  const [dragging, setDragging] = useState(false)
   const [pageHidden, setPageHidden] = useState(false)
+  const [onAcPower, setOnAcPower] = useState(true)
+  const [powerKnown, setPowerKnown] = useState(false)
+  const [roam, setRoam] = useState<{ x: number; facing: 1 | -1 | null }>({
+    x: 0,
+    facing: null,
+  })
   const [contextMenu, setContextMenu] = useState<{
     x: number
     y: number
   } | null>(null)
+
+  usePetRegion(expanded || Boolean(contextMenu) || dragging)
 
   const [baseMood, setBaseMood] = useState<PetMood>("idle")
   const [transientMood, setTransientMood] = useState<PetMood | null>(null)
@@ -206,9 +219,44 @@ export function PetOverlayApp() {
     return () => document.removeEventListener("visibilitychange", onVisibility)
   }, [])
 
-  // 非对称自主生命节律（借鉴 grok-bot-study 43.8s 循环 + dafeiyu 闲置碎碎念）
+  const powerSaving =
+    prefs.powerSave === "on" ||
+    (prefs.powerSave === "auto" && powerKnown && !onAcPower)
+
+  // 电源状态轮询（15s 一次，轻量探测是否使用电池供电）
   useEffect(() => {
-    if (baseMood !== "idle" || transientMood || expanded || pageHidden) return
+    if (!isDesktopOverlay() || prefs.powerSave !== "auto") return
+    let active = true
+    const poll = () => {
+      void fetchOverlayPowerState().then(
+        (st) => {
+          if (!active) return
+          setOnAcPower(st.onAc)
+          setPowerKnown(st.known)
+        },
+        () => {
+          if (active) setPowerKnown(false)
+        }
+      )
+    }
+    poll()
+    const id = window.setInterval(poll, 15000)
+    return () => {
+      active = false
+      window.clearInterval(id)
+    }
+  }, [prefs.powerSave])
+
+  // 非对称自主生命节律（省电/不可见时暂停）
+  useEffect(() => {
+    if (
+      baseMood !== "idle" ||
+      transientMood ||
+      expanded ||
+      pageHidden ||
+      powerSaving
+    )
+      return
 
     const scheduleNext = () => {
       const delayMs = 24000 + Math.floor(Math.random() * 20000)
@@ -225,7 +273,31 @@ export function PetOverlayApp() {
         rhythmTimer.current = null
       }
     }
-  }, [baseMood, transientMood, expanded, pageHidden, showBubble])
+  }, [baseMood, transientMood, expanded, pageHidden, powerSaving, showBubble])
+
+  // 自由模式下轻度空闲踱步漫游
+  const canRoam =
+    prefs.dockMode === "free" &&
+    prefs.roamEnabled &&
+    baseMood === "idle" &&
+    !transientMood &&
+    !expanded &&
+    !hovered &&
+    !dragging &&
+    !pageHidden &&
+    !powerSaving
+  if (!canRoam && (roam.x !== 0 || roam.facing !== null))
+    setRoam({ x: 0, facing: null })
+  useEffect(() => {
+    if (!canRoam) return
+    const timer = window.setInterval(() => {
+      const next = Math.round((Math.random() * 2 - 1) * 18)
+      setRoam((prev) =>
+        prev.x === next ? prev : { x: next, facing: next > prev.x ? 1 : -1 }
+      )
+    }, 6500)
+    return () => window.clearInterval(timer)
+  }, [canRoam])
 
   const mascotPx = PET_SIZE_PX[prefs.size]
   // Platforms without native window regions keep their compact window.
@@ -238,14 +310,30 @@ export function PetOverlayApp() {
         : Math.max(mascotPx + 40, bubbleText || pendingApprovals ? 236 : 0)
   const height =
     usesPetCanvas || expanded ? 416 : contextMenu ? 356 : mascotPx + 76
+  const revealedRef = useRef(false)
   const placeCanvas = useEffectEvent(async () => {
-    const side = await placePetCanvas(mascotPx, prefs.dockSide)
+    const side = await placePetCanvas(
+      mascotPx,
+      prefs.dockSide,
+      false,
+      prefs.dockMode === "free"
+    )
     updatePrefs((prev) =>
       prev.dockSide === side ? prev : { ...prev, dockSide: side }
     )
   })
   useEffect(() => {
-    if (!usesPetCanvas) return
+    if (!usesPetCanvas) {
+      if (isDesktopOverlay() && !revealedRef.current) {
+        revealedRef.current = true
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            void notifyOverlayReady()
+          })
+        })
+      }
+      return
+    }
     const frame = requestAnimationFrame(() => void placeCanvas())
     // Re-arm because the query refers to the previous monitor's pixel ratio.
     let density = matchMedia(`(resolution: ${devicePixelRatio}dppx)`)
@@ -259,7 +347,7 @@ export function PetOverlayApp() {
       cancelAnimationFrame(frame)
       density.removeEventListener("change", changed)
     }
-  }, [mascotPx])
+  }, [mascotPx, prefs.dockMode])
   useEffect(() => {
     if (!usesPetCanvas && isDesktopOverlay())
       void resizeOverlayWindow(width, height, prefs.dockSide)
@@ -570,9 +658,11 @@ export function PetOverlayApp() {
   }
   const peeking =
     prefs.edgePeek &&
+    prefs.dockMode === "edge" &&
     !contextMenu &&
     !expanded &&
     !hovered &&
+    !dragging &&
     !bubbleText &&
     !hasAlert &&
     !pendingApprovals
@@ -582,6 +672,10 @@ export function PetOverlayApp() {
       mood={currentMood}
       size={prefs.size}
       dockSide={prefs.dockSide}
+      freeMove={prefs.dockMode === "free"}
+      opacity={prefs.opacity}
+      roamX={roam.x}
+      roamFacing={roam.facing}
       peeking={peeking}
       muteSounds={prefs.muteSounds || quiet}
       bubbleText={expanded ? null : (approvalText ?? bubbleText)}
@@ -596,6 +690,7 @@ export function PetOverlayApp() {
       }}
       onDockChange={handleDockChange}
       onHoverChange={setHovered}
+      onDragStateChange={setDragging}
     />
   )
 
@@ -629,6 +724,7 @@ export function PetOverlayApp() {
       data-canvas={usesPetCanvas || undefined}
       style={{ "--mascot-size": `${mascotPx}px` } as CSSProperties}
       data-paused={pageHidden ? "true" : undefined}
+      data-power-save={powerSaving ? "true" : undefined}
     >
       <div className="pet-seat">{avatarNode}</div>
       {panelNode}
@@ -653,6 +749,41 @@ export function PetOverlayApp() {
           onSizeChange={(size: PetSize) =>
             updatePrefs((prev) => ({ ...prev, size }))
           }
+          onDockModeChange={(dockMode: DockMode) =>
+            updatePrefs((prev) => ({ ...prev, dockMode }))
+          }
+          onPowerSaveChange={(powerSave: PowerSaveMode) =>
+            updatePrefs((prev) => ({ ...prev, powerSave }))
+          }
+          onOpacityChange={(opacity: number) =>
+            updatePrefs((prev) => ({ ...prev, opacity }))
+          }
+          onToggleRoam={() =>
+            updatePrefs((prev) => ({
+              ...prev,
+              roamEnabled: !prev.roamEnabled,
+            }))
+          }
+          onTogglePinMood={(mood: PetMood) =>
+            updatePrefs((prev) => {
+              const exists = prev.pinnedMoods.includes(mood)
+              return {
+                ...prev,
+                pinnedMoods: exists
+                  ? prev.pinnedMoods.filter((m) => m !== mood)
+                  : [...prev.pinnedMoods, mood],
+              }
+            })
+          }
+          onResetPosition={() => {
+            void resetPetCanvasPosition(mascotPx).then((side) => {
+              updatePrefs((prev) => ({
+                ...prev,
+                dockMode: "edge",
+                dockSide: side,
+              }))
+            })
+          }}
           onToggleEdgePeek={() =>
             updatePrefs((prev) => ({ ...prev, edgePeek: !prev.edgePeek }))
           }

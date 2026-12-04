@@ -13,6 +13,7 @@ import {
 import type {
   PetOverlayActionInput,
   PetOverlayPerfSnapshot,
+  PetOverlayPowerState,
 } from "@/contracts/desktop.generated"
 import type { CopyMode, DockSide, SessionSource } from "./pet-state"
 
@@ -115,6 +116,16 @@ export async function setOverlayAvoidFullscreen(
   await invoke("pet_overlay_set_avoid_fullscreen", { input: { enabled } })
 }
 
+export async function notifyOverlayReady(): Promise<void> {
+  if (!isTauri()) return
+  await invoke("pet_overlay_ready")
+}
+
+export async function fetchOverlayPowerState(): Promise<PetOverlayPowerState> {
+  if (!isTauri()) return { onAc: true, known: false }
+  return await invoke<PetOverlayPowerState>("pet_overlay_get_power_state")
+}
+
 export async function openPendingApprovals() {
   if (!isTauri()) return
   await showMainWindow()
@@ -128,7 +139,12 @@ const clamp = (value: number, min: number, max: number) =>
 
 // The foot is a screen point in physical pixels. Only the final CSS offsets
 // are logical. In particular, a secondary monitor may have a negative origin.
-export function placePetCanvas(mascot: number, dock: DockSide, snap = false) {
+export function placePetCanvas(
+  mascot: number,
+  dock: DockSide,
+  snap = false,
+  freeMove = false
+) {
   let side = dock
   resizeQueue = resizeQueue
     .then(async () => {
@@ -166,8 +182,10 @@ export function placePetCanvas(mascot: number, dock: DockSide, snap = false) {
       const footY = clamp(y, top + (mascot + 12) * dpi, bottom - 12 * dpi)
       side = footX < (left + right) / 2 ? "left" : "right"
       let center = footX
-      if (snap && footX - inset - left <= 44 * dpi) center = left + inset
-      if (snap && right - footX - inset <= 44 * dpi) center = right - inset
+      if (!freeMove && snap && footX - inset - left <= 44 * dpi)
+        center = left + inset
+      if (!freeMove && snap && right - footX - inset <= 44 * dpi)
+        center = right - inset
       const wx = Math.round(
         clamp(
           center - (side === "left" ? inset : width - inset),
@@ -195,6 +213,36 @@ export function placePetCanvas(mascot: number, dock: DockSide, snap = false) {
   return resizeQueue.then(() => side)
 }
 
+export function resetPetCanvasPosition(mascot: number) {
+  if (!isTauri()) return Promise.resolve("right" as DockSide)
+  resizeQueue = resizeQueue
+    .then(async () => {
+      const monitor = await currentMonitor()
+      if (!monitor) return
+      const win = getCurrentWindow()
+      const dpi = monitor.scaleFactor
+      const work = monitor.workArea
+      const width = Math.min(Math.ceil((388 + mascot) * dpi), work.size.width)
+      const height = Math.min(Math.ceil(416 * dpi), work.size.height)
+      const wx = Math.round(
+        work.position.x + work.size.width - width - 16 * dpi
+      )
+      const wy = Math.round(
+        work.position.y + work.size.height - height - 24 * dpi
+      )
+      const root = document.documentElement
+      const inset = (12 + mascot / 2) * dpi
+      root.style.setProperty("--seat-x", `${(width - inset) / dpi}px`)
+      root.style.setProperty("--seat-y", `${(height - 12 * dpi) / dpi}px`)
+      root.removeAttribute("data-bubble-below")
+      await win.setSize(new PhysicalSize(width, height))
+      await win.setPosition(new PhysicalPosition(wx, wy))
+      window.dispatchEvent(new Event("pet-window-placed"))
+    })
+    .catch((error) => console.warn("重置桌宠位置失败", error))
+  return resizeQueue.then(() => "right" as DockSide)
+}
+
 // Pointer capture supplies a real end-of-drag event. Windows' startDragging()
 // returns after posting WM_NCLBUTTONDOWN, before the native move loop ends.
 let activeCanvasDrag: symbol | null = null
@@ -204,6 +252,7 @@ export function beginCanvasDrag(grabX: number, grabY: number) {
   const win = getCurrentWindow()
   let pending = false
   let writing: Promise<void> | null = null
+  let rafId = 0
   let lastX = NaN
   let lastY = NaN
   async function flush() {
@@ -215,7 +264,11 @@ export function beginCanvasDrag(grabX: number, grabY: number) {
       ])
       const x = Math.round(cursor.x - grabX * scale)
       const y = Math.round(cursor.y - grabY * scale)
-      if (x !== lastX || y !== lastY) {
+      if (
+        Number.isNaN(lastX) ||
+        Math.abs(x - lastX) >= 1 ||
+        Math.abs(y - lastY) >= 1
+      ) {
         await win.setPosition(new PhysicalPosition(x, y))
         lastX = x
         lastY = y
@@ -225,13 +278,29 @@ export function beginCanvasDrag(grabX: number, grabY: number) {
   return {
     move() {
       pending = true
-      writing ??= flush()
-        .catch((error) => console.warn("无法移动桌宠", error))
-        .finally(() => {
-          writing = null
-        })
+      if (rafId || writing) return
+      rafId = requestAnimationFrame(() => {
+        rafId = 0
+        if (!pending) return
+        writing ??= flush()
+          .catch((error) => console.warn("无法移动桌宠", error))
+          .finally(() => {
+            writing = null
+          })
+      })
     },
     async finish() {
+      if (rafId) {
+        cancelAnimationFrame(rafId)
+        rafId = 0
+      }
+      if (pending && !writing) {
+        writing = flush()
+          .catch((error) => console.warn("无法移动桌宠", error))
+          .finally(() => {
+            writing = null
+          })
+      }
       await writing
       if (activeCanvasDrag === id) activeCanvasDrag = null
     },
