@@ -415,6 +415,8 @@ export const pluginOperations = {
           running: s("实际运行制品"),
           candidate: s("候选制品"),
           update: { type: "boolean" },
+          compatible: { type: "boolean" },
+          incompatibleReason: s("不兼容原因"),
           state: id,
         })
       ),

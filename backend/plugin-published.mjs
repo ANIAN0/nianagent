@@ -1,10 +1,52 @@
 import { mkdir, readFile, rm } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { createHash } from "node:crypto"
+import { fileURLToPath } from "node:url"
 import { check, identifier, samePath, safeError } from "./plugin-primitives.mjs"
 import { replaceJson } from "./atomic-file.mjs"
 import { fetchPinnedPlugin } from "./plugin-artifacts.mjs"
 import { readPluginBuild } from "./plugin-builds.mjs"
+
+const moduleDir = dirname(fileURLToPath(import.meta.url))
+let cachedHostVersion
+async function currentHostVersion() {
+  if (cachedHostVersion !== undefined) return cachedHostVersion
+  for (const candidate of [
+    resolve(moduleDir, "../package.json"),
+    resolve(moduleDir, "package.json"),
+  ]) {
+    try {
+      const metadata = JSON.parse(await readFile(candidate, "utf8"))
+      if (
+        typeof metadata?.version === "string" &&
+        /^\d+\.\d+\.\d+/.test(metadata.version)
+      ) {
+        cachedHostVersion = metadata.version
+        return cachedHostVersion
+      }
+    } catch {
+      // 继续尝试下一个候选路径。
+    }
+  }
+  cachedHostVersion = "0.0.0"
+  return cachedHostVersion
+}
+
+function parseSemver(version) {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version || "").trim())
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null
+}
+
+function satisfiesMinVersion(actual, minimum) {
+  if (!minimum) return true
+  const current = parseSemver(actual)
+  const required = parseSemver(minimum)
+  if (!current || !required) return false
+  for (let i = 0; i < 3; i++) {
+    if (current[i] !== required[i]) return current[i] > required[i]
+  }
+  return true
+}
 
 const repository = "ANIAN0/nianagent-plugins"
 const origin = "https://github.com/" + repository
@@ -205,6 +247,17 @@ export class PublishedPlugins {
       const candidate = Object.values(pins).map((pin) => pin.buildId)
       const primaryPin = pins.plugin || pins.backend
       const meta = catalogMeta[id]
+      const hostVersion = await currentHostVersion()
+      const requiredVersions = Object.values(pins)
+        .map((pin) => pin.minHostVersion)
+        .filter((value) => typeof value === "string" && value.trim())
+      const unsatisfiedVersion = requiredVersions.find(
+        (minimum) => !satisfiesMinVersion(hostVersion, minimum)
+      )
+      const compatible = !unsatisfiedVersion
+      const incompatibleReason = unsatisfiedVersion
+        ? `需要 Moon ${unsatisfiedVersion} 及以上版本（当前 ${hostVersion}）`
+        : ""
       const displayName = firstText(
         primaryPin?.name,
         entry?.manifest?.name,
@@ -234,12 +287,15 @@ export class PublishedPlugins {
           update: Object.keys(pins).some(
             (kind) => pins[kind].buildId !== installed[kind]
           ),
+          compatible,
+          incompatibleReason,
           state: snapshot([
             pins,
             installed,
             entry?.generation,
             entry?.webGeneration,
             dependencies,
+            compatible,
           ]),
         },
       })
@@ -402,10 +458,27 @@ export class PublishedPlugins {
         const item = byId.get(id)
         check(item?.view.state === state, "插件状态已变化，请刷新后选择。")
         check(
+          item.view.compatible,
+          item.view.incompatibleReason || "当前 Moon 版本不兼容该插件。"
+        )
+        check(
           item.dependencies.every(
             (dep) => !byId.get(dep)?.view.update || requested.has(dep)
           ),
           "请选择需要更新的共享服务。"
+        )
+      }
+      if (requested.has("moon-workbench")) {
+        const missingDependents = catalog.items.filter(
+          (item) =>
+            item.dependencies.includes("moon-workbench") &&
+            item.view.installed.trim() &&
+            item.view.update &&
+            !requested.has(item.id)
+        )
+        check(
+          missingDependents.length === 0,
+          `更新共享工作台服务需同时更新已安装的关联页面：${missingDependents.map((item) => item.view.name).join("、")}。`
         )
       }
       const results = []

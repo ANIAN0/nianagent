@@ -2611,6 +2611,10 @@ export type RpcResults = {
       candidate: string
       /**  */
       update: boolean
+      /**  */
+      compatible: boolean
+      /** 不兼容原因 */
+      incompatibleReason: string
       /** 受信清单声明的稳定标识 */
       state: string
     }[]

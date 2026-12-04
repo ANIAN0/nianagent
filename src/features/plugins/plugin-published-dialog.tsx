@@ -74,15 +74,34 @@ export function PublishedPluginDialog({
     for (const item of items) {
       if (!next.has(item.id)) continue
       for (const dep of item.dependencies) {
-        if (items.some((candidate) => candidate.id === dep && candidate.update))
+        if (
+          items.some(
+            (candidate) =>
+              candidate.id === dep && candidate.update && candidate.compatible
+          )
+        )
           next.add(dep)
+      }
+    }
+    if (next.has("moon-workbench")) {
+      for (const item of items) {
+        if (
+          item.dependencies.includes("moon-workbench") &&
+          item.installed.trim() &&
+          item.update &&
+          item.compatible
+        )
+          next.add(item.id)
       }
     }
     return next
   }, [items, selection])
 
   const actionable = useMemo(
-    () => items.filter((item) => item.update && item.id !== "moon-workbench"),
+    () =>
+      items.filter(
+        (item) => item.update && item.compatible && item.id !== "moon-workbench"
+      ),
     [items]
   )
 
@@ -277,7 +296,14 @@ export function PublishedPluginDialog({
                 const isAutoDependency =
                   isSelected && !selection.includes(item.id)
                 const isInstalled = Boolean(item.installed.trim())
-                const statusBadge = !item.update ? (
+                const statusBadge = !item.compatible ? (
+                  <Badge
+                    variant="destructive"
+                    className="h-5 px-1.5 text-xs font-normal"
+                  >
+                    需升级 Moon
+                  </Badge>
+                ) : !item.update ? (
                   <Badge
                     variant="secondary"
                     className="h-5 px-1.5 text-xs font-normal"
@@ -307,7 +333,12 @@ export function PublishedPluginDialog({
                     <Checkbox
                       className="mt-0.5"
                       checked={isSelected}
-                      disabled={busy || !item.update || isAutoDependency}
+                      disabled={
+                        busy ||
+                        !item.update ||
+                        !item.compatible ||
+                        isAutoDependency
+                      }
                       onCheckedChange={(checked) =>
                         setSelection(
                           checked === true
@@ -329,13 +360,20 @@ export function PublishedPluginDialog({
                         {statusBadge}
                         {isAutoDependency && (
                           <span className="text-xs text-muted-foreground">
-                            随工作台自动安装
+                            {item.id === "moon-workbench"
+                              ? "随工作台自动安装"
+                              : "随共享服务同步更新"}
                           </span>
                         )}
                       </div>
                       {item.description && (
                         <p className="mt-0.5 text-xs text-muted-foreground">
                           {item.description}
+                        </p>
+                      )}
+                      {!item.compatible && item.incompatibleReason && (
+                        <p className="mt-0.5 text-xs text-destructive">
+                          {item.incompatibleReason}
                         </p>
                       )}
                     </div>
