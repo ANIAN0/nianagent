@@ -746,6 +746,7 @@
   "src/features/schedules/schedule-editor.tsx": "编辑定时任务的工作区、模型、权限和排期，展示宿主预览。",
   "src/features/schedules/schedule-page.tsx": "提供定时任务管理入口、任务列表、运行记录及对应会话链接。",
   "src/features/session/session-service.ts": "封装会话工具、指令范围等配置读取和应用服务。",
+  "src/features/settings/project-conventions-settings.tsx": "按能力分组展示核心服务、授权范围与插件实现的职责。",
   "src/features/settings/architecture-settings.tsx": "展示 Pi 核心、内置插件与外置工作台的代码目录和运行边界。",
   "src/features/settings/archived-conversations-settings.tsx": "在设置中展示、筛选和恢复已归档会话。",
   "src/features/settings/design-guidelines-data.ts": "定义应用开发规范页的原则分组、词条数据与提示词内容。",

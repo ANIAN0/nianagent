@@ -18,6 +18,7 @@ export type SettingsSection =
   | "storage"
   | "guidelines"
   | "architecture"
+  | "conventions"
   | "updates"
 const groups = [
   {
@@ -38,6 +39,7 @@ const groups = [
       { id: "storage", label: "数据与存储" },
       { id: "guidelines", label: "应用开发规范" },
       { id: "architecture", label: "应用解耦设计" },
+      { id: "conventions", label: "项目约定" },
       { id: "updates", label: "关于与更新" },
     ],
   },

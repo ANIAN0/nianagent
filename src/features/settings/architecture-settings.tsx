@@ -15,15 +15,17 @@ const groups = [
     title: "内置插件",
     root: "backend/plugins/",
     files: [
-      ["file-workbench/", "会话内的文件工作栏"],
+      ["logs/", "宿主诊断日志"],
       ["mcp-service/", "对外共享工具"],
-      ["notes-workbench/", "笔记工具契约与转发插件"],
-      ["skill-workbench/", "Skill 工具契约与转发插件"],
+      ["remote-access/", "已授权的远程访问"],
+      ["resource-monitor/", "桌面浮窗与资源监控"],
+      ["screen-pin/", "截图贴图"],
+      ["selection-translate/", "划词翻译"],
     ],
   },
   {
-    title: "外置插件",
-    root: "apps/workbench/",
+    title: "共享工作台",
+    root: "nianagent-plugins/apps/workbench/",
     files: [
       ["src/app/notes/", "Next.js 笔记入口"],
       ["src/app/skills/", "Next.js Skill 入口"],
