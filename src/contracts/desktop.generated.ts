@@ -288,8 +288,12 @@ export type PetRegionRect = {
   right: number
   bottom: number
 }
-export type PetOverlayRegionInput = { rectangles: PetRegionRect[] }
+export type PetOverlayRegionInput = {
+  rectangles: PetRegionRect[]
+  full: boolean | null
+}
 export type PetOverlayAvoidFullscreenInput = { enabled: boolean }
+export type PetOverlayPowerState = { onAc: boolean; known: boolean }
 export type DesktopRequests = {
   file_editors: undefined
   file_choose_editor: undefined
@@ -326,6 +330,8 @@ export type DesktopRequests = {
   pet_overlay_close: undefined
   pet_overlay_set_region: PetOverlayRegionInput
   pet_overlay_set_avoid_fullscreen: PetOverlayAvoidFullscreenInput
+  pet_overlay_ready: undefined
+  pet_overlay_get_power_state: undefined
 }
 export type DesktopResults = {
   file_editors: InstalledEditors
@@ -363,6 +369,8 @@ export type DesktopResults = {
   pet_overlay_close: null
   pet_overlay_set_region: null
   pet_overlay_set_avoid_fullscreen: null
+  pet_overlay_ready: null
+  pet_overlay_get_power_state: PetOverlayPowerState
 }
 export type DesktopCommand = keyof DesktopRequests
 export const desktopCommandMetadata = {
@@ -655,6 +663,24 @@ export const desktopCommandMetadata = {
     input: "PetOverlayAvoidFullscreenInput",
     result: null,
     effect: "仅桌面浮窗调用，启用后检测到其他应用全屏时自动暂时隐藏浮窗。",
+    source: "src-tauri/src/pet_overlay.rs",
+  },
+  pet_overlay_ready: {
+    module: "桌面浮窗",
+    title: "通知宿主浮窗首帧已就绪",
+    input: null,
+    result: null,
+    effect:
+      "仅桌面浮窗调用，前端完成首次定位与绘制后通知宿主无焦点显示窗口，避免黑底闪屏。",
+    source: "src-tauri/src/pet_overlay.rs",
+  },
+  pet_overlay_get_power_state: {
+    module: "桌面浮窗",
+    title: "获取系统电源供电状态",
+    input: null,
+    result: "PetOverlayPowerState",
+    effect:
+      "仅桌面浮窗调用，返回当前是否接通交流电源及状态是否可信，用于省电模式调度。",
     source: "src-tauri/src/pet_overlay.rs",
   },
 } as const
@@ -1120,11 +1146,16 @@ export const desktopSchemaMetadata = {
     type: "object",
     properties: {
       rectangles: { type: "array", items: { $ref: "PetRegionRect" } },
+      full: { nullable: { type: "boolean" } },
     },
   },
   PetOverlayAvoidFullscreenInput: {
     type: "object",
     properties: { enabled: { type: "boolean" } },
+  },
+  PetOverlayPowerState: {
+    type: "object",
+    properties: { onAc: { type: "boolean" }, known: { type: "boolean" } },
   },
 } as const
 export type DesktopEvents = {

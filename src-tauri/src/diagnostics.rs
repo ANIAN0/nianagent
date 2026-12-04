@@ -188,6 +188,29 @@ pub fn log_step(
     }
 }
 
+pub fn log_overlay_perf(snapshot: &crate::desktop_contract_generated::PetOverlayPerfSnapshot) {
+    // The full tree contributes to the totals. Bound the detail to fit one journal record.
+    let processes: Vec<_> = snapshot
+        .processes
+        .iter()
+        .take(16)
+        .map(|p| {
+            json!({
+                "pid": p.pid, "name": p.name.chars().take(64).collect::<String>(),
+                "workingSetBytes": p.memory_bytes, "cpuTenths": p.cpu_tenths
+            })
+        })
+        .collect();
+    let line = json!({
+        "schemaVersion": 1, "timestamp": now(), "process": format!("moon-rust-{}", std::process::id()),
+        "module": "desktop", "event": "resourceMonitor.sample", "level": "info",
+        "traceId": "", "operationId": "", "outcome": "committed", "error": null,
+        "totalWorkingSetBytes": snapshot.total_memory_bytes, "totalCpuTenths": snapshot.total_cpu_tenths,
+        "processCount": snapshot.process_count, "processes": processes
+    });
+    log::info!(target: "moon::terminal", "{line}");
+}
+
 pub fn plugin(directory: PathBuf) -> tauri::plugin::TauriPlugin<tauri::Wry> {
     let journal = Mutex::new(Journal::new(&directory));
     tauri_plugin_log::Builder::default()

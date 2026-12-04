@@ -99,7 +99,9 @@ pub fn run() -> Result<(), String> {
             pet_overlay::pet_overlay_show_main,
             pet_overlay::pet_overlay_close,
             pet_overlay::pet_overlay_set_region,
-            pet_overlay::pet_overlay_set_avoid_fullscreen
+            pet_overlay::pet_overlay_set_avoid_fullscreen,
+            pet_overlay::pet_overlay_ready,
+            pet_overlay::pet_overlay_get_power_state
         ]);
     let app = builder
         .plugin(tauri_plugin_dialog::init())
@@ -124,6 +126,8 @@ pub fn run() -> Result<(), String> {
                     | "pet_overlay_close"
                     | "pet_overlay_set_region"
                     | "pet_overlay_set_avoid_fullscreen"
+                    | "pet_overlay_ready"
+                    | "pet_overlay_get_power_state"
             );
             let allowed = (label == "main" && !overlay_command && (backend_ready || boot_command))
                 || (label == pet_overlay::OVERLAY_LABEL && overlay_command && backend_ready);

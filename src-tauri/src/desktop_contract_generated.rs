@@ -600,10 +600,18 @@ pub struct PetRegionRect {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PetOverlayRegionInput {
     pub rectangles: Vec<PetRegionRect>,
+    pub full: Option<bool>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PetOverlayAvoidFullscreenInput {
     pub enabled: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PetOverlayPowerState {
+    pub on_ac: bool,
+    pub known: bool,
 }

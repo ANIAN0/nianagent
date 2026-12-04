@@ -306,9 +306,16 @@ export const desktopSchemas = {
     sessionId: nullable(str),
   }),
   PetRegionRect: object({ left: num, top: num, right: num, bottom: num }),
-  PetOverlayRegionInput: object({ rectangles: array(ref("PetRegionRect")) }),
+  PetOverlayRegionInput: object({
+    rectangles: array(ref("PetRegionRect")),
+    full: nullable(bool),
+  }),
   PetOverlayAvoidFullscreenInput: object({
     enabled: bool,
+  }),
+  PetOverlayPowerState: object({
+    onAc: bool,
+    known: bool,
   }),
 }
 const command = (module, title, input, result, effect) => ({
@@ -595,6 +602,26 @@ export const desktopCommands = {
       "PetOverlayAvoidFullscreenInput",
       null,
       "仅桌面浮窗调用，启用后检测到其他应用全屏时自动暂时隐藏浮窗。"
+    ),
+    source: "src-tauri/src/pet_overlay.rs",
+  },
+  pet_overlay_ready: {
+    ...command(
+      "桌面浮窗",
+      "通知宿主浮窗首帧已就绪",
+      null,
+      null,
+      "仅桌面浮窗调用，前端完成首次定位与绘制后通知宿主无焦点显示窗口，避免黑底闪屏。"
+    ),
+    source: "src-tauri/src/pet_overlay.rs",
+  },
+  pet_overlay_get_power_state: {
+    ...command(
+      "桌面浮窗",
+      "获取系统电源供电状态",
+      null,
+      "PetOverlayPowerState",
+      "仅桌面浮窗调用，返回当前是否接通交流电源及状态是否可信，用于省电模式调度。"
     ),
     source: "src-tauri/src/pet_overlay.rs",
   },
