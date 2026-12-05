@@ -11,6 +11,8 @@ mod native_files;
 mod pet_overlay;
 mod profile;
 #[cfg(windows)]
+mod screen_pin;
+#[cfg(windows)]
 mod selection_translate;
 mod storage;
 #[cfg(windows)]

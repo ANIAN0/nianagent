@@ -362,8 +362,57 @@ impl ModelBackend {
             std::thread::spawn(move || {
                 #[cfg(windows)]
                 let translation = crate::selection_translate::Controller::new();
+                #[cfg(windows)]
+                let screen_pin = {
+                    let trigger_input = host_input.clone();
+                    crate::screen_pin::Controller::new(move |action| {
+                        let _ = write_message(
+                            &trigger_input,
+                            &json!({
+                                "operation": "$screenPinHotkey",
+                                "action": action,
+                            }),
+                        );
+                    })
+                };
                 for line in BufReader::new(output).lines().map_while(Result::ok) {
                     if let Ok(value) = serde_json::from_str::<Value>(&line) {
+                        if value["operation"] == "$screenPinHotkeys" {
+                            let id = value["id"].clone();
+                            #[cfg(windows)]
+                            {
+                                let reply_input = host_input.clone();
+                                screen_pin.configure(
+                                    value["enabled"].as_bool() == Some(true),
+                                    move |result| {
+                                        let _ = write_message(
+                                            &reply_input,
+                                            &json!({
+                                                "operation": "$screenPinHotkeysReply",
+                                                "id": id,
+                                                "error": result.err(),
+                                            }),
+                                        );
+                                    },
+                                );
+                            }
+                            #[cfg(not(windows))]
+                            {
+                                let _ = write_message(
+                                    &host_input,
+                                    &json!({
+                                        "operation": "$screenPinHotkeysReply",
+                                        "id": id,
+                                        "error": if value["enabled"].as_bool() == Some(true) {
+                                            Some("截图贴图需要 Windows 桌面。")
+                                        } else {
+                                            None
+                                        },
+                                    }),
+                                );
+                            }
+                            continue;
+                        }
                         if value["operation"] == "$selectionTranslate" {
                             let id = value["id"].clone();
                             #[cfg(windows)]

@@ -5,6 +5,8 @@ import { createPluginStorage } from "./plugin-storage.mjs"
 
 const grants = {
   setTranslationEnabled: ["selection-translate"],
+  setScreenPinHotkeysEnabled: ["screen-pin"],
+  onScreenPinHotkey: ["screen-pin"],
   setOverlayEnabled: ["resource-monitor"],
   onOverlayAction: ["resource-monitor"],
   agentActivitySummary: ["resource-monitor"],

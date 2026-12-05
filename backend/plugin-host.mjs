@@ -3,6 +3,10 @@ import { createProcessApplication } from "./plugin-app-process.mjs"
 import { bounded } from "./plugin-scope.mjs"
 import { createProjectRegistry } from "./project-registry.mjs"
 import { setTranslationEnabled } from "./native-translation.mjs"
+import {
+  setScreenPinHotkeysEnabled,
+  onScreenPinHotkey,
+} from "./native-screen-pin.mjs"
 import { setOverlayEnabled, onOverlayAction } from "./native-overlay.mjs"
 import { loadPiSdk } from "./pi-sdk.mjs"
 import { watch } from "node:fs"
@@ -1976,6 +1980,8 @@ export class PluginHost {
           }
           entry.runtime = createPluginRuntime(entry, common, {
             setTranslationEnabled,
+            setScreenPinHotkeysEnabled,
+            onScreenPinHotkey,
             setOverlayEnabled,
             onOverlayAction,
             agentActivitySummary: this.ports.agentActivitySummary,

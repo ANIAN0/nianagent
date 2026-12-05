@@ -44,8 +44,10 @@ public sealed partial class MoonScreenPin : NativeWindow
     PinSession state = new PinSession();
     Editor editor;
     bool stopping;
+    int idleTicks;
     readonly Timer delay = new Timer();
     readonly Timer viewSave = new Timer { Interval = 250 };
+    readonly Timer idleCheck = new Timer { Interval = 3000 };
     void SaveViewSoon()
     {
         viewSave.Stop();
@@ -56,10 +58,25 @@ public sealed partial class MoonScreenPin : NativeWindow
         MessageBox.Show(ex.Message, "Moon · 截图贴图", MessageBoxButtons.OK, MessageBoxIcon.Warning,
                         MessageBoxDefaultButton.Button1, MessageBoxOptions.DefaultDesktopOnly);
     }
+    [STAThread]
+    public static void Main(string[] args)
+    {
+        try
+        {
+            Run();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("START_FAILED " + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(ex.Message)));
+            Console.Out.Flush();
+            Environment.Exit(1);
+        }
+    }
     public static void Run()
     {
         if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero)
             throw new InvalidOperationException("无法启用逐显示器 DPI 感知。");
+        bool hostHotkeys = Environment.GetEnvironmentVariable("MOON_SCREEN_PIN_HOST_HOTKEYS") == "1";
         var app = new MoonScreenPin();
         app.CreateHandle(new CreateParams { Parent = new IntPtr(-3) });
         var handle = app.Handle;
@@ -67,30 +84,82 @@ public sealed partial class MoonScreenPin : NativeWindow
         uint[] mods = { 0, 0, 4, 3 };
         try
         {
-            for (int i = 0; i < names.Length; i++)
-                if (!RegisterHotKey(handle, i + 1, 0x4000u | mods[i], (uint)(i == 0 ? Keys.F1 : Keys.F3)))
-                {
-                    Console.WriteLine(Marshal.GetLastWin32Error() == 1409 ? "HOTKEY_BUSY " + names[i]
-                                                                          : "HOTKEY_FAILED");
-                    return;
-                }
+            if (!hostHotkeys)
+            {
+                for (int i = 0; i < names.Length; i++)
+                    if (!RegisterHotKey(handle, i + 1, 0x4000u | mods[i], (uint)(i == 0 ? Keys.F1 : Keys.F3)))
+                    {
+                        Console.WriteLine(Marshal.GetLastWin32Error() == 1409 ? "HOTKEY_BUSY " + names[i]
+                                                                              : "HOTKEY_FAILED");
+                        Console.Out.Flush();
+                        return;
+                    }
+            }
             var watcher = new System.Threading.Thread(delegate() {
-                var stream = Console.OpenStandardInput();
-                while (stream.ReadByte() != -1)
+                if (hostHotkeys)
                 {
+                    string line;
+                    while ((line = Console.In.ReadLine()) != null)
+                    {
+                        if (line.StartsWith("ACTION "))
+                        {
+                            int action;
+                            if (int.TryParse(line.Substring(7).Trim(), out action) && action >= 1 && action <= 4)
+                                PostMessage(handle, 0x8002, new IntPtr(action), IntPtr.Zero);
+                        }
+                    }
+                }
+                else
+                {
+                    var stream = Console.OpenStandardInput();
+                    while (stream.ReadByte() != -1)
+                    {
+                    }
                 }
                 PostMessage(handle, 0x8001, IntPtr.Zero, IntPtr.Zero);
             });
             watcher.IsBackground = true;
             watcher.Start();
             app.viewSave.Tick += delegate { Safe(app.Save); };
+            if (hostHotkeys)
+            {
+                app.idleCheck.Tick += delegate {
+                    bool hasVisibleForm = false;
+                    foreach (Form form in Application.OpenForms)
+                    {
+                        if (form != null && !form.IsDisposed && form.Visible)
+                        {
+                            hasVisibleForm = true;
+                            break;
+                        }
+                    }
+                    bool busy = app.editor != null || app.delay.Enabled ||
+                                app.windows.Values.Any(p => p.Visible) || hasVisibleForm;
+                    if (busy)
+                    {
+                        app.idleTicks = 0;
+                        return;
+                    }
+                    app.idleTicks++;
+                    if (app.idleTicks >= 5)
+                    {
+                        if (app.viewSave.Enabled) Safe(app.Save);
+                        app.stopping = true;
+                        Application.ExitThread();
+                    }
+                };
+                app.idleCheck.Start();
+            }
             app.LoadSession();
             Console.WriteLine("READY");
+            Console.Out.Flush();
             app.ApplyGroup();
             Application.Run();
         }
         finally
         {
+            app.idleCheck.Stop();
+            app.idleCheck.Dispose();
             if (app.viewSave.Enabled) Safe(app.Save);
             app.viewSave.Dispose();
             app.stopping = true;
@@ -99,8 +168,11 @@ public sealed partial class MoonScreenPin : NativeWindow
                 app.editor.Close();
             foreach (var pin in app.windows.Values.ToArray())
                 pin.Close();
-            for (int i = 1; i <= 4; i++)
-                UnregisterHotKey(handle, i);
+            if (!hostHotkeys)
+            {
+                for (int i = 1; i <= 4; i++)
+                    UnregisterHotKey(handle, i);
+            }
             app.DestroyHandle();
         }
     }
@@ -114,8 +186,9 @@ public sealed partial class MoonScreenPin : NativeWindow
                 stopping = true;
                 Application.ExitThread();
             }
-            if (m.Msg == 0x0312 && editor == null && !stopping)
+            if ((m.Msg == 0x0312 || m.Msg == 0x8002) && editor == null && !stopping)
             {
+                idleTicks = 0;
                 switch (m.WParam.ToInt32())
                 {
                 case 1:
