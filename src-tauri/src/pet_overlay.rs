@@ -164,6 +164,7 @@ pub struct OverlayRuntime {
     last_perf_log: Mutex<Option<Instant>>,
     avoid_fullscreen: AtomicBool,
     visibility_events: Mutex<Option<Sender<OverlayEvent>>>,
+    owner_generation: Mutex<u64>,
 }
 
 impl OverlayRuntime {
@@ -175,6 +176,7 @@ impl OverlayRuntime {
             last_perf_log: Mutex::new(None),
             avoid_fullscreen: AtomicBool::new(true),
             visibility_events: Mutex::new(None),
+            owner_generation: Mutex::new(0),
         }
     }
 
@@ -189,12 +191,34 @@ impl OverlayRuntime {
         }
     }
 
+    fn teardown_watcher(&self) {
+        if let Some(sender) = self
+            .visibility_events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            let _ = sender.send(OverlayEvent::Destroyed);
+        }
+        self.samples
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        *self
+            .last_perf_log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
     fn watch_fullscreen(&self, window: tauri::WebviewWindow) -> Result<(), String> {
         let (sender, events) = mpsc::channel();
         let mut current = self
             .visibility_events
             .lock()
             .unwrap_or_else(|e| e.into_inner());
+        if let Some(previous) = current.take() {
+            let _ = previous.send(OverlayEvent::Destroyed);
+        }
         let stop = sender.clone();
         window.on_window_event(move |event| {
             if matches!(event, WindowEvent::Destroyed) {
@@ -407,13 +431,51 @@ fn overlay_url(app: &AppHandle) -> WebviewUrl {
     WebviewUrl::App(PathBuf::from("overlay.html"))
 }
 
-pub fn set_enabled(app: &AppHandle, enabled: bool) -> Result<(), String> {
+pub fn set_enabled_for_generation(
+    app: &AppHandle,
+    enabled: bool,
+    generation: u64,
+) -> Result<(), String> {
+    let runtime = app
+        .try_state::<OverlayRuntime>()
+        .ok_or("桌面浮窗运行时未就绪。")?;
+    let mut owner = runtime
+        .owner_generation
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if generation < *owner {
+        return Ok(());
+    }
+    *owner = generation;
+    set_enabled_locked(app, &runtime, enabled)
+}
+
+pub fn disable_if_owner(app: &AppHandle, generation: u64) -> Result<(), String> {
+    let Some(runtime) = app.try_state::<OverlayRuntime>() else {
+        return Ok(());
+    };
+    let owner = runtime
+        .owner_generation
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if *owner != generation {
+        return Ok(());
+    }
+    set_enabled_locked(app, &runtime, false)
+}
+
+fn set_enabled_locked(
+    app: &AppHandle,
+    runtime: &OverlayRuntime,
+    enabled: bool,
+) -> Result<(), String> {
     if !enabled {
         if let Some(window) = app.get_webview_window(OVERLAY_LABEL) {
             window
                 .destroy()
                 .map_err(|error| format!("无法关闭桌面浮窗：{error}"))?;
         }
+        runtime.teardown_watcher();
         let _ = app.emit(
             "moon://pet-overlay-state",
             serde_json::json!({ "open": false }),
@@ -428,10 +490,6 @@ pub fn set_enabled(app: &AppHandle, enabled: bool) -> Result<(), String> {
         );
         return Ok(());
     }
-
-    let runtime = app
-        .try_state::<OverlayRuntime>()
-        .ok_or("桌面浮窗运行时未就绪。")?;
 
     let mut builder = WebviewWindowBuilder::new(app, OVERLAY_LABEL, overlay_url(app))
         .title("Moon 桌面浮窗")
@@ -916,4 +974,51 @@ fn is_other_app_fullscreen(self_pid: u32) -> bool {
 #[cfg(not(windows))]
 fn is_other_app_fullscreen(_self_pid: u32) -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn teardown_watcher_notifies_and_clears_cached_samples() {
+        let runtime = OverlayRuntime::new(PathBuf::from("webview-test"));
+        let (tx, rx) = mpsc::channel();
+        *runtime.visibility_events.lock().unwrap() = Some(tx);
+        runtime.samples.lock().unwrap().insert(
+            42,
+            CpuSample {
+                kernel_plus_user_100ns: 100,
+                captured_at: Instant::now(),
+            },
+        );
+        *runtime.last_perf_log.lock().unwrap() = Some(Instant::now());
+
+        runtime.teardown_watcher();
+
+        assert!(matches!(rx.try_recv(), Ok(OverlayEvent::Destroyed)));
+        assert!(runtime.visibility_events.lock().unwrap().is_none());
+        assert!(runtime.samples.lock().unwrap().is_empty());
+        assert!(runtime.last_perf_log.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn fullscreen_hysteresis_requires_confirmation_and_restores_after_delay() {
+        let mut h = FullscreenHysteresis::default();
+        let t0 = Instant::now();
+        assert!(matches!(h.step(true, t0), FullscreenDecision::None));
+        assert!(matches!(
+            h.step(true, t0 + Duration::from_millis(500)),
+            FullscreenDecision::Hide
+        ));
+        h.commit_hide();
+        assert!(matches!(
+            h.step(false, t0 + Duration::from_millis(600)),
+            FullscreenDecision::None
+        ));
+        assert!(matches!(
+            h.step(false, t0 + Duration::from_millis(1100)),
+            FullscreenDecision::Restore
+        ));
+    }
 }

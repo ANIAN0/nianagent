@@ -7,7 +7,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     time::Duration,
@@ -107,6 +107,7 @@ pub struct ModelBackend {
     directory_picker_busy: Arc<AtomicBool>,
     stopping: AtomicBool,
     terminating: AtomicBool,
+    bridge_generation: Arc<AtomicU64>,
     bridge: Mutex<Option<Bridge>>,
     script: PathBuf,
     node: PathBuf,
@@ -133,6 +134,7 @@ impl ModelBackend {
             directory_picker_busy: Arc::new(AtomicBool::new(false)),
             stopping: AtomicBool::new(false),
             terminating: AtomicBool::new(false),
+            bridge_generation: Arc::new(AtomicU64::new(0)),
             bridge: Mutex::new(None),
             script,
             node,
@@ -359,6 +361,8 @@ impl ModelBackend {
             let host_input = input.clone();
             let host_app = self.app.clone();
             let picker_busy = self.directory_picker_busy.clone();
+            let generation_counter = self.bridge_generation.clone();
+            let my_generation = generation_counter.fetch_add(1, Ordering::SeqCst) + 1;
             std::thread::spawn(move || {
                 #[cfg(windows)]
                 let translation = crate::selection_translate::Controller::new();
@@ -453,7 +457,13 @@ impl ModelBackend {
                             let result = host_app
                                 .as_ref()
                                 .ok_or_else(|| "桌面宿主未就绪。".to_owned())
-                                .and_then(|app| crate::pet_overlay::set_enabled(app, enabled));
+                                .and_then(|app| {
+                                    crate::pet_overlay::set_enabled_for_generation(
+                                        app,
+                                        enabled,
+                                        my_generation,
+                                    )
+                                });
                             let _ = write_message(
                                 &host_input,
                                 &json!({
@@ -498,6 +508,9 @@ impl ModelBackend {
                             }
                         }
                     }
+                }
+                if let Some(app) = host_app.as_ref() {
+                    let _ = crate::pet_overlay::disable_if_owner(app, my_generation);
                 }
                 let message = diagnostics.join().unwrap_or("模型诊断读取失败。");
                 if let Ok(mut map) = readers.lock() {
@@ -730,6 +743,7 @@ mod lifecycle_tests {
             directory_picker_busy: Arc::new(AtomicBool::new(false)),
             stopping: AtomicBool::new(false),
             terminating: AtomicBool::new(false),
+            bridge_generation: Arc::new(AtomicU64::new(0)),
             bridge: Mutex::new(None),
             script,
             node: "node".into(),
