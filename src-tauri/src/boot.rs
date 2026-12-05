@@ -174,26 +174,48 @@ impl BootRuntime {
             if !self.current(attempt) {
                 return Err(BootStage::Backend);
             }
-            self.change(app, attempt, |inner| {
-                inner.snapshot.stage = BootStage::Storage
-            });
-            let step_started = Instant::now();
-            let readable = backend
-                .internal("$validateStorage", json!({}), Duration::from_secs(60))
-                .is_ok_and(|value| value["readable"] == true);
-            if !readable {
-                return Err(BootStage::Storage);
-            }
-            diagnostics::log_step(
-                "boot.validate_storage",
-                attempt,
-                step_started.elapsed().as_millis(),
-                "committed",
-                "",
-                "",
-            );
-            if !self.current(attempt) {
-                return Err(BootStage::Storage);
+            // 普通桌面启动跳过全域 $validateStorage（各域在真实读取时独立报错与重试）；
+            // 仅当存在待确认的维护/迁移/更新记录时，执行严格存储校验后再允许确认成功。
+            if desktop_runtime::needs_maintenance_storage_validation(&self.paths) {
+                self.change(app, attempt, |inner| {
+                    inner.snapshot.stage = BootStage::Storage
+                });
+                let step_started = Instant::now();
+                let validation = backend
+                    .internal("$validateStorage", json!({}), Duration::from_secs(60))
+                    .map_err(|_| BootStage::Storage)?;
+                let failed_domains: Vec<&str> = validation["domains"]
+                    .as_array()
+                    .map(|domains| {
+                        domains
+                            .iter()
+                            .filter(|item| item["ok"] != true)
+                            .filter_map(|item| item["name"].as_str())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if validation["readable"] != true || !failed_domains.is_empty() {
+                    diagnostics::log_step(
+                        "boot.validate_storage",
+                        attempt,
+                        step_started.elapsed().as_millis(),
+                        "unknown",
+                        "maintenance_storage_failed",
+                        &format!("维护校验失败域：{}", failed_domains.join(",")),
+                    );
+                    return Err(BootStage::Storage);
+                }
+                diagnostics::log_step(
+                    "boot.validate_storage",
+                    attempt,
+                    step_started.elapsed().as_millis(),
+                    "committed",
+                    "",
+                    "",
+                );
+                if !self.current(attempt) {
+                    return Err(BootStage::Storage);
+                }
             }
             storage::atomic_json(&self.paths.data.join("maintenance/startup.json"), &json!({
                 "dataSetId":self.paths.marker.data_set_id,"generation":self.paths.bootstrap.generation,

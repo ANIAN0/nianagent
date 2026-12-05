@@ -360,7 +360,7 @@ impl StoragePaths {
         };
         let check_started = Instant::now();
         reject_links(&data)?;
-        walk_storage_files(&data, false, &mut |_| {})?;
+        validate_startup_tree(&data)?;
         record_step(
             "startup.storage_validate_tree",
             check_started.elapsed().as_millis(),
@@ -505,6 +505,52 @@ pub fn measure_capacity(path: &Path) -> Result<u64, String> {
     Ok(bytes)
 }
 
+/// 普通启动期安全核验：检查数据根及目录入口非符号链接/junction，
+/// 仅豁免数据根第一层已知缓存目录（`webview`/`tmp`/`logs`）与 `plugins` 下的 `node_modules` 深层遍历；
+/// 业务目录内同名子树仍继续递归核验（离线迁移仍由 `validate_tree` 全树核验）。
+fn is_startup_skip_dir(relative_path: &Path) -> bool {
+    let mut components = relative_path.components();
+    let Some(first) = components.next().and_then(|c| c.as_os_str().to_str()) else {
+        return false;
+    };
+    let rest: Vec<&str> = components
+        .filter_map(|c| c.as_os_str().to_str())
+        .collect();
+    if rest.is_empty() {
+        return matches!(first, "webview" | "tmp" | "logs");
+    }
+    first == "plugins" && rest.last() == Some(&"node_modules")
+}
+
+fn validate_startup_tree(root: &Path) -> Result<(), String> {
+    validate_startup_tree_inner(root, Path::new(""))
+}
+
+fn validate_startup_tree_inner(path: &Path, relative: &Path) -> Result<(), String> {
+    for entry in fs::read_dir(path).map_err(|_| "无法读取数据目录。")? {
+        let metadata_error = |_| "无法读取数据文件元数据。";
+        let entry = entry.map_err(metadata_error)?;
+        #[cfg(windows)]
+        {
+            let metadata = entry.metadata().map_err(metadata_error)?;
+            reject_entry_link(&metadata)?;
+            if !metadata.is_dir() {
+                continue;
+            }
+        }
+        let child = entry.path();
+        let metadata = fs::symlink_metadata(&child).map_err(metadata_error)?;
+        reject_entry_link(&metadata)?;
+        if metadata.is_dir() {
+            let child_rel = relative.join(entry.file_name());
+            if !is_startup_skip_dir(&child_rel) {
+                validate_startup_tree_inner(&child, &child_rel)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// 离线复制前重新核验整个业务树，覆盖普通symlink之外的所有Windows reparse类型。
 pub fn validate_tree(path: &Path) -> Result<(), String> {
     if path.exists() {
@@ -512,4 +558,23 @@ pub fn validate_tree(path: &Path) -> Result<(), String> {
         walk_storage_files(path, true, &mut |_| {})?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_skip_dir_only_exempts_root_caches_and_plugin_node_modules() {
+        assert!(is_startup_skip_dir(Path::new("webview")));
+        assert!(is_startup_skip_dir(Path::new("tmp")));
+        assert!(is_startup_skip_dir(Path::new("logs")));
+        assert!(is_startup_skip_dir(Path::new("plugins/demo/node_modules")));
+        assert!(!is_startup_skip_dir(Path::new("conversations/webview")));
+        assert!(!is_startup_skip_dir(Path::new("conversations/logs")));
+        assert!(!is_startup_skip_dir(Path::new("maintenance/tmp")));
+        assert!(!is_startup_skip_dir(Path::new("node_modules")));
+        assert!(!is_startup_skip_dir(Path::new("maintenance")));
+        assert!(!is_startup_skip_dir(Path::new("plugins")));
+    }
 }

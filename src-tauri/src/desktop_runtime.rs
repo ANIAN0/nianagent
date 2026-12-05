@@ -96,6 +96,24 @@ fn committed_startup_operation(paths: &StoragePaths, record: &Value) -> bool {
 fn committed_migration(paths: &StoragePaths, record: &Value) -> bool {
     record["kind"] == "migration" && committed_startup_operation(paths, record)
 }
+/// 判断是否存在待确认的维护/迁移/更新记录；存在时启动期必须执行严格存储校验。
+pub fn needs_maintenance_storage_validation(paths: &StoragePaths) -> bool {
+    let pending_update = paths.data.join("updates/pending-install.json");
+    if pending_update.exists() {
+        let matches_current = storage::read_json(&pending_update)
+            .map(|record| record["toVersion"].as_str() == Some(env!("CARGO_PKG_VERSION")))
+            .unwrap_or(true);
+        if matches_current {
+            return true;
+        }
+    }
+    match maintenance_record(paths) {
+        Ok(Some(record)) => record["phase"] != "succeeded",
+        Ok(None) => false,
+        Err(_) => true,
+    }
+}
+
 /// 正常profile已证明、但业务服务不能恢复时，只保存同根opening诊断，不回迁或重发。
 pub fn record_startup_failure(paths: &StoragePaths) -> DesktopIssue {
     let record = maintenance_record(paths).ok().flatten();
