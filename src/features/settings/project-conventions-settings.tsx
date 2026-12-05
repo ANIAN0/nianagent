@@ -1,3 +1,9 @@
+const conventionAnchors = [
+  { id: "core-capabilities", label: "约定一 · 核心能力清单" },
+  { id: "runtime-iron-laws", label: "约定二 · 运行时与性能铁律" },
+  { id: "architecture-boundaries", label: "约定三 · 核心与插件分层边界" },
+] as const
+
 const capabilityGroups = [
   {
     title: "运行托管与诊断",
@@ -12,11 +18,11 @@ const capabilityGroups = [
       ],
       [
         "子进程托管",
-        "需要执行本机程序时，后端可提交一次性命令或登记持续运行的进程。核心跟踪执行结果，按约定处理超时、停止和回收；程序参数和业务就绪条件由调用方提供。",
+        "需要执行本机程序时，后端可提交一次性命令或登记受管进程。核心跟踪执行结果，按约定处理超时、停止与空闲回收；不得借子进程常驻替代原生钩子。",
       ],
       [
         "按需进程保活",
-        "独立后端确需持续监听时可以申请保活，并在监听结束时释放。核心结合保活请求、活动任务和受管进程决定何时回收空闲后端。",
+        "独立服务确需持续监听时可以申请保活，并在监听结束时释放。核心结合保活请求、活动任务和空闲超时决定何时回收进程。",
       ],
       [
         "日志与运行诊断",
@@ -54,7 +60,7 @@ const capabilityGroups = [
       ],
       [
         "原生桌面交互",
-        "指定入口可请求启停桌面浮窗或划词监听、接收浮窗动作并读取 Agent 活动摘要。核心控制原生窗口和监听的生命周期。",
+        "全局快捷键、托盘、桌面浮窗与划词监听等原生能力统一由 Rust 核心承接生命周期，指定入口按授权启停、接收动作并读取摘要；停用时彻底销毁对应窗口与监听。",
       ],
     ],
   },
@@ -67,7 +73,7 @@ const capabilityGroups = [
       ],
       [
         "本机服务连接",
-        "已接入的工作台模块可取得对应模块的操作入口；指定桌面入口可取得经过核验的会话页面地址。核心负责连接，模块负责自己的业务与数据。",
+        "已接入的工作台模块可取得对应模块的操作入口；指定桌面入口可取得经过核验的会话页面地址。核心负责连接与空闲回收，模块负责自己的业务与数据。",
       ],
       [
         "身份与请求转发",
@@ -90,26 +96,166 @@ const capabilityGroups = [
   },
 ] as const
 
+const runtimeIronLaws = [
+  [
+    "铁律一 · 启动零阻塞",
+    "建窗前不扫描 WebView 缓存等大目录；普通启动不做全域存储预检、不等待业务模块全量导入（仅在存在待确认维护记录时做严格校验）。窗口可见与首页可输入优先就绪，后台监听、计划任务与插件激活延后异步恢复。",
+  ],
+  [
+    "铁律二 · OS 常驻收归 Rust",
+    "绝不使用 PowerShell、Node 或独立 WebView 常驻来监听全局快捷键、剪贴板或系统事件。全局热键与轻量原生监听收归 Rust 核心（设计预算 < 2 MiB），仅在用户触发动作时按需唤起界面或工具。",
+  ],
+  [
+    "铁律三 · Node 单共享与空闲休眠",
+    "保留唯一一个懒加载的共享 Node 核心承载 Pi 与轻量 JS 插件，禁止“一插件一 Node 进程”造成的 V8 内存叠加；无活跃会话、无后台监听与到期任务时允许空闲休眠释放内存（P3 目标，由 Rust 持有唤醒时间戳）。",
+  ],
+  [
+    "铁律四 · 插件分级与强制回收",
+    "所有插件按资源重量分级准入，共享宿主内各插件实例须能独立停用与释放资源。重型服务与多窗口 WebView 默认不随启动拉起，关闭页面后须真销毁或超时自动停服回收。",
+  ],
+] as const
+
+const runtimeLayers = [
+  [
+    "Layer 1 · Rust 核心壳",
+    "常驻（设计预算 30–50 MiB）。负责窗口生命周期、单实例、数据锁、自动更新、全部 OS 级常驻钩子（托盘、全局热键、原生弹窗），以及子进程看门狗与空闲回收。",
+  ],
+  [
+    "Layer 2 · 唯一共享 Node 运行时",
+    "单 V8 共享宿主，按领域懒加载。承载 Pi Agent 会话与全部轻量 JS 插件，避免双语言状态脑裂与多进程内存爆炸；彻底空闲时按 P3 规划休眠。",
+  ],
+  [
+    "Layer 3 · 重型隔离服务",
+    "仅限真正重型或独立服务进程（Next.js 工作台、外部 CLI/MCP、scrcpy 等）。严格按需启动，关闭后按超时策略自动停服回收。",
+  ],
+] as const
+
+const pluginClasses = [
+  [
+    "A 类 · 原生钩子型",
+    "全局热键与系统监听进 Rust（设计预算 < 2 MiB），交互 UI 按需唤起，禁用 PowerShell/.NET 常驻。例：screen-pin、selection-translate。",
+  ],
+  [
+    "B 类 · 轻量共享型",
+    "留在唯一共享 Node 核心内按需加载，不新开 OS 进程，启动时不预加载，停用时须独立释放定时器与监听。例：file-workbench、git-repos、project-manager、agents-md、memos、filebrowser、keydex、logs。",
+  ],
+  [
+    "C 类 · 重型隔离服务型",
+    "独立进程运行，默认不随开机自启；打开时拉起，关闭页面且无活跃调用后按空闲策略（目标 5–10 分钟）自动停服回收（显式钉选的后台守护除外）。例：notes/session/skill-workbench、remote-access、mcp-service、android-control、desktop-control、opencli。",
+  ],
+  [
+    "D 类 · 多窗口 WebView 型",
+    "独立渲染进程（经验参考约 100–120 MiB/窗）。未启用绝不预创建；停用或关闭时必须彻底销毁 WebView（非隐藏），立即释放进程。例：pet-overlay 桌宠浮窗。",
+  ],
+] as const
+
 export function ProjectConventionsSettings() {
   return (
     <div className="settings-page">
       <div className="settings-page-inner">
-        <h2>项目约定</h2>
-        <section aria-labelledby="core-capabilities" className="space-y-6">
-          <header>
-            <h3 id="core-capabilities">约定一 · 核心能力清单</h3>
+        <header className="space-y-3">
+          <div>
+            <h2>项目约定</h2>
             <p>
-              开发可插拔功能时，以下工作可以交给核心。每项说明列出了可用入口和核心负责的部分。
+              按独立约定沉淀核心与插件共同遵守的工程底线；新增项目级规范时按条目追加。
+            </p>
+          </div>
+          <nav
+            aria-label="项目约定目录"
+            className="flex flex-wrap gap-2"
+          >
+            {conventionAnchors.map(({ id, label }) => (
+              <a
+                key={id}
+                href={`#${id}`}
+                className="rounded-md border px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                {label}
+              </a>
+            ))}
+          </nav>
+        </header>
+
+        <section
+          id="core-capabilities"
+          aria-labelledby="core-capabilities-heading"
+          className="settings-panel"
+        >
+          <header>
+            <h3 id="core-capabilities-heading">约定一 · 核心能力清单</h3>
+            <p>
+              开发可插拔功能时，以下能力由核心统一提供。每项说明列出了可用入口和核心负责的部分。
             </p>
           </header>
-          {capabilityGroups.map(({ title, capabilities }) => (
-            <section key={title}>
-              <h4 className="mb-2 font-semibold">{title}</h4>
+          <div className="space-y-6">
+            {capabilityGroups.map(({ title, capabilities }) => (
+              <section key={title}>
+                <h4 className="mb-2 text-sm font-semibold">{title}</h4>
+                <dl className="divide-y border-y">
+                  {capabilities.map(([name, description]) => (
+                    <div
+                      key={name}
+                      className="grid min-w-0 gap-1 py-3 sm:grid-cols-[10rem_1fr] sm:gap-4"
+                    >
+                      <dt className="text-sm font-medium">{name}</dt>
+                      <dd className="text-sm leading-relaxed text-muted-foreground">
+                        {description}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ))}
+          </div>
+        </section>
+
+        <section
+          id="runtime-iron-laws"
+          aria-labelledby="runtime-iron-laws-heading"
+          className="settings-panel"
+        >
+          <header>
+            <h3 id="runtime-iron-laws-heading">约定二 · 运行时与性能铁律</h3>
+            <p>
+              面向低内存机器的硬性资源红线：核心极简、默认零重型后台常驻、重资源按需生灭。
+            </p>
+          </header>
+          <dl className="divide-y border-y">
+            {runtimeIronLaws.map(([name, description]) => (
+              <div
+                key={name}
+                className="grid min-w-0 gap-1 py-3 sm:grid-cols-[12rem_1fr] sm:gap-4"
+              >
+                <dt className="text-sm font-medium">{name}</dt>
+                <dd className="text-sm leading-relaxed text-muted-foreground">
+                  {description}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+
+        <section
+          id="architecture-boundaries"
+          aria-labelledby="architecture-boundaries-heading"
+          className="settings-panel"
+        >
+          <header>
+            <h3 id="architecture-boundaries-heading">
+              约定三 · 核心与插件分层边界
+            </h3>
+            <p>
+              明确三层运行架构职责与插件四类资源分级，新功能与插件须先归类再接入。
+            </p>
+          </header>
+          <div className="space-y-6">
+            <section>
+              <h4 className="mb-2 text-sm font-semibold">三层运行架构</h4>
               <dl className="divide-y border-y">
-                {capabilities.map(([name, description]) => (
+                {runtimeLayers.map(([name, description]) => (
                   <div
                     key={name}
-                    className="grid min-w-0 gap-1 py-3 sm:grid-cols-[10rem_1fr] sm:gap-4"
+                    className="grid min-w-0 gap-1 py-3 sm:grid-cols-[12rem_1fr] sm:gap-4"
                   >
                     <dt className="text-sm font-medium">{name}</dt>
                     <dd className="text-sm leading-relaxed text-muted-foreground">
@@ -119,7 +265,25 @@ export function ProjectConventionsSettings() {
                 ))}
               </dl>
             </section>
-          ))}
+            <section>
+              <h4 className="mb-2 text-sm font-semibold">
+                插件四类分级与资源约束
+              </h4>
+              <dl className="divide-y border-y">
+                {pluginClasses.map(([name, description]) => (
+                  <div
+                    key={name}
+                    className="grid min-w-0 gap-1 py-3 sm:grid-cols-[12rem_1fr] sm:gap-4"
+                  >
+                    <dt className="text-sm font-medium">{name}</dt>
+                    <dd className="text-sm leading-relaxed text-muted-foreground">
+                      {description}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          </div>
         </section>
       </div>
     </div>
