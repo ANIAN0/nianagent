@@ -200,7 +200,16 @@ fn save_staged_bytes(paths: &StoragePaths, update: &Update, bytes: &[u8]) -> Res
 
 fn build_updater(app: &AppHandle) -> tauri_plugin_updater::Result<Updater> {
     let before_exit = app.clone();
-    app.updater_builder()
+    let settings = crate::app_proxy::active();
+    let builder = app.updater_builder();
+    let builder = match settings.mode {
+        ProxyMode::System => builder,
+        ProxyMode::Direct => builder.no_proxy(),
+        ProxyMode::Manual => {
+            builder.proxy(tauri::Url::parse(&settings.url).expect("validated application proxy"))
+        }
+    };
+    builder
         .timeout(Duration::from_secs(30))
         .on_before_exit(move || {
             if let Some(backend) = before_exit.try_state::<ModelBackend>() {

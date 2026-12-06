@@ -193,6 +193,8 @@ export const desktopSchemas = {
     issue: nullable(ref("DesktopIssue")),
   }),
   UpdatePreferences: object({ autoCheck: bool, autoDownload: bool }),
+  ProxyMode: enumeration("system", "direct", "manual"),
+  ProxyPreferences: object({ mode: ref("ProxyMode"), url: str }),
   UpdateRelease: object({
     releaseId: str,
     version: str,
@@ -395,6 +397,20 @@ export const desktopCommands = {
     null,
     "DesktopSnapshot",
     "只读当前宿主状态。"
+  ),
+  proxy_get_preferences: command(
+    "网络",
+    "读取应用代理设置",
+    null,
+    "ProxyPreferences",
+    "读取当前数据目录保存的应用代理设置。"
+  ),
+  proxy_set_preferences: command(
+    "网络",
+    "保存应用代理设置",
+    "ProxyPreferences",
+    "ProxyPreferences",
+    "保存后重启 Moon 应用。"
   ),
   storage_measure_capacity: command(
     "数据与存储",

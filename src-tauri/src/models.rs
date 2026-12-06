@@ -13,6 +13,7 @@ use std::{
     time::Duration,
 };
 use tauri::{Emitter, Manager, State};
+
 /// G20：操作终态统一字段日志（与 Node JSONL schema 字段对齐；供诊断关联 traceId）。
 fn log_operation_terminal(
     event: &str,
@@ -283,6 +284,7 @@ impl ModelBackend {
         }
         if bridge.is_none() {
             let mut command = Command::new(dunce::simplified(&self.node));
+            crate::app_proxy::configure_node(&mut command);
             if std::env::args_os().any(|argument| argument == "--plugin-safe-mode") {
                 command.env("MOON_PLUGIN_SAFE_MODE", "1");
             }

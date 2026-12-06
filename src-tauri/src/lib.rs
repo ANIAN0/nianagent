@@ -1,3 +1,4 @@
+mod app_proxy;
 mod boot;
 mod desktop_commands;
 mod desktop_contract_generated;
@@ -41,6 +42,7 @@ pub fn run() -> Result<(), String> {
         storage_steps.push((event, duration_ms));
     })?;
     let storage_init_ms = storage_started.elapsed().as_millis();
+    app_proxy::initialize(&paths.data);
     let mut context = tauri::generate_context!();
     let windows = paths.configure(&mut context);
     let mut builder = tauri::Builder::default();
@@ -74,6 +76,8 @@ pub fn run() -> Result<(), String> {
             native_files::file_open,
             native_files::file_export,
             desktop_commands::desktop_get_state,
+            desktop_commands::proxy_get_preferences,
+            desktop_commands::proxy_set_preferences,
             desktop_commands::storage_measure_capacity,
             desktop_commands::desktop_open_data_directory,
             desktop_commands::desktop_open_log_directory,

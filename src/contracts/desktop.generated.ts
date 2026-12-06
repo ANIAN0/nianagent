@@ -176,6 +176,8 @@ export type MaintenanceState = {
   issue: DesktopIssue | null
 }
 export type UpdatePreferences = { autoCheck: boolean; autoDownload: boolean }
+export type ProxyMode = "system" | "direct" | "manual"
+export type ProxyPreferences = { mode: ProxyMode; url: string }
 export type UpdateRelease = {
   releaseId: string
   version: string
@@ -295,6 +297,8 @@ export type DesktopRequests = {
   boot_acknowledge_frontend: BootFrontendInput
   boot_exit: BootAttemptInput
   desktop_get_state: undefined
+  proxy_get_preferences: undefined
+  proxy_set_preferences: ProxyPreferences
   storage_measure_capacity: StorageCapacityInput
   desktop_open_data_directory: undefined
   desktop_open_log_directory: undefined
@@ -329,6 +333,8 @@ export type DesktopResults = {
   boot_acknowledge_frontend: BootSnapshot
   boot_exit: null
   desktop_get_state: DesktopSnapshot
+  proxy_get_preferences: ProxyPreferences
+  proxy_set_preferences: ProxyPreferences
   storage_measure_capacity: StorageCapacity
   desktop_open_data_directory: null
   desktop_open_log_directory: null
@@ -428,6 +434,22 @@ export const desktopCommandMetadata = {
     input: null,
     result: "DesktopSnapshot",
     effect: "只读当前宿主状态。",
+    source: "src-tauri/src/desktop_commands.rs",
+  },
+  proxy_get_preferences: {
+    module: "网络",
+    title: "读取应用代理设置",
+    input: null,
+    result: "ProxyPreferences",
+    effect: "读取当前数据目录保存的应用代理设置。",
+    source: "src-tauri/src/desktop_commands.rs",
+  },
+  proxy_set_preferences: {
+    module: "网络",
+    title: "保存应用代理设置",
+    input: "ProxyPreferences",
+    result: "ProxyPreferences",
+    effect: "保存后重启 Moon 应用。",
     source: "src-tauri/src/desktop_commands.rs",
   },
   storage_measure_capacity: {
@@ -890,6 +912,11 @@ export const desktopSchemaMetadata = {
       autoCheck: { type: "boolean" },
       autoDownload: { type: "boolean" },
     },
+  },
+  ProxyMode: { type: "string", enum: ["system", "direct", "manual"] },
+  ProxyPreferences: {
+    type: "object",
+    properties: { mode: { $ref: "ProxyMode" }, url: { type: "string" } },
   },
   UpdateRelease: {
     type: "object",

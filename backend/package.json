@@ -28,6 +28,7 @@
     "noise-handshake": "4.2.0",
     "proper-lockfile": "4.1.2",
     "smol-toml": "1.9.1",
+    "undici": "7.30.2",
     "ws": "8.22.0"
   }
 }

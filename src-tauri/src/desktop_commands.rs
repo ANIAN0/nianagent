@@ -40,6 +40,32 @@ fn migration_issue(error: StartupIssue) -> DesktopIssue {
 pub fn desktop_get_state(service: State<'_, DesktopRuntime>) -> DesktopSnapshot {
     service.snapshot()
 }
+
+#[tauri::command]
+pub fn proxy_get_preferences(
+    service: State<'_, DesktopRuntime>,
+) -> DesktopResult<ProxyPreferences> {
+    crate::app_proxy::read(&service.paths.data)
+}
+
+#[tauri::command]
+pub fn proxy_set_preferences(
+    service: State<'_, DesktopRuntime>,
+    input: ProxyPreferences,
+) -> DesktopResult<ProxyPreferences> {
+    let _action = service
+        .actions
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if service.snapshot().maintenance.writes_frozen {
+        return Err(issue(
+            IssueCode::Busy,
+            "维护期间暂不能保存代理设置。",
+            RecoveryAction::Wait,
+        ));
+    }
+    crate::app_proxy::save(&service.paths.data, input)
+}
 #[tauri::command]
 pub async fn storage_measure_capacity(
     service: State<'_, DesktopRuntime>,

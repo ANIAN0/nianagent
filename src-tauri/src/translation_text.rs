@@ -280,11 +280,24 @@ pub fn translate(text: &str) -> Result<String, String> {
         .extend_pairs([("sl", from), ("tl", to), ("q", text)])
         .finish();
     let problem = || "无法连接 Google 翻译，请检查网络后重试划词翻译。".to_string();
+    let settings = crate::app_proxy::active();
+    let (access_type, proxy) = match settings.mode {
+        crate::desktop_contract_generated::ProxyMode::System => {
+            (INTERNET_OPEN_TYPE_PRECONFIG, None)
+        }
+        crate::desktop_contract_generated::ProxyMode::Direct => (INTERNET_OPEN_TYPE_DIRECT, None),
+        crate::desktop_contract_generated::ProxyMode::Manual => {
+            let url = tauri::Url::parse(&settings.url).map_err(|_| problem())?;
+            let host = url.host_str().ok_or_else(problem)?;
+            let address = format!("{host}:{}", url.port_or_known_default().unwrap_or(80));
+            (INTERNET_OPEN_TYPE_PROXY, Some(wide(&address)))
+        }
+    };
     unsafe {
         let session = Internet(InternetOpenW(
             wide("Moon").as_ptr(),
-            INTERNET_OPEN_TYPE_PRECONFIG,
-            null(),
+            access_type,
+            proxy.as_ref().map_or(null(), |proxy| proxy.as_ptr()),
             null(),
             0,
         ));

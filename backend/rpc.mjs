@@ -16,6 +16,7 @@ import {
 import { createDiagnosticQuery } from "./diagnostic-query.mjs"
 import { createInterface } from "node:readline"
 import { randomUUID } from "node:crypto"
+import http from "node:http"
 import { join } from "node:path"
 import { prepareNodeStorage } from "./storage-bootstrap.mjs"
 import { validateDomains } from "./storage-validation.mjs"
@@ -34,6 +35,12 @@ import {
   acceptDirectoryReply,
   closeDirectoryHost,
 } from "./native-directory.mjs"
+
+// Older development runtimes lack Node's startup proxy support.
+if (process.env.NODE_USE_ENV_PROXY === "1" && !http.setGlobalProxyFromEnv) {
+  const { EnvHttpProxyAgent, setGlobalDispatcher } = await import("undici")
+  setGlobalDispatcher(new EnvHttpProxyAgent())
+}
 
 // Monotonic milliseconds since Node startup, including static module loading.
 const entryEvaluatedAt = performance.now()

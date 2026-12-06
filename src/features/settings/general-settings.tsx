@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react"
+import { isTauri } from "@tauri-apps/api/core"
 import {
   FolderPlus,
   Keyboard,
@@ -50,6 +51,7 @@ import {
   type FeedbackDescription,
 } from "@/lib/operation-issue"
 import { shortcutLabel } from "@/lib/platform-shortcut"
+import { ProxySettings } from "./proxy-settings"
 
 const THEME_OPTIONS = [
   { value: "system", label: "跟随系统", icon: Monitor },
@@ -167,6 +169,8 @@ export function GeneralSettings({
             </div>
           </CardContent>
         </Card>
+
+        {isTauri() && <ProxySettings />}
 
         <section className="flex flex-col gap-3" aria-label="工作目录">
           <h3>工作目录</h3>

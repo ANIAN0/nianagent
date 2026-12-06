@@ -363,6 +363,23 @@ pub struct UpdatePreferences {
     pub auto_download: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ProxyMode {
+    #[serde(rename = "system")]
+    System,
+    #[serde(rename = "direct")]
+    Direct,
+    #[serde(rename = "manual")]
+    Manual,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProxyPreferences {
+    pub mode: ProxyMode,
+    pub url: String,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateRelease {
