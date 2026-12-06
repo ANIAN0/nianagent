@@ -96,6 +96,33 @@ export const transportRecoveryByOperation = {
   conversationCommandRun: "check",
   conversationCommandRead: "reload",
   telemetryReportPerf: "none",
+  logsQuery: "reload",
+  logsDetail: "reload",
+  logsOperationQuery: "reload",
+  mcpGatewayStatus: "reload",
+  mcpGatewaySetEnabled: "check",
+  mcpGatewaySave: "check",
+  mcpGatewayReveal: "reload",
+  mcpGatewayRegister: "check",
+  mcpGatewayRotate: "check",
+  mcpGatewayRevoke: "check",
+  mcpGatewayCredentials: "reload",
+  mcpGatewayReset: "check",
+  remoteAccessStatus: "reload",
+  remoteAccessConfigure: "check",
+  remoteAccessConnection: "reload",
+  remoteAccessReset: "check",
+  remoteAccessClients: "reload",
+  remoteAccessTrust: "check",
+  remoteAccessForget: "check",
+  remoteAccessDirectories: "reload",
+  remoteAccessUploadReservations: "reload",
+  remoteAccessUploadIsolate: "check",
+  remoteAccessUploadStart: "check",
+  remoteAccessUploadChunk: "check",
+  remoteAccessUploadFinish: "check",
+  remoteAccessUploadStatus: "reload",
+  remoteAccessUploadDiscard: "check",
 } as const
 export const receiptOperationNames = [
   "extensionConfigure",
@@ -149,6 +176,226 @@ export type FrontendPerfReportRequest = {
 export type FrontendPerfReportResult = {
   /** 本批交给本机诊断写入器的样本条数；日志异步落盘，重复样本可能合并。 */
   accepted: number
+}
+export type LogEntry = {
+  /** 记录标识 */
+  id: string
+  /** ISO时间 */
+  time: string
+  /** mcp接入或tool调用 */
+  source: string
+  /** 所属插件 */
+  plugin: string
+  /** 工具名 */
+  tool: string
+  /** started/succeeded/failed/cancelled/rejected 或服务事件 */
+  status: string
+  /**  */
+  durationMs: number | null
+  /** 开始与结束共用调用ID */
+  callId: string
+  /** 客户端自报名称；缺少或不合格式为未提供，不代表认证身份 */
+  client: string
+  /** 明确安全摘要或字段类型长度 */
+  input: string
+  /** 明确安全摘要或字段类型长度 */
+  result: string
+  /** 安全分类说明，不存原始错误 */
+  error: string
+  /** 认证作者标识 */
+  actorId?: string
+  /** 凭据记录标识，不含凭据 */
+  credentialId?: string
+}
+export type LogPage = {
+  /**  */
+  entries: LogEntry[]
+  /**  */
+  total: number
+  /**  */
+  offset: number
+  /**  */
+  limit: number
+  /** 日志持久化故障 */
+  issue: string
+  /**  */
+  retention: {
+    /**  */
+    days: number
+    /**  */
+    maxEntries: number
+    /**  */
+    maxBytes: number
+  }
+}
+export type LogDetailResult = {
+  /**  */
+  entry: LogEntry
+  /** 日志故障 */
+  issue: string
+}
+export type TransportLogRecord = {
+  /**  */
+  schemaVersion: number
+  /** ISO时间 */
+  timestamp: string
+  /** debug/info/warn/error */
+  level: string
+  /** 写入进程标识 */
+  process: string
+  /** 来源模块 */
+  module: string
+  /** 事件或操作名 */
+  event: string
+  /** 链路追踪ID */
+  traceId: string
+  /** 操作ID */
+  operationId: string
+  /** 耗时毫秒；缺失表示未记录 */
+  durationMs?: number | null
+  /** committed/rejected/unknown 或空 */
+  outcome: string
+  /**  */
+  repeated?: number
+  /** 脱敏错误摘要；缺失表示无错误关联 */
+  error?: {
+    /** 错误码 */
+    code: string
+    /** 错误标识 */
+    errorId: string
+    /** 脱敏摘要 */
+    cause: string
+    /** 脱敏调用位置，不含异常首行 */
+    frames?: string
+  }
+}
+export type TransportLogPage = {
+  /**  */
+  records: TransportLogRecord[]
+  /**  */
+  dropped: number
+  /**  */
+  queued: number
+  /** 日志持久化故障 */
+  issue: string
+}
+export type SharedToolDescriptor = {
+  /** 带所属插件前缀的稳定工具名 */
+  name: string
+  /** 所属插件 */
+  plugin: string
+  /** 当前应用代次 */
+  generation: number
+  /** 工具说明及外部影响 */
+  description: string
+  /**  */
+  inputSchema: Record<string, never>
+  /**  */
+  annotations: Record<string, never>
+}
+export type McpGatewayStatus = {
+  /**  */
+  enabled: boolean
+  /**  */
+  running: boolean
+  /** 仅 loopback 的 /mcp 地址 */
+  url: string
+  /** 配置端口 */
+  port: number
+  /** 配置版本 */
+  revision: number
+  /**  */
+  selected: string[]
+  /**  */
+  tools: SharedToolDescriptor[]
+  /** 监听错误 */
+  issue: string
+  /** 日志写入故障 */
+  logIssue: string
+  /**  */
+  identity: {
+    /** 登记 actor 数 */
+    actors: number
+    /** 凭据记录数（含撤销） */
+    credentials: number
+    /** 有效（未撤销）凭据数 */
+    valid: number
+  }
+  /** 现代协议与 SDK 原生 legacy 传输支持 */
+  protocol: string
+}
+export type RegisteredCredential = {
+  /** 作者身份标识；轮换保持不变 */
+  actorId: string
+  /** 登记时显示名 */
+  displayName: string
+  /** agent 为专属 Agent 凭据，legacy 为旧共享凭据 */
+  kind: string
+  /** 本次接入凭据标识；轮换后变化 */
+  credentialId: string
+  /** 登记时间 */
+  createdAt: string
+  /** 撤销时间；空字符串未撤销 */
+  revokedAt: string
+  /** 是否有效（未撤销） */
+  valid: boolean
+}
+export type McpGatewayRegistrationResult = {
+  /** 作者身份标识 */
+  actorId: string
+  /** 登记显示名 */
+  displayName: string
+  /** 凭据标识 */
+  credentialId: string
+  /** 仅本次响应显示的接入 token */
+  token: string
+  /** 登记表版本 */
+  revision: number
+}
+export type McpGatewayCredentialsResult = {
+  /**  */
+  credentials: RegisteredCredential[]
+}
+export type McpGatewayRevealResult = {
+  /** 仅本机显式读取的私密 token；专有 Agent 凭据只在登记/轮换响应显示一次 */
+  token: string
+}
+export type RemoteAccessConnection = {
+  /** 与 evework 控制通道在线 */
+  online: boolean
+  /** 当前连接说明 */
+  issue: string
+  /** 已完成握手的客户端数量 */
+  clients: number
+  /** 在线时的 Moon 连接链接；离线为空，包含访问能力 */
+  url: string
+}
+export type RemoteAccessStatus = {
+  /** 是否启用远程访问 */
+  enabled: boolean
+  /** evework 网页入口地址 */
+  origin: string
+  /** 配置版本 */
+  revision: number
+  /** 与 evework 控制通道在线 */
+  online: boolean
+  /** 当前连接说明 */
+  issue: string
+  /** 已完成握手的客户端数量 */
+  clients: number
+  /** 在线时的 Moon 连接链接；离线为空，包含访问能力 */
+  url: string
+}
+export type RemoteAccessDeviceList = {
+  /**  */
+  items: {
+    /** 客户端公钥标识(base64url) */
+    id: string
+    /** trusted=已信任;pending=待本机确认 */
+    state: "trusted" | "pending"
+    /** 当前是否在线 */
+    online: boolean
+  }[]
 }
 export type RuntimeProcessSummary = {
   /** 受信清单声明的稳定标识 */
@@ -2498,6 +2745,138 @@ export type RpcRequests = {
     /**  */
     requestId: string
   }
+  logsQuery: {
+    /** 开始ISO时间 */
+    from?: string
+    /** 结束ISO时间 */
+    to?: string
+    /** 插件精确名称 */
+    plugin?: string
+    /** 工具精确名称 */
+    tool?: string
+    /** 状态精确名称 */
+    status?: string
+    /**  */
+    offset?: number
+    /**  */
+    limit?: number
+  }
+  logsDetail: {
+    /** 日志ID */
+    id: string
+  }
+  logsOperationQuery: {
+    /** 按 traceId 精确过滤，空为不过滤 */
+    traceId?: string
+    /** 来源模块 */
+    module?: string
+    /** 错误标识 */
+    errorId?: string
+    /** 开始ISO时间 */
+    from?: string
+    /** 结束ISO时间 */
+    to?: string
+    /** 按级别过滤（debug/info/warn/error），空为不过滤 */
+    level?: string
+    /**  */
+    limit?: number
+  }
+  mcpGatewayStatus: Record<string, never>
+  mcpGatewaySetEnabled: {
+    /**  */
+    enabled: boolean
+    /** 读取时配置版本 */
+    revision: number
+  }
+  mcpGatewaySave: {
+    /** 读取时配置版本 */
+    revision: number
+    /** 固定监听端口 */
+    port: number
+    /**  */
+    selected: string[]
+  }
+  mcpGatewayReveal: Record<string, never>
+  mcpGatewayRegister: {
+    /** Agent 显示名 */
+    displayName: string
+  }
+  mcpGatewayRotate: {
+    /** 作者身份标识 */
+    actorId: string
+  }
+  mcpGatewayRevoke: {
+    /** 凭据标识 */
+    credentialId: string
+  }
+  mcpGatewayCredentials: Record<string, never>
+  mcpGatewayReset: {
+    /** 读取时配置版本 */
+    revision: number
+  }
+  remoteAccessStatus: Record<string, never>
+  remoteAccessConfigure: {
+    /** 配置版本 */
+    revision: number
+    /** 是否启用 */
+    enabled?: boolean
+    /** evework 网页入口地址 */
+    origin?: string
+  }
+  remoteAccessConnection: Record<string, never>
+  remoteAccessReset: Record<string, never>
+  remoteAccessClients: Record<string, never>
+  remoteAccessTrust: {
+    /** 客户端公钥标识 */
+    id: string
+  }
+  remoteAccessForget: {
+    /** 客户端公钥标识 */
+    id: string
+  }
+  remoteAccessDirectories: {
+    /**  */
+    path: string
+  }
+  remoteAccessUploadReservations: Record<string, never>
+  remoteAccessUploadIsolate: {
+    /**  */
+    token: string
+    /**  */
+    version: string
+  }
+  remoteAccessUploadStart: {
+    /**  */
+    sessionId: string
+    /**  */
+    cwd: string
+    /**  */
+    name: string
+    /**  */
+    mimeType: string
+    /**  */
+    bytes: number
+  }
+  remoteAccessUploadChunk: {
+    /**  */
+    token: string
+    /**  */
+    offset: number
+    /**  */
+    data: string
+  }
+  remoteAccessUploadFinish: {
+    /**  */
+    token: string
+  }
+  remoteAccessUploadStatus: {
+    /**  */
+    token: string
+  }
+  remoteAccessUploadDiscard: {
+    /**  */
+    token: string
+  }
   sessionCatalog: {
     /**  */
     cwd: string
@@ -2733,6 +3112,93 @@ export type RpcResults = {
     removed: boolean
   }
   scheduleReceiptRead: ScheduleReceipt
+  logsQuery: LogPage
+  logsDetail: LogDetailResult
+  logsOperationQuery: TransportLogPage
+  mcpGatewayStatus: McpGatewayStatus
+  mcpGatewaySetEnabled: McpGatewayStatus
+  mcpGatewaySave: McpGatewayStatus
+  mcpGatewayReveal: McpGatewayRevealResult
+  mcpGatewayRegister: McpGatewayRegistrationResult
+  mcpGatewayRotate: McpGatewayRegistrationResult
+  mcpGatewayRevoke: McpGatewayStatus
+  mcpGatewayCredentials: McpGatewayCredentialsResult
+  mcpGatewayReset: McpGatewayStatus
+  remoteAccessStatus: RemoteAccessStatus
+  remoteAccessConfigure: RemoteAccessStatus
+  remoteAccessConnection: RemoteAccessConnection
+  remoteAccessReset: RemoteAccessConnection
+  remoteAccessClients: RemoteAccessDeviceList
+  remoteAccessTrust: RemoteAccessDeviceList
+  remoteAccessForget: RemoteAccessDeviceList
+  remoteAccessDirectories: {
+    /** 解析后的绝对目录；根列表为空 */
+    path: string
+    /** 父目录；根列表为空 */
+    parent: string
+    /**  */
+    entries: {
+      /** 目录名称 */
+      name: string
+      /** 目录绝对路径 */
+      path: string
+    }[]
+    /** 最多1000项，是否截断 */
+    truncated: boolean
+  }
+  remoteAccessUploadReservations: {
+    /**  */
+    items: {
+      /** 原接收记录标识 */
+      token: string
+      /** 本次列表观察身份，用于主动取消占位 */
+      version: string
+      /** 文件名或归属损坏说明 */
+      name: string
+      /**  */
+      bytes: number | null
+      /**  */
+      offset: number | null
+      /** 记录损坏或已有准备/采用状态需核对 */
+      uncertain: boolean
+    }[]
+    /** 超过最多100条 */
+    more: boolean
+  }
+  remoteAccessUploadIsolate: {
+    /** 占位已取消 */
+    isolated: boolean
+    /** 原文件副本和归属记录保留 */
+    retained: boolean
+  }
+  remoteAccessUploadStart: {
+    /** 接收稳定标识 */
+    token: string
+    /** 当前字节位置，初始为0 */
+    offset: number
+  }
+  remoteAccessUploadChunk: {
+    /** 提交后的下一字节位置 */
+    offset: number
+  }
+  remoteAccessUploadFinish: {
+    /**  */
+    material: MaterialReference
+  }
+  remoteAccessUploadStatus: {
+    /** 已持久化的接收位置 */
+    offset: number
+    /** receiving / prepared / discarded 等实际接收阶段 */
+    phase: string
+    /**  */
+    material: MaterialReference | null
+  }
+  remoteAccessUploadDiscard: {
+    /** 未采用的副本已移除 */
+    removed: boolean
+    /** 已采用或结果未确认，副本仍保留 */
+    retained: boolean
+  }
   sessionCatalog: SessionCatalog
   sessionRead: SessionConfiguration | null
   sessionApply: SessionConfiguration

@@ -26,6 +26,9 @@ import { requestContext, withRequestContext } from "./request-context.mjs"
 import { operationError } from "./operation-issue.mjs"
 import { ScheduleService } from "./schedules.mjs"
 
+import { createCoreLogsService } from "./core-logs.mjs"
+import { createMcpGatewayService } from "./mcp-gateway.mjs"
+import { createRemoteAccessService } from "./remote-access/host.mjs"
 /** 服务装配根：业务服务不再创建其他领域；就绪失败只阻断真实依赖它的操作。 */
 export class MoonServices {
   /** @param {string} directory @param {{dispatchRequest?: (operation: string, input: any, signal?: AbortSignal) => Promise<any>, diagnostics?: {append: (record: any) => any}, operationLog?: {query: (input: any) => Promise<any>, status: () => {queued: number, dropped: number, issue: string}}, notify?: (value: any) => void, onStartupStep?: (name: string, elapsed: number) => void}} [options] */
@@ -75,6 +78,7 @@ export class MoonServices {
           return self.materials.directory
         },
         selection: (context, input, signal) =>
+      onPluginChange: () => this.remoteAccess?.notifyPluginChange(),
           self.materials.selection(context, input, signal),
         upload: (
           sessionId,
@@ -146,6 +150,19 @@ export class MoonServices {
         extensions: this.extensions,
         plugins: this.plugins,
       },
+    this.coreLogs = createCoreLogsService({
+      logs: this.plugins.logs,
+      operationLog: options.operationLog,
+    })
+    this.mcpGateway = createMcpGatewayService(directory, {
+      sharedTools: {
+        list: () => this.plugins.sharedToolGateway.catalog(),
+        call: (...args) => this.plugins.sharedToolGateway.call(...args),
+        subscribe: (listener) =>
+          this.plugins.sharedToolGateway.subscribe(listener),
+      },
+      logs: this.plugins.logs,
+    })
       options.diagnostics
     )
     recordStep("sessions")
@@ -167,6 +184,31 @@ export class MoonServices {
         store: this.models.store,
         present: this.models.present.bind(this.models),
         runtime: this.models.runtime.bind(this.models),
+    this.remoteAccess = createRemoteAccessService(directory, {
+      dispatch: (operation, input, signal) =>
+        (options.dispatchRequest ?? this.dispatch.bind(this))(
+          operation,
+          input,
+          signal
+        ),
+      materials: {
+        directory: this.materials.directory,
+        prepare: this.materials.prepare.bind(this.materials),
+        upload: this.materials.upload.bind(this.materials),
+        uploadAdoption: this.materials.uploadAdoption.bind(this.materials),
+      },
+      sessions: {
+        identity: (value) => self.sessions.identity(value),
+        cwd: (value) => self.sessions.cwd(value),
+      },
+      workspaces: {
+        list: (signal) => self.workspaces.list(signal),
+        pickDirectory: (signal) => pickNativeDirectory(signal),
+      },
+      diagnostics: options.diagnostics,
+      logs: this.plugins.logs,
+      notify: options.notify,
+    })
         mcp: this.mcp,
         extensions: this.extensions,
         plugins: this.plugins,
@@ -279,7 +321,7 @@ export class MoonServices {
     const definition = validateRequest(operation, input)
     // Optional applications start independently of a model or session. Their
     // errors remain in plugin descriptors and cannot block boot/ordinary Chat.
-    if (operation === "bootStatus")
+    if (operation === "bootStatus") {
       void this.plugins.initialize().catch(() => {})
     // 工作区和材料/回执的独立读取不应因模型配置损坏而失去恢复入口。
     const initializers = {
@@ -289,6 +331,9 @@ export class MoonServices {
         this.conversationStore.initialize({ recoverInterrupted: true }),
     }
     for (const dependency of operationDependencies(definition.method))
+      void this.mcpGateway.initialize().catch(() => {})
+      void this.remoteAccess.initialize().catch(() => {})
+    }
       await this.initializeOnce(dependency, initializers[dependency])
     signal?.throwIfAborted()
     // AC12：owner 与方法解析契约统一——dispatchOperation 以装配根为起点按
@@ -335,6 +380,41 @@ export class MoonServices {
     // 先结束执行/会话持有者，再释放共享资源；关闭期间不再创建新依赖。
     const failures = []
     for (const resource of [
+  maintenanceParticipants = new Map()
+  ingressTransition = Promise.resolve()
+
+  changeIngress(action) {
+    const change = this.ingressTransition.then(action)
+    this.ingressTransition = change.catch(() => {})
+    return change
+  }
+
+  freezeIngress() {
+    return this.changeIngress(() => this.freezeParticipants())
+  }
+
+  async freezeParticipants() {
+    for (const service of [this.remoteAccess, this.mcpGateway, this.plugins]) {
+      if (this.maintenanceParticipants.get(service) === "frozen") continue
+      this.maintenanceParticipants.set(service, "freezing")
+      if ("freeze" in service) await service.freeze()
+      else await service.quiesce()
+      this.maintenanceParticipants.set(service, "frozen")
+    }
+  }
+
+  resumeIngress() {
+    return this.changeIngress(async () => {
+      for (const service of [
+        ...this.maintenanceParticipants.keys(),
+      ].reverse()) {
+        this.maintenanceParticipants.set(service, "resuming")
+        await service.resume()
+        this.maintenanceParticipants.delete(service)
+      }
+    })
+  }
+
       this.conversations,
       this.schedules,
       this.sessions,
@@ -348,6 +428,8 @@ export class MoonServices {
       } catch (error) {
         failures.push(error)
       }
+      this.mcpGateway,
+      this.remoteAccess,
     }
     try {
       await settleResources([...this.ready.values()], strict)

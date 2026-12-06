@@ -113,7 +113,7 @@ const managementService: PluginManagementService = {
 }
 /** 状态筛选与 descriptor.state/installed 的映射；与列表状态点共用语义。 */
 type StatusFilter = "all" | "enabled" | "issue" | "pending"
-const SYSTEM_PLUGIN_IDS = new Set(["logs", "remote-access", "mcp-service"])
+const SYSTEM_PLUGIN_IDS = new Set<string>()
 const PLUGIN_ICONS: Record<string, ComponentType<{ className?: string }>> = {
   "file-workbench": FileText,
   filebrowser: FolderOpen,

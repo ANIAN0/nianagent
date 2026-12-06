@@ -1,7 +1,3 @@
-import {
-  monitorOperations,
-  monitorModule,
-} from "../backend/plugins/resource-monitor/contract.mjs"
 import { readFileSync, readdirSync } from "node:fs"
 import { resolve } from "node:path"
 import { operations, schemas } from "../backend/contract.mjs"
@@ -10,58 +6,8 @@ import {
   desktopSchemas,
 } from "../backend/desktop-contract.mjs"
 import { serviceRegistry, serviceRoot } from "../backend/service-registry.mjs"
-import {
-  fileOperations,
-  fileDocumentationOutputs,
-  fileModule,
-} from "../backend/plugins/file-workbench/contract.mjs"
-import {
-  openCliOperations,
-  openCliModule,
-  openCliManagement,
-} from "../backend/plugins/opencli/contract.mjs"
 import { fileURLToPath } from "node:url"
-import {
-  remoteOperations,
-  remoteModule,
-} from "../backend/plugins/remote-access/contract.mjs"
 import { projectRoot } from "./project-index.mjs"
-import {
-  mcpServiceOperations,
-  mcpServiceModule,
-} from "../backend/plugins/mcp-service/contract.mjs"
-import {
-  logsOperations,
-  logsModule,
-} from "../backend/plugins/logs/contract.mjs"
-import {
-  filebrowserOperations,
-  filebrowserModule,
-} from "../backend/plugins/filebrowser/contract.mjs"
-import {
-  memosOperations,
-  memosModule,
-} from "../backend/plugins/memos/contract.mjs"
-import {
-  keydexOperations,
-  keydexModule,
-} from "../backend/plugins/keydex/contract.mjs"
-import {
-  gitReposOperations,
-  gitReposModule,
-} from "../backend/plugins/git-repos/contract.mjs"
-import {
-  projectManagerOperations,
-  projectManagerModule,
-} from "../backend/plugins/project-manager/contract.mjs"
-import {
-  agentsMdOperations,
-  agentsMdModule,
-} from "../backend/plugins/agents-md/contract.mjs"
-import {
-  boardOperations,
-  boardModule,
-} from "../backend/plugins/board/contract.mjs"
 
 const object = (properties = {}, required = Object.keys(properties)) => ({
   type: "object",
@@ -441,102 +387,13 @@ function sourceFiles(directory) {
   )
 }
 const uses = () =>
-  sourceFiles("src")
-    .concat(sourceFiles("backend/plugins"))
-    .map((path) => ({
-      path,
-      text: readFileSync(resolve(projectRoot, path), "utf8"),
-    }))
+  sourceFiles("src").map((path) => ({
+    path,
+    text: readFileSync(resolve(projectRoot, path), "utf8"),
+  }))
 // Verified call sites. Dynamic wrappers (OpenCLI management actions) are listed
 // explicitly; module ownership alone is never evidence that an operation is used.
-const pluginCallers = {
-  "mcp-service": Object.fromEntries(
-    Object.keys(mcpServiceOperations).map((name) => [name, ["web.tsx"]])
-  ),
-  "project-manager": {
-    listSkills: ["skills-dialog.tsx"],
-    listLibrary: ["agents-compose-dialog.tsx"],
-    saveTemplate: ["agents-compose-dialog.tsx"],
-    ...Object.fromEntries(
-      ["listProjects", "chooseDirectory", "unregister", "inspectProject"].map(
-        (name) => [name, ["web.tsx"]]
-      )
-    ),
-    ...Object.fromEntries(
-      ["previewChange", "applyChange", "getReceipt"].map((name) => [
-        name,
-        ["use-project-change.ts"],
-      ])
-    ),
-    ...Object.fromEntries(
-      [
-        "inheritedMcp",
-        "importMcp",
-        "projectTrust",
-        "verifyMcp",
-        "listDefinitions",
-        "saveDefinition",
-        "readDefinition",
-      ].map((name) => [name, ["mcp-panel.tsx"]])
-    ),
-  },
-  "agents-md": Object.fromEntries(
-    Object.keys(agentsMdOperations).map((name) => [
-      name,
-      ["previewProjectEdit", "projectLibrary", "saveProjectTemplate"].includes(
-        name
-      )
-        ? ["../project-manager/host.mjs"]
-        : ["web.tsx"],
-    ])
-  ),
-  board: Object.fromEntries(
-    Object.keys(boardOperations).map((name) => [name, ["web.tsx"]])
-  ),
-  memos: Object.fromEntries(
-    Object.keys(memosOperations).map((name) => [name, ["web.tsx"]])
-  ),
-  keydex: Object.fromEntries(
-    Object.keys(keydexOperations).map((name) => [name, ["web.tsx"]])
-  ),
-  "git-repos": Object.fromEntries(
-    Object.keys(gitReposOperations).map((name) => [name, ["web.tsx"]])
-  ),
-  filebrowser: Object.fromEntries(
-    Object.keys(filebrowserOperations).map((name) => [name, ["web.tsx"]])
-  ),
-  "resource-monitor": {
-    frontend: ["src/features/plugins/resource-monitor.ts"],
-  },
-  logs: { query: ["web.tsx"], detail: ["web.tsx"] },
-  "file-workbench": {
-    git: ["git-viewer.tsx"],
-    gitDiff: ["git-viewer.tsx"],
-    tree: ["web.tsx"],
-    info: ["web.tsx"],
-    text: ["web.tsx"],
-    bytes: ["web.tsx"],
-    state: ["web.tsx"],
-    reference: ["web.tsx"],
-    selection: ["web.tsx", "pdf-viewer.tsx"],
-    view: ["web.tsx"],
-  },
-  opencli: Object.fromEntries(
-    [...openCliManagement, "status"].map((name) => [name, ["web.tsx"]])
-  ),
-  "remote-access": {
-    connection: ["web.tsx"],
-    reset: ["web.tsx"],
-    uploadReservations: ["web.tsx"],
-    uploadIsolate: ["web.tsx"],
-    directories: ["directory-chooser.tsx"],
-    uploadStart: ["upload-client.ts"],
-    uploadChunk: ["upload-client.ts"],
-    uploadFinish: ["upload-client.ts"],
-    uploadStatus: ["upload-client.ts"],
-    uploadDiscard: ["upload-client.ts"],
-  },
-}
+const pluginCallers = {}
 export function createApiDocumentation() {
   const callers = uses(),
     documents = {}
@@ -551,40 +408,11 @@ export function createApiDocumentation() {
   const register = (id, definition, facts) => {
     const request = documentSchema(definition.request),
       response = documentSchema(definition.response)
-    if (id.startsWith("opencli.") && request.properties?.expectedDaemonPid) {
-      const action = id.slice("opencli.".length)
-      const rules =
-        action === "stop"
-          ? {
-              pid: "停止时：省略按内部哨兵0处理；若后台运行，会因PID不匹配拒绝，不会猜测停止当前进程。后台已停止时无需PID。",
-              version:
-                "停止时：提供则核对当前后台版本；省略不增加该版本条件，PID条件仍成立。",
-            }
-          : ["upgrade", "uninstall"].includes(action)
-            ? {
-                pid: "升级/卸载时：后台运行则必须与实际PID一致；后台已停止时可省略。",
-                version:
-                  "升级/卸载时：后台运行则必须与实际版本一致；后台已停止时可省略。",
-              }
-            : {
-                pid: "安装/启动流程当前不使用此字段，可省略。",
-                version: "安装/启动流程当前不使用此字段，可省略。",
-              }
-      request.properties.expectedDaemonPid.description = rules.pid
-      request.properties.expectedDaemonVersion.description = rules.version
-    }
     const defaults = {
       materialPrepare: { scope: "selected" },
       conversationList: { filter: {} },
       conversationSend: { materials: [], delivery: "followUp" },
     }
-    const fileDefaults = {
-      "file-workbench.tree": { path: "." },
-      "file-workbench.text": { offset: 0, line: 1, expected: "" },
-      "file-workbench.bytes": { offset: 0, expected: "", purpose: "preview" },
-    }
-    for (const [key, value] of Object.entries(fileDefaults[id] ?? {}))
-      if (request.properties?.[key]) request.properties[key].default = value
     for (const [key, value] of Object.entries(defaults[id] ?? {}))
       if (request.properties?.[key]) request.properties[key].default = value
     const absence = {
@@ -633,21 +461,7 @@ export function createApiDocumentation() {
       consumers: consumers(id),
     })
   }
-  const plugins = {
-    "mcp-service": [mcpServiceOperations, mcpServiceModule],
-    "project-manager": [projectManagerOperations, projectManagerModule],
-    "agents-md": [agentsMdOperations, agentsMdModule],
-    board: [boardOperations, boardModule],
-    memos: [memosOperations, memosModule],
-    keydex: [keydexOperations, keydexModule],
-    "git-repos": [gitReposOperations, gitReposModule],
-    filebrowser: [filebrowserOperations, filebrowserModule],
-    "resource-monitor": [monitorOperations, monitorModule],
-    logs: [logsOperations, logsModule],
-    "file-workbench": [fileOperations, fileModule],
-    opencli: [openCliOperations, openCliModule],
-    "remote-access": [remoteOperations, remoteModule],
-  }
+  const plugins = {}
   for (const [plugin, [registered, module]] of Object.entries(plugins))
     for (const [name, operation] of Object.entries(registered)) {
       const envelope = {
@@ -661,10 +475,7 @@ export function createApiDocumentation() {
           payload: JSON.stringify(operation.example),
         },
       }
-      const output =
-        plugin === "file-workbench"
-          ? object({ value: fileDocumentationOutputs[name] })
-          : operation.documentationOutput
+      const output = operation.documentationOutput
       register(
         `${plugin}.${name}`,
         {
@@ -796,11 +607,169 @@ export function createApiDocumentation() {
         related: id === "model_request" ? Object.keys(operations) : [],
       }
     )
+  const epoch = { type: "integer", minimum: 1 }
+  const panelCommands = {
+    pet_panel_hide: [
+      "收起效率面板",
+      empty,
+      nullValue,
+      "停止当前页签的监听和采样。",
+    ],
+    pet_panel_library: [
+      "访问浮窗本地文本数据",
+      object({
+        operation: {
+          type: "string",
+          enum: [
+            "prefsGet",
+            "clipboardLocalList",
+            "clipboardLocalClear",
+            "snippetList",
+            "snippetSave",
+            "stagedList",
+            "stagedClear",
+          ],
+        },
+        input: { type: "object" },
+      }),
+      { description: "该插件操作返回的 JSON 数据。" },
+      "通过当前插件代次执行获授权的本地查询和显式写入。",
+    ],
+    pet_clipboard_watch: [
+      "设置剪贴板页签监听",
+      object({ source: { enum: ["system", "local", null] } }, []),
+      object({
+        source: { enum: ["system", "local", "off"] },
+        historyEnabled: { anyOf: [{ type: "boolean" }, { type: "null" }] },
+        epoch: { type: "integer", minimum: 0 },
+      }),
+      "开始指定来源的监听，或取消当前订阅。",
+    ],
+    pet_clipboard_list: [
+      "查询当前系统剪贴板会话",
+      object({ epoch }),
+      {
+        type: "array",
+        items: object({ id: str("系统历史项标识"), text: str("纯文本") }),
+      },
+      "仅在当前系统剪贴板会话有效时读取纯文本。",
+    ],
+    pet_clipboard_clear: [
+      "清空 Windows 剪贴板历史",
+      object({ epoch }),
+      nullValue,
+      "执行系统清空操作，Moon 本地记录和暂存分属插件操作。",
+    ],
+    pet_clipboard_copy: [
+      "复制浮窗文本",
+      object({ text: { type: "string", maxLength: 16384 } }),
+      nullValue,
+      "写入 Windows 剪贴板，附加排除标记以防回拷写入历史。",
+    ],
+  }
+  for (const [id, [title, request, response, effect]] of Object.entries(
+    panelCommands
+  )) {
+    register(
+      id,
+      {
+        title,
+        request,
+        response,
+        effect,
+        module: "桌面浮窗",
+        input: [],
+        example: {},
+        condition:
+          id === "pet_clipboard_copy"
+            ? "Moon 主窗口或可见浮窗面板。"
+            : "通过授权的 Moon 浮窗面板调用。",
+        errors: "面板或会话已关闭、插件不可用或系统接口拒绝时返回具体错误。",
+        result: response.description ?? "面板接口返回值",
+      },
+      {
+        kind: "desktop",
+        module: "桌面浮窗",
+        source: id.startsWith("pet_clipboard_")
+          ? "src-tauri/src/pet_clipboard.rs"
+          : "src-tauri/src/pet_overlay.rs",
+        storage: "Windows 剪贴板状态及当前 Moon 插件数据。",
+        responsibility: "按需承载效率面板和系统剪贴板操作。",
+        consumers: consumers(id),
+      }
+    )
+  }
+  const hotkeyRows = {
+    type: "array",
+    items: object({
+      id: str("功能标识"),
+      label: str("功能名称"),
+      group: str("所属分组"),
+      binding: { type: ["string", "null"] },
+      defaultBinding: { type: ["string", "null"] },
+      active: { type: "boolean" },
+      issue: { type: ["string", "null"] },
+    }),
+  }
+  for (const [id, title, request, response, effect] of [
+    [
+      "hotkeys_list",
+      "读取全局快捷键",
+      empty,
+      hotkeyRows,
+      "读取当前绑定、默认值及注册状态。",
+    ],
+    [
+      "hotkeys_record",
+      "切换全局快捷键录制",
+      object({ enabled: { type: "boolean" } }),
+      nullValue,
+      "录制期间临时停用 Moon 的全局绑定。",
+    ],
+    [
+      "hotkeys_set",
+      "保存全局快捷键",
+      object(
+        {
+          id: str("功能标识"),
+          binding: { type: ["string", "null"] },
+          reset: { type: "boolean" },
+        },
+        ["id", "reset"]
+      ),
+      hotkeyRows,
+      "检查冲突后保存，并立即更新系统注册。",
+    ],
+  ]) {
+    register(
+      id,
+      {
+        title,
+        request,
+        response,
+        effect,
+        module: "桌面快捷键",
+        input: [],
+        example: {},
+        condition: "通过 Moon Windows 主窗口调用。",
+        errors: "绑定格式无效或快捷键冲突时返回具体错误。",
+        result: "Windows 快捷键设置结果。",
+      },
+      {
+        kind: "desktop",
+        module: "桌面快捷键",
+        source: "src-tauri/src/hotkeys.rs",
+        storage: "hotkeys.json",
+        responsibility: "集中管理 Windows 系统全局快捷键。",
+        consumers: consumers(id),
+      }
+    )
+  }
   const entry = readFileSync(
     resolve(projectRoot, "src-tauri/src/lib.rs"),
     "utf8"
   )
-  const handler = entry.match(/generate_handler!\[([\s\S]*?)\]/)?.[1]
+  const handler = entry.match(/generate_handler!\[([\s\S]*?)\]\s*\)/)?.[1]
   if (!handler) throw new Error("无法读取 Tauri generate_handler 注册集合。")
   const actual = [...handler.matchAll(/\w+::(\w+)/g)].map((match) => match[1])
   const documented = Object.entries(documents)
@@ -832,9 +801,7 @@ export function createApiDocumentation() {
                 ).matchAll(/\b(\w+):\s*operation\(/g),
               ].map((match) => match[1])
             )
-        : [...host.matchAll(/\b(\w+):\s*operation\(/g)]
-            .map((match) => match[1])
-            .concat(plugin === "opencli" ? openCliManagement : [])
+        : [...host.matchAll(/\b(\w+):\s*operation\(/g)].map((match) => match[1])
     const declared = Object.keys(registered)
     if (
       actual.some((name) => !declared.includes(name)) ||

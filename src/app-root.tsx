@@ -9,6 +9,8 @@ import {
 import { markStartup } from "@/features/startup/boot-epoch"
 import { isRemoteWeb } from "@/lib/rpc/remote-transport"
 
+import { registerRemoteAccessPorts } from "@/features/remote-access/register-ports"
+
 const loadWorkbench = () => {
   markStartup("loadAppEntry")
   return import("./app-entry").then((entry) => {
@@ -16,17 +18,9 @@ const loadWorkbench = () => {
     return entry
   })
 }
-const remotePortModules = import.meta.glob<{
-  registerRemoteAccessPorts: () => void
-}>("../backend/plugins/remote-access/register-ports.ts")
 
 async function loadRemoteEntry() {
-  const bootstrap =
-    remotePortModules["../backend/plugins/remote-access/register-ports.ts"]
-  if (bootstrap) {
-    const { registerRemoteAccessPorts } = await loadStartupModule(bootstrap())
-    registerRemoteAccessPorts()
-  }
+  registerRemoteAccessPorts()
   return loadStartupModule(import("@/features/startup/remote-entry"))
 }
 

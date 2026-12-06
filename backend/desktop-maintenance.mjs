@@ -78,6 +78,12 @@ export class DesktopMaintenance {
     return change
   }
   async prepareUpdateShutdown(input) {
+    if (this.operationId && this.operationId !== input.operationId)
+      throw operationError(
+        "maintenance_busy",
+        "另一个维护操作正在进行。",
+        "reload"
+      )
     const ready = this.service()
     const blocking = [
       ...(ready?.conversations.maintenanceActivities() ?? []),
@@ -98,12 +104,15 @@ export class DesktopMaintenance {
         })),
       }
     }
+    this.operationId = input.operationId
+    ready?.conversations.setMaintenanceFrozen(true)
     ready?.schedules?.setFrozen(true)
     if (input.stopActive) {
       ready?.schedules?.stopPreparations()
       await ready?.conversations.stopForMaintenance()
       await ready?.jobs.stopForMaintenance()
     }
+    await ready?.freezeIngress()
     this.draining = true
     const inFlight = [...this.requests.entries()]
       .filter(([, request]) => request.operation !== "$maintenance")
@@ -122,7 +131,7 @@ export class DesktopMaintenance {
     }
     this.closed = true
     try {
-      await ready?.close({ strict: false })
+      await this.service()?.close({ strict: false })
     } catch {
       /* 宿主随后会强制终止子进程以释放文件锁。 */
     }
@@ -146,7 +155,7 @@ export class DesktopMaintenance {
           "maintenance_unconfirmed",
           "服务已进入关闭阶段，只能重新启动恢复。"
         )
-      await this.service()?.plugins.resume()
+      await this.service()?.resumeIngress()
       if (this.service())
         this.service().conversations.setMaintenanceFrozen(false)
       this.operationId = null
@@ -156,7 +165,7 @@ export class DesktopMaintenance {
     this.operationId = input.operationId
     if (this.service()) this.service().conversations.setMaintenanceFrozen(true)
     this.service()?.schedules?.setFrozen(true)
-    await this.service()?.plugins.freeze()
+    await this.service()?.freezeIngress()
     if (input.action === "freeze") return this.state(input.operationId)
     const ready = this.service()
     const conversations = this.activities().filter(

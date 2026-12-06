@@ -14,6 +14,9 @@ import { controlOperations } from "./conversation-control-contract.mjs"
 import { mcpOperations } from "./mcp-contract.mjs"
 import { extensionOperations } from "./extension-contract.mjs"
 import { scheduleOperations } from "./schedule-contract.mjs"
+import { logsOperations } from "./logs-contract.mjs"
+import { mcpGatewayOperations } from "./mcp-gateway-contract.mjs"
+import { remoteAccessOperations } from "./remote-access-contract.mjs"
 import {
   writeReceiptOperations,
   writeRequestId,
@@ -39,6 +42,9 @@ export const operations = mergeOperationGroups(
   insightOperations,
   controlOperations,
   scheduleOperations,
+  logsOperations,
+  mcpGatewayOperations,
+  remoteAccessOperations,
   {
     sessionCatalog: {
       module: "会话配置",
@@ -489,6 +495,33 @@ export const transportRecoveryByOperation = {
   conversationCommandRun: "check",
   conversationCommandRead: "reload",
   telemetryReportPerf: "none",
+  logsQuery: "reload",
+  logsDetail: "reload",
+  logsOperationQuery: "reload",
+  mcpGatewayStatus: "reload",
+  mcpGatewaySetEnabled: "check",
+  mcpGatewaySave: "check",
+  mcpGatewayReveal: "reload",
+  mcpGatewayRegister: "check",
+  mcpGatewayRotate: "check",
+  mcpGatewayRevoke: "check",
+  mcpGatewayCredentials: "reload",
+  mcpGatewayReset: "check",
+  remoteAccessStatus: "reload",
+  remoteAccessConfigure: "check",
+  remoteAccessConnection: "reload",
+  remoteAccessReset: "check",
+  remoteAccessClients: "reload",
+  remoteAccessTrust: "check",
+  remoteAccessForget: "check",
+  remoteAccessDirectories: "reload",
+  remoteAccessUploadReservations: "reload",
+  remoteAccessUploadIsolate: "check",
+  remoteAccessUploadStart: "check",
+  remoteAccessUploadChunk: "check",
+  remoteAccessUploadFinish: "check",
+  remoteAccessUploadStatus: "reload",
+  remoteAccessUploadDiscard: "check",
 }
 for (const [name, definition] of Object.entries(operations)) {
   if (!Object.hasOwn(transportRecoveryByOperation, name))
@@ -510,7 +543,9 @@ export async function dispatchOperation(service, operation, input, signal) {
   const owner = path.reduce((value, key) => value[key], service)
   const result =
     (await owner[method](
-      ...definition.args.map((key) => (key === "$signal" ? signal : input[key]))
+      ...definition.args.map((key) =>
+        key === "$signal" ? signal : key === "$input" ? input : input[key]
+      )
     )) ?? null
   assertSchema(definition.response, result, "返回结果")
   return result

@@ -76,6 +76,24 @@ export const serviceRegistry = {
     source: "backend/telemetry.mjs",
     storage: "仅追加本机诊断日志（logs/moon-node.jsonl）",
   },
+  coreLogs: {
+    ready: [],
+    source: "backend/core-logs.mjs",
+    storage:
+      "data/logs/external-tools.json（宿主写入）与 data/logs/moon-node.jsonl / moon-rust.jsonl",
+  },
+  mcpGateway: {
+    ready: [],
+    source: "backend/mcp-gateway.mjs",
+    storage:
+      "plugins/mcp-service/settings.json 与 credentials.json（actor/凭据登记表，撤销记录归档 credentials-archive.json）",
+  },
+  remoteAccess: {
+    ready: [],
+    source: "backend/remote-access/host.mjs",
+    storage:
+      "plugins/remote-access/settings.json、.secrets.json 与 clients.json；材料目录中的 uploads 接收记录",
+  },
 }
 
 /** 装配时拒绝重复公开名称，不能让后加载的领域覆盖已有操作。 */

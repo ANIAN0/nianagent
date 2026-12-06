@@ -1,0 +1,254 @@
+const object = (properties = {}, required = Object.keys(properties)) => ({
+  type: "object",
+  properties,
+  required,
+  additionalProperties: false,
+})
+const str = (description, extra = {}) => ({
+  type: "string",
+  description,
+  ...extra,
+})
+const bool = (description) => ({ type: "boolean", description })
+const num = (description, extra = {}) => ({
+  type: "integer",
+  description,
+  ...extra,
+})
+const nullable = (schema) => ({ anyOf: [schema, { type: "null" }] })
+const ref = (name) => ({ $ref: name })
+
+const text = { type: "string", maxLength: 4096 }
+const token = { type: "string", pattern: "^[a-f0-9-]{36}$" }
+
+export const remoteAccessSchemas = {
+  RemoteAccessConnection: object({
+    online: bool("与 evework 控制通道在线"),
+    issue: str("当前连接说明"),
+    clients: num("已完成握手的客户端数量"),
+    url: str("在线时的 Moon 连接链接；离线为空，包含访问能力"),
+  }),
+  RemoteAccessStatus: object({
+    enabled: bool("是否启用远程访问"),
+    origin: str("evework 网页入口地址"),
+    revision: num("配置版本", { minimum: 0 }),
+    online: bool("与 evework 控制通道在线"),
+    issue: str("当前连接说明"),
+    clients: num("已完成握手的客户端数量"),
+    url: str("在线时的 Moon 连接链接；离线为空，包含访问能力"),
+  }),
+  RemoteAccessDeviceList: object({
+    items: {
+      type: "array",
+      items: object({
+        id: str("客户端公钥标识(base64url)"),
+        state: str("trusted=已信任;pending=待本机确认", {
+          enum: ["trusted", "pending"],
+        }),
+        online: bool("当前是否在线"),
+      }),
+    },
+  }),
+}
+
+const op = (title, method, args, request, response, effect, example = {}) => ({
+  module: "远程访问",
+  method,
+  args,
+  request,
+  response,
+  title,
+  input: Object.keys(request.properties || {}),
+  result: response.$ref || "object",
+  condition: "远程访问服务已就绪。",
+  errors: "实际连接、目录、归属或上传状态失败会明确返回。",
+  effect,
+  example,
+})
+
+export const remoteAccessOperations = {
+  remoteAccessStatus: op(
+    "读取远程访问配置与连接状态",
+    "remoteAccess.status",
+    ["$signal"],
+    object(),
+    ref("RemoteAccessStatus"),
+    "读取当前启用状态、evework origin 与在线连接状态。"
+  ),
+  remoteAccessConfigure: op(
+    "更新远程访问配置",
+    "remoteAccess.configure",
+    ["$input"],
+    object(
+      {
+        revision: num("配置版本", { minimum: 0 }),
+        enabled: bool("是否启用"),
+        origin: str("evework 网页入口地址", { maxLength: 512 }),
+      },
+      ["revision"]
+    ),
+    ref("RemoteAccessStatus"),
+    "保存启用状态与网页入口地址，并按需启停远程通道。"
+  ),
+  remoteAccessConnection: op(
+    "读取远程连接",
+    "remoteAccess.connection",
+    ["$signal"],
+    object(),
+    ref("RemoteAccessConnection"),
+    "只读控制通道、客户端数和连接链接。"
+  ),
+  remoteAccessReset: op(
+    "重置远程连接身份",
+    "remoteAccess.reset",
+    ["$signal"],
+    object(),
+    ref("RemoteAccessConnection"),
+    "保存新身份、断开原客户端并重新连接，设备允许表同时清空。"
+  ),
+  remoteAccessClients: op(
+    "读取设备信任列表",
+    "remoteAccess.clients",
+    ["$signal"],
+    object(),
+    ref("RemoteAccessDeviceList"),
+    "只读已信任与待确认设备。"
+  ),
+  remoteAccessTrust: op(
+    "信任待确认设备",
+    "remoteAccess.trust",
+    ["id", "$signal"],
+    object({ id: str("客户端公钥标识", { minLength: 43, maxLength: 43 }) }),
+    ref("RemoteAccessDeviceList"),
+    "将待确认设备写入持久允许表。"
+  ),
+  remoteAccessForget: op(
+    "移除已信任设备",
+    "remoteAccess.forget",
+    ["id", "$signal"],
+    object({ id: str("客户端公钥标识", { minLength: 43, maxLength: 43 }) }),
+    ref("RemoteAccessDeviceList"),
+    "从允许表移除并断开其在线连接。"
+  ),
+  remoteAccessDirectories: op(
+    "浏览主机目录",
+    "remoteAccess.directories",
+    ["path", "$signal"],
+    object({ path: text }),
+    object({
+      path: str("解析后的绝对目录；根列表为空"),
+      parent: str("父目录；根列表为空"),
+      entries: {
+        type: "array",
+        items: object({ name: str("目录名称"), path: str("目录绝对路径") }),
+      },
+      truncated: bool("最多1000项，是否截断"),
+    }),
+    "只读实际一层目录；空 path 列出可访问磁盘根。",
+    { path: "" }
+  ),
+  remoteAccessUploadReservations: op(
+    "读取未完成接收占位",
+    "remoteAccess.uploadReservations",
+    ["$signal"],
+    object(),
+    object({
+      items: {
+        type: "array",
+        items: object({
+          token: str("原接收记录标识"),
+          version: str("本次列表观察身份，用于主动取消占位"),
+          name: str("文件名或归属损坏说明"),
+          bytes: nullable(num("声明的文件字节数")),
+          offset: nullable(num("已接收字节位置")),
+          uncertain: bool("记录损坏或已有准备/采用状态需核对"),
+        }),
+      },
+      more: bool("超过最多100条"),
+    }),
+    "读取未完成接收及观察身份，不删除副本。"
+  ),
+  remoteAccessUploadIsolate: op(
+    "取消原接收占位",
+    "remoteAccess.uploadIsolate",
+    ["$input", "$signal"],
+    object({ token, version: token }),
+    object({
+      isolated: bool("占位已取消"),
+      retained: bool("原文件副本和归属记录保留"),
+    }),
+    "核对本次列表身份后保存隔离标记，只释放接收配额，保留原副本。",
+    { token: "token-uuid", version: "version-uuid" }
+  ),
+  remoteAccessUploadStart: op(
+    "开始文件接收",
+    "remoteAccess.uploadStart",
+    ["$input", "$signal"],
+    object({
+      sessionId: text,
+      cwd: text,
+      name: text,
+      mimeType: text,
+      bytes: { type: "integer", minimum: 0, maximum: 8 * 1024 * 1024 },
+    }),
+    object({
+      token: str("接收稳定标识"),
+      offset: num("当前字节位置，初始为0"),
+    }),
+    "创建当前客户端拥有的文件接收记录及空文件。",
+    {
+      sessionId: "session-id",
+      cwd: "H:/workspace",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      bytes: 100,
+    }
+  ),
+  remoteAccessUploadChunk: op(
+    "接收字节窗口",
+    "remoteAccess.uploadChunk",
+    ["$input", "$signal"],
+    object({
+      token,
+      offset: { type: "integer", minimum: 0, maximum: 8 * 1024 * 1024 },
+      data: { type: "string", maxLength: Math.ceil((2 * 1024 * 1024) / 3) * 4 },
+    }),
+    object({ offset: num("提交后的下一字节位置") }),
+    "按原 offset 写入最多2MiB字节窗口并保存接收位置。",
+    { token: "token-uuid", offset: 0, data: "SGVsbG8=" }
+  ),
+  remoteAccessUploadFinish: op(
+    "完成接收并准备材料",
+    "remoteAccess.uploadFinish",
+    ["$input", "$signal"],
+    object({ token }),
+    object({ material: ref("MaterialReference") }),
+    "完整接收后准备原材料缓存记录，返回同一材料。",
+    { token: "token-uuid" }
+  ),
+  remoteAccessUploadStatus: op(
+    "核对原接收状态",
+    "remoteAccess.uploadStatus",
+    ["$input", "$signal"],
+    object({ token }),
+    object({
+      offset: num("已持久化的接收位置"),
+      phase: str("receiving / prepared / discarded 等实际接收阶段"),
+      material: nullable(ref("MaterialReference")),
+    }),
+    "只读原接收记录。",
+    { token: "token-uuid" }
+  ),
+  remoteAccessUploadDiscard: op(
+    "丢弃尚未采用的接收",
+    "remoteAccess.uploadDiscard",
+    ["$input", "$signal"],
+    object({ token }),
+    object({
+      removed: bool("未采用的副本已移除"),
+      retained: bool("已采用或结果未确认，副本仍保留"),
+    }),
+    "核对采用回执，只清理当前接收的未采用文件及材料缓存。",
+    { token: "token-uuid" }
+  ),
+}

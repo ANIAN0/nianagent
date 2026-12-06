@@ -16,7 +16,10 @@ export type SettingsSection =
   | "models"
   | "mcp"
   | "storage"
+  | "mcp-gateway"
   | "guidelines"
+  | "logs"
+  | "remote-access"
   | "architecture"
   | "conventions"
   | "updates"
@@ -34,6 +37,7 @@ const groups = [
   },
   {
     title: "应用",
+      { id: "mcp-gateway", label: "对外 MCP 共享" },
     sections: [
       { id: "archived", label: "已归档会话" },
       { id: "storage", label: "数据与存储" },
@@ -41,6 +45,8 @@ const groups = [
       { id: "architecture", label: "应用解耦设计" },
       { id: "conventions", label: "项目约定" },
       { id: "updates", label: "关于与更新" },
+      { id: "logs", label: "运行日志" },
+      { id: "remote-access", label: "远程访问" },
     ],
   },
 ] as const

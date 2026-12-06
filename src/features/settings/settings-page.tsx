@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef } from "react"
+import { useCallback, useEffect, useRef, type ReactNode } from "react"
 import {
   ModelSettingsContent,
   type ModelSettingsContentProps,
 } from "@/features/models/model-settings-page"
 import { McpSettings } from "@/features/mcp/mcp-settings"
+import { McpGatewaySettings } from "./mcp-gateway-settings"
 import type { McpService } from "@/features/mcp/mcp-service"
 import type { LeaveGuard } from "@/lib/navigation/leave-guard"
 import type { Conversation } from "@/lib/composer/types"
@@ -12,6 +13,8 @@ import { ArchivedConversationsSettings } from "./archived-conversations-settings
 import { ArchitectureSettings } from "./architecture-settings"
 import { ProjectConventionsSettings } from "./project-conventions-settings"
 import { StorageSettings } from "./storage-settings"
+import { LogsSettings } from "./logs-settings"
+import { RemoteAccessSettings } from "./remote-access-settings"
 import { DesignGuidelinesSettings } from "./design-guidelines-settings"
 import { UpdateSettings } from "./update-settings"
 import { GeneralSettings, type WorkspaceSettingsPort } from "./general-settings"
@@ -80,11 +83,45 @@ export function SettingsPage({
           <McpSettings service={mcpService} registerLeave={register} />
         </div>
       )}
+      {section === "mcp-gateway" && (
+        <ServiceSettingsPage title="对外 MCP 共享">
+          <McpGatewaySettings />
+        </ServiceSettingsPage>
+      )}
       {section === "storage" && <StorageSettings registerLeave={register} />}
+      {section === "logs" && (
+        <ServiceSettingsPage title="运行日志">
+          <LogsSettings />
+        </ServiceSettingsPage>
+      )}
+      {section === "remote-access" && (
+        <ServiceSettingsPage title="远程访问">
+          <RemoteAccessSettings />
+        </ServiceSettingsPage>
+      )}
       {section === "guidelines" && <DesignGuidelinesSettings />}
       {section === "architecture" && <ArchitectureSettings />}
       {section === "conventions" && <ProjectConventionsSettings />}
       {section === "updates" && <UpdateSettings registerLeave={register} />}
     </SettingsShell>
+  )
+}
+
+function ServiceSettingsPage({
+  title,
+  children,
+}: {
+  title: string
+  children: ReactNode
+}) {
+  return (
+    <div className="settings-page">
+      <div className="settings-page-inner">
+        <header>
+          <h2>{title}</h2>
+        </header>
+        {children}
+      </div>
+    </div>
   )
 }

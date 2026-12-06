@@ -281,7 +281,7 @@ export class PluginHost {
 
   notifyBuildChange() {
     this.ports.notify?.({ operation: "$notify", event: "plugins-changed" })
-    this.entries.get("remote-access")?.application?.notifyPluginChange?.()
+    this.ports.onPluginChange?.()
   }
 
   managedEntry(id) {

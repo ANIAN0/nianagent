@@ -15,6 +15,9 @@ import { issueSchemas } from "./issue-contract.mjs"
 import { extensionSchemas } from "./extension-contract.mjs"
 import { writeReceiptSchemas } from "./write-receipt-contract.mjs"
 import { scheduleSchemas } from "./schedule-contract.mjs"
+import { logsSchemas } from "./logs-contract.mjs"
+import { mcpGatewaySchemas } from "./mcp-gateway-contract.mjs"
+import { remoteAccessSchemas } from "./remote-access-contract.mjs"
 // JSON Schema subset used by runtime validation, generated TypeScript and docs.
 const string = (description, extra = {}) => ({
   type: "string",
@@ -42,6 +45,9 @@ const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
 export const schemas = {
   ...bootSchemas,
   ...telemetrySchemas,
+  ...logsSchemas,
+  ...mcpGatewaySchemas,
+  ...remoteAccessSchemas,
   ...pluginSchemas,
   ...extensionSchemas,
   ...writeReceiptSchemas,

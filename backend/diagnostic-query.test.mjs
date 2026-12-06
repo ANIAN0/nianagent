@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createBoundedJsonlLogger } from "./logger.mjs"
 import { createDiagnosticQuery } from "./diagnostic-query.mjs"
-import { activate } from "./plugins/logs/host.mjs"
+import { createCoreLogsService } from "./core-logs.mjs"
 
 test("统一诊断查询合并Node/Rust、按错误身份/时间/模块过滤，出口再次脱敏", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "moon-log-query-"))
@@ -48,8 +48,8 @@ test("统一诊断查询合并Node/Rust、按错误身份/时间/模块过滤，
     JSON.stringify({ dropped: 7, issue: "磁盘写入失败" })
   )
   const port = createDiagnosticQuery(directory, logger)
-  const plugin = await activate({ operationLog: port, logs: {} })
-  const { value } = await plugin.operations.operationQuery.execute({
+  const coreLogs = createCoreLogsService({ operationLog: port, logs: {} })
+  const value = await coreLogs.operationQuery({
     traceId: "same-trace",
   })
   assert.equal(value.records.length, 2)
@@ -72,7 +72,6 @@ test("统一诊断查询合并Node/Rust、按错误身份/时间/模块过滤，
 
 test("实际工具活动身份字段符合查看契约，额外载荷不进入文件", async (t) => {
   const { ActivityLog } = await import("./activity-log.mjs")
-  const { validatePluginValue } = await import("./plugin-helpers.mjs")
   const directory = await mkdtemp(join(tmpdir(), "moon-activity-contract-"))
   const logs = new ActivityLog(directory)
   t.after(async () => {
@@ -88,14 +87,11 @@ test("实际工具活动身份字段符合查看契约，额外载荷不进入�
     credentialId: "credential-A",
     rawPayload: "PRIVATE_BODY_SENTINEL",
   })
-  const plugin = await activate({ logs })
-  const page = await plugin.operations.query.execute({ limit: 50 })
-  validatePluginValue(plugin.operations.query.output, page)
-  assert.equal(page.value.entries[0].actorId, "agent-A")
-  assert.equal(page.value.entries[0].credentialId, "credential-A")
+  const coreLogs = createCoreLogsService({ logs })
+  const page = await coreLogs.query({ limit: 50 })
+  assert.equal(page.entries[0].actorId, "agent-A")
+  assert.equal(page.entries[0].credentialId, "credential-A")
   assert.ok(!JSON.stringify(page).includes("PRIVATE_BODY_SENTINEL"))
-  const detail = await plugin.operations.detail.execute({
-    id: page.value.entries[0].id,
-  })
-  validatePluginValue(plugin.operations.detail.output, detail)
+  const detail = await coreLogs.detail(page.entries[0].id)
+  assert.equal(detail.entry.id, page.entries[0].id)
 })

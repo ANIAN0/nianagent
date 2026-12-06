@@ -104,6 +104,8 @@ async function initializeService() {
   logStartupTiming("importServices", performance.now() - startedAt)
   const assemblyStarted = performance.now()
   if (closing) throw new Error("Moon 正在退出。")
+  if (maintenance.closed || maintenance.draining)
+    throw new Error("Moon 已进入维护关闭阶段。")
   const candidate = new MoonServices(directory, {
     dispatchRequest: dispatch,
     onStartupStep: (name, elapsed) =>
@@ -118,6 +120,15 @@ async function initializeService() {
   candidate.schedules.setFrozen(Boolean(maintenance.operationId))
   service = candidate
   try {
+    if (maintenance.operationId) {
+      await candidate.freezeIngress()
+      if (
+        !maintenance.operationId &&
+        !maintenance.draining &&
+        !maintenance.closed
+      )
+        await candidate.resumeIngress()
+    }
     if (closing) throw new Error("Moon 正在退出。")
     logStartupTiming("initializeService", performance.now() - startedAt)
     return candidate
@@ -204,9 +215,7 @@ async function dispatch(operation, input, signal) {
       module: "rpc",
       event: operation,
       level:
-        (operation === "pluginCall" &&
-          input.id === "notes-workbench" &&
-          error.issue?.module === "workbench") ||
+        (operation === "pluginCall" && error.issue?.module === "workbench") ||
         (cancelled && transportRecoveryByOperation[operation] === "reload")
           ? "debug"
           : sanitized.issue.severity === "info"
@@ -373,7 +382,7 @@ input.on("close", async () => {
   await service?.close()
   await closeRuntime()
   // Let cancelled writes reach their finally blocks before terminating Node.
-  await Promise.allSettled([...inFlight])
+  await Promise.allSettled(inFlight)
   // T20-3：退出前排空操作终态日志队列，终态记录不因进程退出丢失
   await operationLogger.close()
   process.exit(0)

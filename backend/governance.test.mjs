@@ -139,10 +139,8 @@ test("维护只使用领域活动/停止/保存核验端口，不依赖私有Map
   let active = true,
     authorization = true
   const service = {
-    plugins: {
-      freeze: async () => calls.push("freeze"),
-      resume: async () => calls.push("resume"),
-    },
+    freezeIngress: async () => calls.push("freeze"),
+    resumeIngress: async () => calls.push("resume"),
     conversations: {
       setMaintenanceFrozen: (value) => calls.push(`frozen:${value}`),
       maintenanceActivities: () =>
