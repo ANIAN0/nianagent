@@ -59,22 +59,7 @@ import {
 
 const root = fileURLToPath(new URL("./plugins/", import.meta.url))
 // 干净核心模式：仅 6 个核心系统基础设施随核心默认加载，业务插件与工作台由用户按需在线安装。
-const coreBundledPluginIds = new Set([
-  "logs",
-  "mcp-service",
-  "remote-access",
-  "resource-monitor",
-  "screen-pin",
-  "selection-translate",
-])
-// This process's module cache outlives an import record. Removing a record must
-// not erase the fact that Node has already executed that same physical source.
 const executedSources = new Set()
-const workbenchModules = new Map([
-  ["notes-workbench", "notes"],
-  ["skill-workbench", "skills"],
-  ["session-workbench", "sessions"],
-])
 
 /** Generic app/Pi/web assembly. Tool definitions belong to native Pi modules. */
 export class PluginHost {
@@ -210,24 +195,6 @@ export class PluginHost {
     } catch (error) {
       this.storageError = safeError(error)
       configuration = { entries: {}, imports: [], development: {}, aliases: {} }
-    }
-    const directories = await readdir(this.root, { withFileTypes: true }).catch(
-      (error) => {
-        if (error.code === "ENOENT") return []
-        throw error
-      }
-    )
-    for (const directory of directories.filter(
-      (item) =>
-        item.isDirectory() &&
-        identifier.test(item.name) &&
-        coreBundledPluginIds.has(item.name)
-    )) {
-      const entry = await this.loadBundledDirectory(
-        directory.name,
-        configuration
-      )
-      if (entry) this.entries.set(entry.id, entry)
     }
     for (const imported of configuration.imports) {
       const entry = this.entry(
@@ -524,19 +491,9 @@ export class PluginHost {
     return entry
   }
 
-  async workbenchBridge(id) {
-    const existing = this.entryForIdentity(id)
-    if (existing) return existing
-    if (!workbenchModules.has(id)) return undefined
-    const configuration = await this.document()
-    return this.loadBundledDirectory(id, configuration, {
-      defaultEnabled: true,
-    })
-  }
-
   async restoreFrontendSelection(id, selection) {
     if (!selection?.frontendBuildId) return
-    const entry = await this.workbenchBridge(id)
+    const entry = this.entryForIdentity(id)
     if (!entry || !this.baseBuild(entry)) return
     const load = async (buildId) => {
       const build = await readPluginBuild(this.builds.release(id, buildId))
@@ -573,8 +530,7 @@ export class PluginHost {
         this.workbench.blockUnverifiedData()
       }
     }
-    if (!(await this.builds.selection("moon-workbench")).pendingTarget)
-      await this.published.recoverGroup()
+    await this.published.recoverGroup()
     for (const [id, instance] of Object.entries(configuration.aliases)) {
       const entry = this.entries.get(instance)
       if (entry) entry.declaredId = id
@@ -1427,7 +1383,7 @@ export class PluginHost {
     return this.descriptor(entry)
   }
 
-  async applyPublication(build, signal, expectation, pairedWeb) {
+  async applyPublication(build, signal, expectation, pairedWeb, group) {
     if (pairedWeb) {
       check(
         pairedWeb.id === build.id &&
@@ -1437,11 +1393,7 @@ export class PluginHost {
       )
       this.validateBuild(pairedWeb)
     }
-    const entry =
-      this.entryForIdentity(build.id) ||
-      (build.manifest.frontendOnly === true &&
-        (await this.workbenchBridge(build.id))) ||
-      this.managedEntry(build.id)
+    const entry = this.entryForIdentity(build.id) || this.managedEntry(build.id)
     this.validateBuild(build, entry)
     this.rememberBase(entry)
     if (build.manifest.frontendOnly === true)
@@ -1473,9 +1425,9 @@ export class PluginHost {
       const affected = build.standalone
         ? [
             entry,
-            ...[...workbenchModules.keys()]
-              .map((id) => this.entries.get(id))
-              .filter(Boolean),
+            ...[...this.entries.values()].filter(
+              (item) => item.id !== entry.id && item.manifest?.workbenchModule
+            ),
           ]
         : [entry]
       const reason = affected
@@ -1532,11 +1484,17 @@ export class PluginHost {
               entry.error || "候选后台未通过激活。"
             )
           }
+          if (group) {
+            await this.workbench.assertGroupIdle()
+            await group.stopPrevious()
+          }
           if (build.standalone && entry.enabled) {
             await this.workbench.selectRelease(build.standalone, {
               journal: this.workbenchJournal(build.buildId, previous, signal),
+              group,
             })
           } else {
+            if (group) await group.activate()
             if (build.id === "moon-workbench") {
               const selection = await this.builds.selection(build.id)
               check(
@@ -1878,7 +1836,10 @@ export class PluginHost {
     await this.discover()
     await Promise.allSettled(
       [...this.entries.values()]
-        .filter((entry) => entry.enabled && entry.manifest)
+        .filter(
+          (entry) =>
+            entry.enabled && entry.manifest && !this.published.isBlocked(entry)
+        )
         .map((entry) => this.start(entry))
     )
   }
@@ -1935,8 +1896,7 @@ export class PluginHost {
           const directory = this.dataDirectory(entry)
           await mkdir(directory, { recursive: true })
           if (inactive()) return
-          const workbenchKind =
-            entry.sourceKind === "bundled" && workbenchModules.get(entry.id)
+          const workbenchKind = entry.manifest?.workbenchModule
           const common = {
             directory,
             configuration: JSON.parse(configuration),
@@ -2026,7 +1986,9 @@ export class PluginHost {
             registerRemoteContextResolver,
             workbenchSessionUrl: this.workbench.verifiedSessionUrl,
             workbench: (operations) =>
-              this.workbench.forModule(workbenchKind, operations),
+              workbenchKind
+                ? this.workbench.forModule(workbenchKind, operations)
+                : undefined,
             mcp: this.ports.projectMcp,
             projects: this.projects,
             diagnostics: this.ports.diagnostics,
@@ -2052,7 +2014,8 @@ export class PluginHost {
               entry.runtime,
               { url, timeout, switchControl: this.ports.switchControl }
             )
-            if (entry.warmBuild) await application.warm()
+            if (entry.warmBuild || entry.manifest.appStartup === "eager")
+              await application.warm()
           } else {
             this.recordExecution(entry)
             activating = import(url).then((module) =>
@@ -2070,6 +2033,55 @@ export class PluginHost {
             "应用入口须声明实际资源释放方法。"
           )
           this.validateSharedTools(application.sharedTools || [])
+        }
+        if (!app && entry.manifest.workbenchModule) {
+          const supervisor = this.workbench.forModule(
+            entry.manifest.workbenchModule,
+            {
+              status: {
+                readOnly: true,
+                input: {
+                  type: "object",
+                  properties: {},
+                  additionalProperties: false,
+                },
+                output: {
+                  type: "object",
+                  required: ["value"],
+                  properties: {
+                    value: {
+                      type: "object",
+                      required: [
+                        "running",
+                        "url",
+                        "port",
+                        "revision",
+                        "issue",
+                        "logIssue",
+                      ],
+                      properties: {
+                        running: { type: "boolean" },
+                        url: { type: "string" },
+                        port: { type: "integer" },
+                        revision: { type: "integer" },
+                        issue: { type: "string" },
+                        logIssue: { type: "string" },
+                      },
+                      additionalProperties: false,
+                    },
+                  },
+                  additionalProperties: false,
+                },
+              },
+            }
+          )
+          application = {
+            operations: { status: supervisor.baseOperations.status },
+            close: supervisor.close,
+            quiesce: supervisor.quiesce,
+            resume: supervisor.resume,
+            status: supervisor.statusText,
+          }
         }
         if (!current()) {
           if (entry.runtime?.scope.isClosed())
@@ -2252,18 +2264,6 @@ export class PluginHost {
       sharedServices: this.workbench.runtimeSnapshot(),
     }
   }
-  async list(signal) {
-    signal?.throwIfAborted()
-    await this.initialize()
-    const legacy = await this.ports.extensions.list(signal)
-    return [...this.entries.values()]
-      .map((entry) => this.descriptor(entry))
-      .concat(
-        legacy.map((item) => ({
-          id: `legacy-${item.id}`,
-          name: item.name,
-          description: item.description,
-          version: item.version,
   async petProject(recent) {
     try {
       const entry = this.entryForIdentity("project-manager")
@@ -2287,6 +2287,18 @@ export class PluginHost {
     return project ? { ...summary, activeProjectName: project.name } : summary
   }
 
+  async list(signal) {
+    signal?.throwIfAborted()
+    await this.initialize()
+    const legacy = await this.ports.extensions.list(signal)
+    return [...this.entries.values()]
+      .map((entry) => this.descriptor(entry))
+      .concat(
+        legacy.map((item) => ({
+          id: `legacy-${item.id}`,
+          name: item.name,
+          description: item.description,
+          version: item.version,
           source: item.id,
           sourceKind: "legacy",
           installed: true,
@@ -2371,6 +2383,10 @@ export class PluginHost {
     webGeneration
   ) {
     await this.discover()
+    check(
+      !this.published.isBlocked(this.entries.get(id) || { id }),
+      "请等待工作台组合更新或恢复完成。"
+    )
     const assertBuild = () => {
       if (generation !== undefined || webGeneration !== undefined)
         this.checkBuildExpectation(
@@ -2690,6 +2706,7 @@ export class PluginHost {
     return this.list(signal)
   }
   async lease(entry, action) {
+    check(!this.published.isBlocked(entry), "工作台组合正在切换。")
     check(
       entry.state === "active" && !this.closed && !this.frozen,
       "插件已停用或正在释放。"
@@ -3035,6 +3052,16 @@ export class PluginHost {
               },
             })
           }
+          const shutdownOp = entry.manifest.sessionHooks?.shutdown
+          if (shutdownOp) {
+            native.on("session_shutdown", async () => {
+              if (entry.state !== "active" || entry.generation !== generation)
+                return
+              const finish = entry.application?.operations?.[shutdownOp]
+              if (lastToolContext && finish)
+                await finish.execute({}, lastToolContext)
+            })
+          }
           await module?.default(native, {
             application: entry.application,
             configuration: JSON.parse(entry.configuration),
@@ -3052,16 +3079,6 @@ export class PluginHost {
   }
   prepareNative(result, scope = {}) {
     for (const extension of result.extensions) {
-          const shutdownOp = entry.manifest.sessionHooks?.shutdown
-          if (shutdownOp) {
-            native.on("session_shutdown", async () => {
-              if (entry.state !== "active" || entry.generation !== generation)
-                return
-              const finish = entry.application?.operations?.[shutdownOp]
-              if (lastToolContext && finish)
-                await finish.execute({}, lastToolContext)
-            })
-          }
       const entry = [...this.entries.values()].find(
         (candidate) =>
           candidate.paths?.some(

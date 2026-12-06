@@ -165,6 +165,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
   let closed = false
   let connecting
   let changing
+  let activatingGroup = false
   let releasing
   let closing
   const activeModules = new Set()
@@ -238,6 +239,9 @@ export function createWorkbenchSupervisor(plugins, logs) {
         (!candidate ||
           (body.protocol === 1 && body.developmentId === candidate.identity)) &&
         (!release || body.buildId === release.buildId) &&
+        [...activeModules].every((token) =>
+          body.modules?.includes(token.description)
+        ) &&
         (!pluginRelease || body.protocol === pluginRelease.protocol) &&
         (![...activeModules].some((token) => token.description === "skills") ||
           (body.skillManagementVersion === 1 &&
@@ -278,6 +282,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
     const env = {
       ...process.env,
       MOON_WORKBENCH_BUILD_ID: release?.buildId,
+      MOON_WORKBENCH_PLUGIN_CONFIG: join(plugins, "configuration.json"),
       MOON_WORKBENCH_LINK_TOKEN: linkToken || undefined,
       PORT: String(port),
       HOSTNAME: "127.0.0.1",
@@ -574,7 +579,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
       },
       async close() {
         paused = true
-        if (!activeModules.delete(moduleToken)) return
+        if (!activeModules.delete(moduleToken) || activatingGroup) return
         if (activeModules.size > 0 || closed) return
         // 所有工作台模块均已停用：回收 Moon 自启的子进程，不干涉外部进程。
         await changing?.catch(() => {})
@@ -597,6 +602,18 @@ export function createWorkbenchSupervisor(plugins, logs) {
   }
 
   return {
+    async assertGroupIdle() {
+      if (!child) return
+      const response = await fetch(`${baseUrl()}/api/health`, {
+        headers: requestHeaders(),
+        redirect: "error",
+        signal: AbortSignal.timeout(5000),
+      })
+      check(
+        response.ok && (await response.json()).activeWrites === 0,
+        "共享工作台仍有写请求或无法确认空闲，请稍后重试。"
+      )
+    },
     async installedBuildId() {
       try {
         return (await installedRelease())?.buildId ?? ""
@@ -624,7 +641,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
     },
     async selectRelease(
       release,
-      { startup = false, journal = undefined } = {}
+      { startup = false, journal = undefined, group = undefined } = {}
     ) {
       if (startup) {
         if (recovery || unverifiedData) return
@@ -682,9 +699,29 @@ export function createWorkbenchSupervisor(plugins, logs) {
             await advance("validating")
           }
           pickRelease(release)
-          if (intent || (restart && activeModules.size)) {
+          if (group || intent || (restart && activeModules.size)) {
             adopt(await connect(settings.port))
             attempted = true
+          }
+          if (group) {
+            const response = await fetch(`${baseUrl()}/api/health`, {
+              headers: requestHeaders(),
+              redirect: "error",
+              signal: AbortSignal.timeout(5000),
+            })
+            const body = await response.json()
+            check(
+              response.ok &&
+                body.buildId === release.buildId &&
+                group.modules.every((id) => body.modules?.includes(id)),
+              "候选工作台未提供组合所需的模块。"
+            )
+            activatingGroup = true
+            try {
+              await group.activate()
+            } finally {
+              activatingGroup = false
+            }
           }
           if (journal) await journal.commit()
         } catch (error) {

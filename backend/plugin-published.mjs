@@ -143,6 +143,10 @@ async function json(url, signal) {
 export class PublishedPlugins {
   constructor(host) {
     this.host = host
+    this.blocked = new Set()
+  }
+  isBlocked(entry) {
+    return this.blocked.has(entry.id) || this.blocked.has(entry.declaredId)
   }
   async sources(action, source, signal) {
     this.host.assertLocalManagement()
@@ -363,87 +367,160 @@ export class PublishedPlugins {
       })
     if (!record) return
     const service = await this.host.builds.selection("moon-workbench")
-    if (service.pendingTarget)
-      throw new Error("共享工作台正在恢复，请先处理迁移。")
+    for (const { id } of record.pages) this.blocked.add(id)
+    if (service.pendingTarget && !live) return
+    check(!service.pendingTarget, "共享工作台正在恢复，请先处理迁移。")
     if (service.buildId === record.target) {
       for (const { id, next } of record.pages) {
-        const build = await readPluginBuild(
-          this.host.builds.release(id, next.frontendBuildId)
-        )
+        const load = async (buildId) => {
+          if (!buildId) return undefined
+          const build = await readPluginBuild(
+            this.host.builds.release(id, buildId)
+          )
+          check(
+            build.id === id && build.buildId === buildId,
+            "工作台组成员构建不匹配。"
+          )
+          return build
+        }
+        const backend = await load(next.buildId)
+        const web = await load(next.frontendBuildId)
         check(
-          build.manifest.frontendOnly === true && build.id === id,
-          "共享工作台页面制品无效。"
+          !web || web.manifest.frontendOnly === true,
+          "工作台页面制品无效。"
         )
         await replaceJson(this.host.builds.pointer(id), next)
-      }
-      if (live) {
-        for (const { id, next } of record.pages) {
-          const entry = await this.host.workbenchBridge(id)
-          check(
-            entry && this.host.baseBuild(entry),
-            "缺少工作台页面所需的宿主模块。"
+        if (!live) continue
+        const entry =
+          this.host.entryForIdentity(id) || this.host.managedEntry(id)
+        if (backend) {
+          if (entry.managed && !entry.manifest)
+            entry.configuration = JSON.stringify(
+              backend.manifest.defaultConfiguration ?? {}
+            )
+          if (
+            (!entry.development || this.host.safeMode) &&
+            entry.backendBuild?.buildId !== backend.buildId
           )
-          const build = await readPluginBuild(
-            this.host.builds.release(id, next.frontendBuildId)
-          )
-          this.host.entries.set(entry.id, entry)
-          entry.publishedFrontendBuild = build
-          entry.previousFrontendBuildId = next.previousFrontendBuildId
-          entry.lastPublication = "frontend"
-          if (!entry.development || this.host.safeMode)
-            this.host.useWebBuild(entry, build)
+            await this.replaceBackend(entry, backend)
+          entry.publishedBuild = backend
+          entry.previousBuildId = next.previousBuildId
         }
-        this.host.notifyBuildChange()
+        entry.publishedFrontendBuild = web
+        entry.previousFrontendBuildId = next.previousFrontendBuildId
+        entry.lastPublication = next.lastPublication
+        if (!entry.development || this.host.safeMode)
+          this.host.useWebBuild(
+            entry,
+            web || backend || this.host.baseBuild(entry)
+          )
+        this.host.entries.set(entry.id, entry)
       }
     }
     await rm(this.groupJournal, { force: true })
+    for (const { id } of record.pages) this.blocked.delete(id)
+    if (live) this.host.notifyBuildChange()
+  }
+
+  async replaceBackend(entry, build) {
+    if (entry.state !== "disabled") await this.host.stop(entry)
+    this.host.useBackendBuild(entry, build)
+    if (!entry.enabled || !build) return
+    entry.warmBuild = true
+    try {
+      await this.host.start(entry)
+      check(entry.state === "active", entry.error || "工作台后台未通过激活。")
+    } finally {
+      entry.warmBuild = false
+    }
   }
 
   async applyGroup(service, pages, prepared, signal) {
-    const records = []
+    const changes = []
     for (const item of pages) {
-      const build = prepared.get(item.id).plugin
-      if (!build) continue
-      const entry = await this.host.workbenchBridge(item.id)
-      check(
-        entry &&
-          this.host.baseBuild(entry) &&
-          build.manifest.frontendOnly === true &&
-          !prepared.get(item.id).backend,
-        "共享工作台组合要求页面包声明独立前端，并已安装基础应用。"
-      )
-      const exp = prepared.get(item.id).expectation
-      this.host.checkBuildExpectation(
-        this.host.entryForIdentity(item.id),
-        exp.generation,
-        exp.webGeneration
-      )
-      const pointer = await this.host.builds.selection(item.id)
-      records.push({
-        id: item.id,
-        next: {
-          ...pointer,
-          paired: false,
-          frontendBuildId: build.buildId,
-          previousFrontendBuildId: pointer.frontendBuildId,
-          lastPublication: "frontend",
-        },
-      })
+      const { plugin, backend, expectation } = prepared.get(item.id)
+      const entry =
+        this.host.entryForIdentity(item.id) || this.host.managedEntry(item.id)
+      const before = await this.host.builds.selection(item.id)
+      const app =
+        backend || (plugin?.manifest.frontendOnly !== true ? plugin : undefined)
+      const web = plugin?.manifest.frontendOnly === true ? plugin : undefined
+      const base = this.host.baseBuild(entry)
+      check(app || base, "工作台页面缺少基础应用。")
+      const next = {
+        ...before,
+        ...(app && { buildId: app.buildId, previousBuildId: before.buildId }),
+        ...(web && {
+          frontendBuildId: web.buildId,
+          previousFrontendBuildId: before.frontendBuildId,
+        }),
+        ...(app || web
+          ? {
+              paired: !!(app && web),
+              lastPublication: app ? "backend" : "frontend",
+            }
+          : {}),
+      }
+      changes.push({ id: item.id, entry, app, base, expectation, next })
+    }
+    const stopped = []
+    const group = {
+      modules: changes
+        .map(({ app, base }) => (app || base)?.manifest.workbenchModule)
+        .filter(Boolean),
+      stopPrevious: async () => {
+        for (const { id, entry, expectation } of changes) {
+          this.host.checkBuildExpectation(
+            this.host.entryForIdentity(id),
+            expectation.generation,
+            expectation.webGeneration
+          )
+          const reason = this.host.buildWaitReason(entry)
+          if (reason) throw new Error(reason)
+        }
+        for (const change of changes) {
+          if (
+            !change.app ||
+            !change.entry.enabled ||
+            (change.entry.development && !this.host.safeMode)
+          )
+            continue
+          stopped.push(change)
+          await this.host.stop(change.entry)
+        }
+      },
+      activate: async () => {
+        for (const { entry, app } of stopped)
+          await this.replaceBackend(entry, app)
+      },
     }
     await replaceJson(
       this.groupJournal,
-      { target: service.buildId, pages: records },
+      {
+        target: service.buildId,
+        pages: changes.map(({ id, next }) => ({ id, next })),
+      },
       { signal }
     )
+    for (const { id } of changes) this.blocked.add(id)
     try {
       await this.host.applyPublication(
         service,
         signal,
-        prepared.get("moon-workbench").expectation
+        prepared.get("moon-workbench").expectation,
+        undefined,
+        group
       )
-    } finally {
-      await this.recoverGroup(true)
+    } catch (error) {
+      const pointer = await this.host.builds.selection("moon-workbench")
+      if (pointer.buildId !== service.buildId) {
+        for (const { entry, base } of stopped.reverse())
+          await this.replaceBackend(entry, base)
+      }
+      if (!pointer.pendingTarget) await this.recoverGroup(true)
+      throw error
     }
+    await this.recoverGroup(true)
   }
 
   async apply(tag, selection, signal) {
@@ -480,6 +557,12 @@ export class PublishedPlugins {
           missingDependents.length === 0,
           `更新共享工作台服务需同时更新已安装的关联页面：${missingDependents.map((item) => item.view.name).join("、")}。`
         )
+        for (const item of catalog.items)
+          if (
+            item.dependencies.includes("moon-workbench") &&
+            item.view.installed.trim()
+          )
+            requested.add(item.id)
       }
       const results = []
       const ordered = [...requested].sort(
@@ -515,12 +598,13 @@ export class PublishedPlugins {
       if (service && pages.length) {
         const group = ["moon-workbench", ...pages.map((item) => item.id)]
         try {
-          for (const id of group)
+          for (const { id } of pages)
             if (errors.has(id)) throw new Error(errors.get(id))
           await this.applyGroup(service, pages, prepared, signal)
           for (const id of group)
             results.push({ id, ok: true, message: "已应用工作台组合" })
         } catch (error) {
+          errors.set("moon-workbench", safeError(error))
           for (const id of group)
             results.push({ id, ok: false, message: safeError(error) })
         }

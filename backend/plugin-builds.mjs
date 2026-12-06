@@ -199,6 +199,14 @@ async function packageMetadata(directory) {
       (moon.app && moon.appRuntime === "on-demand-process"),
     "插件后台运行方式无效。"
   )
+  if (moon.workbenchModule !== undefined) {
+    check(
+      typeof moon.workbenchModule === "string" &&
+        identifier.test(moon.workbenchModule) &&
+        moon.workbenchModule !== "api",
+      "工作台模块需要有效的页面路径标识。"
+    )
+  }
   if (moon.appRuntime === "on-demand-process") {
     const operations = moon.operations
     check(
@@ -270,14 +278,6 @@ async function packageMetadata(directory) {
         }
       }
     }
-  }
-  for (const dependency of Object.values({
-    ...metadata.dependencies,
-    ...metadata.optionalDependencies,
-  })) {
-    check(
-      typeof dependency === "string" && !/^(workspace|link):/.test(dependency),
-      "插件运行依赖必须在包内完成解析。"
     if (moon.sessionHooks !== undefined) {
       check(
         moon.sessionHooks &&
@@ -301,6 +301,14 @@ async function packageMetadata(directory) {
         "桌面能力声明无效。"
       )
     }
+  }
+  for (const dependency of Object.values({
+    ...metadata.dependencies,
+    ...metadata.optionalDependencies,
+  })) {
+    check(
+      typeof dependency === "string" && !/^(workspace|link):/.test(dependency),
+      "插件运行依赖必须在包内完成解析。"
     )
     if (dependency.startsWith("file:"))
       await inside(directory, dependency.slice(5), "directory")
@@ -422,6 +430,15 @@ export async function readPluginBuild(
     standalone,
     manifest: {
       ...moon,
+      ...(moon.workbenchModule && !app && moon.configurationSchema === undefined
+        ? {
+            configurationSchema: {
+              type: "object",
+              properties: {},
+              additionalProperties: false,
+            },
+          }
+        : {}),
       name: metadata.displayName || metadata.name || moon.id,
       description: metadata.description || "Moon 插件",
       version: metadata.version,

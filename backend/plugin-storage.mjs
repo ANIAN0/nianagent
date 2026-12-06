@@ -5,6 +5,15 @@ import lockfile from "proper-lockfile"
 import { replaceJson, withAcquiredLock } from "./atomic-file.mjs"
 import { readSavedJson } from "./plugin-sdk/json-file.mjs"
 
+export async function readLegacyPluginEntry(directory, id) {
+  const saved = await readSavedJson(
+    resolve(directory, "plugins", "configuration.json"),
+    null,
+    "旧插件"
+  )
+  return saved?.version === 1 ? saved.entries?.[id] : undefined
+}
+
 export function maskCredential(raw) {
   return !raw
     ? ""
