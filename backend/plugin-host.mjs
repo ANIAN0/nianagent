@@ -306,7 +306,7 @@ export class PluginHost {
     return (
       entry.publishedFrontendBuild ||
       (entry.publishedBuild?.manifest.webEntry && entry.publishedBuild) ||
-      (base?.manifest.webEntry && base)
+      (base?.manifest.webEntry ? base : undefined)
     )
   }
 
