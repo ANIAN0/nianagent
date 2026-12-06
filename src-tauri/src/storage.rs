@@ -513,9 +513,7 @@ fn is_startup_skip_dir(relative_path: &Path) -> bool {
     let Some(first) = components.next().and_then(|c| c.as_os_str().to_str()) else {
         return false;
     };
-    let rest: Vec<&str> = components
-        .filter_map(|c| c.as_os_str().to_str())
-        .collect();
+    let rest: Vec<&str> = components.filter_map(|c| c.as_os_str().to_str()).collect();
     if rest.is_empty() {
         return matches!(first, "webview" | "tmp" | "logs");
     }

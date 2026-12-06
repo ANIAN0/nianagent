@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react"
 import { Database, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -14,6 +15,15 @@ import { CopyButton } from "./copy-button"
 import { ForkAction } from "../controls/fork-action"
 import type { ConversationStatistics } from "@/contracts/rpc.generated"
 import "./messages.css"
+
+function subscribeDay(onChange: () => void) {
+  window.addEventListener("focus", onChange)
+  return () => window.removeEventListener("focus", onChange)
+}
+
+function localDay() {
+  return new Date().setHours(0, 0, 0, 0)
+}
 
 function formatCompactTokens(value: number): string {
   if (value >= 1_000_000) return `${Number((value / 1_000_000).toFixed(1))}M`
@@ -49,7 +59,7 @@ export function MessageActions({
   forkPending?: boolean
 }) {
   const date = time === undefined ? undefined : new Date(time)
-  const today = new Date()
+  const today = new Date(useSyncExternalStore(subscribeDay, localDay))
   const sameDay = date?.toDateString() === today.toDateString()
   const clock =
     date && !Number.isNaN(date.getTime()) ? (

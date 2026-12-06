@@ -56,7 +56,7 @@ function hasActualPath(material: Material) {
 function canPreparePath(material: Material) {
   return (
     hasActualPath(material) &&
-    (material.type !== "image" || /^preparing:/.test(material.id))
+    (material.type !== "image" || material.id.startsWith("preparing:"))
   )
 }
 
@@ -693,7 +693,7 @@ export function useMaterialPreparation({
     const file = getUploadRetrySource(service, sessionId, cwd, id)
     if (
       original.type === "image" &&
-      /^preparing:/.test(id) &&
+      id.startsWith("preparing:") &&
       original.retryable !== false &&
       !file &&
       !retrySources.current.has(id) &&

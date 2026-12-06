@@ -168,8 +168,8 @@ export class ConversationPermissions {
     return null
   }
   cancel(state) {
-    for (const item of [...this.pending.values()])
-      if (item.state === state) item.finish("cancel")
+    const pending = [...this.pending.values()]
+    for (const item of pending) if (item.state === state) item.finish("cancel")
   }
   factory(state) {
     return (pi) =>

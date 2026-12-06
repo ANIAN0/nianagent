@@ -772,12 +772,12 @@ export class ExtensionService {
       const payload = json(presentation.data)
       check(Buffer.byteLength(payload) <= 65536, "扩展展示结果过大。")
       piResult.details = {
-        ...(piResult.details || {}),
+        ...piResult.details,
         moonPresentation: { kind: kind.kind, version: kind.version, payload },
       }
     }
     piResult.details = {
-      ...(piResult.details || {}),
+      ...piResult.details,
       moonExtension: {
         apiVersion: 1,
         id: manifest.id,

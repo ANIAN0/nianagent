@@ -98,20 +98,22 @@ export function mountComposerEditor({
     selectionStart: {
       configurable: true,
       get: () => selectionOffset("start"),
-      set: (start: number) =>
+      set: (start: number) => {
         editor.update(
           () => setCaret(start, Math.max(start, selectionOffset("end"))),
           { discrete: true }
-        ),
+        )
+      },
     },
     selectionEnd: {
       configurable: true,
       get: () => selectionOffset("end"),
-      set: (end: number) =>
+      set: (end: number) => {
         editor.update(
           () => setCaret(Math.min(end, selectionOffset("start")), end),
           { discrete: true }
-        ),
+        )
+      },
     },
     setSelectionRange: {
       configurable: true,

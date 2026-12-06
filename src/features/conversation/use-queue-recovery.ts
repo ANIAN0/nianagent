@@ -261,7 +261,8 @@ export function useQueueRecovery({
           }
           publishQueueRecovery()
         }
-        for (const record of [...queueRecoveries.current.values()]) {
+        const recoveries = [...queueRecoveries.current.values()]
+        for (const record of recoveries) {
           if (record.sessionId !== id) continue
           signal?.throwIfAborted()
           const identity = queueOperationIdentity(record)

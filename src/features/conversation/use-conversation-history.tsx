@@ -123,7 +123,11 @@ export function useConversationHistory({
   const { version, phase, runId, statistics, historyNotice } = snapshot ?? {}
   const forkDisabledReason = snapshot?.control?.forkDisabledReason
   const items = useMemo(() => {
-    let turnNumber = 0
+    const turnNumbers = new Map(
+      turns
+        .filter((turn) => turn.user)
+        .map((turn, index) => [turn.id, index + 1])
+    )
     return turns.map((turn, index) => {
       const tail = turn.tail
       const records = byTurn.get(turn.id) ?? noTurnRecords
@@ -194,7 +198,7 @@ export function useConversationHistory({
         ),
         ...(turn.user
           ? {
-              turn: ++turnNumber,
+              turn: turnNumbers.get(turn.id)!,
               prompt: turn.user.text,
               response: turn.response,
             }

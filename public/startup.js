@@ -37,7 +37,7 @@ window.moonInitialBootFailure = function (kind) {
         return
       }
       console.warn("[moon-boot] 重载后仍失败，进入恢复页")
-    } catch (error) {
+    } catch {
       /* 存储不可用时直接显示失败。 */
     }
   } else {

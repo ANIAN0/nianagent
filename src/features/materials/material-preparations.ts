@@ -74,6 +74,7 @@ export class MaterialPreparationSet extends Set<string> {
     return true
   }
   override clear() {
-    for (const id of [...super.values()]) this.delete(id)
+    const ids = [...super.values()]
+    for (const id of ids) this.delete(id)
   }
 }

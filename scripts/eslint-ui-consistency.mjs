@@ -33,7 +33,7 @@ function literalValue(item) {
 }
 
 function buttonImports(node, names) {
-  if (!/components\/ui\/button$/.test(node.source.value)) return
+  if (!node.source.value.endsWith("components/ui/button")) return
   for (const specifier of node.specifiers) {
     if (
       specifier.type === "ImportSpecifier" &&

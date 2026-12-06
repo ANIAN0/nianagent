@@ -430,7 +430,7 @@ export function collectProject() {
         "/index.tsx",
       ].map((suffix) => base + suffix),
     ]
-    if (/\.js$/.test(base))
+    if (base.endsWith(".js"))
       candidates.push(base.slice(0, -3) + ".ts", base.slice(0, -3) + ".tsx")
     if (reference.startsWith("/")) candidates.push(`public/${base}`)
     if (
@@ -508,7 +508,7 @@ export function collectProject() {
       }
     file.references = [...found]
     for (const path of found) byPath.get(path).usedBy.push(file.path)
-    if (/\/manifest\.json$/.test(file.path))
+    if (file.path.endsWith("/manifest.json"))
       file.entries.push("由应用插件 manifest 发现")
     if (
       /^(?:index\.html|src-tauri\/src\/(?:main|lib)\.rs|backend\/rpc\.mjs)$/.test(
@@ -522,7 +522,7 @@ export function collectProject() {
       )
     )
       file.entries.push("工具链 / 配置入口")
-    if (/^public\//.test(file.path))
+    if (file.path.startsWith("public/"))
       file.entries.push("由网页静态资源目录提供；具体资源引用可能由运行时产生")
   }
   const issues = []

@@ -56,6 +56,8 @@ export function useMaterialPicker({
     "button" | "file" | "slash" | "skill"
   >("button")
   const [resourceKind, setResourceKind] = useState<"file" | "skill">("file")
+  const [activeSkill, setActiveSkill] = useState<string>()
+  const [leadingQuery, setLeadingQuery] = useState(false)
   const queryRange = useRef({ start: 0, end: 0 })
   const composing = useRef(false)
   const composingUntil = useRef(0)
@@ -112,6 +114,9 @@ export function useMaterialPicker({
     if (!textarea || !onTextChange || disabled || inactive) return
     let compositionTimer: ReturnType<typeof setTimeout> | undefined
     function inspect(event?: Event) {
+      setActiveSkill(
+        textarea!.value.trimStart().match(/^\/skill:([^\s]+)/u)?.[1]
+      )
       if (manualActivation.current) return
       if (composing.current || Date.now() < composingUntil.current) return
       if (document.activeElement !== textarea) {
@@ -151,6 +156,7 @@ export function useMaterialPicker({
       const key = selectionKey(textarea!)
       if (dismissedQuery.current === key) return
       dismissedQuery.current = null
+      setLeadingQuery(current.start === 0)
       queryRange.current = { start: current.start, end: current.end }
       setInputMode(current.mode)
       setPane("resources")
@@ -218,6 +224,9 @@ export function useMaterialPicker({
     setActive(0)
     const textarea = composerEditor(anchorRef?.current)
     if (textarea) {
+      setActiveSkill(
+        textarea.value.trimStart().match(/^\/skill:([^\s]+)/u)?.[1]
+      )
       dismissedQuery.current = selectionKey(textarea)
       // focus dispatches synchronously while React still has the previous
       // query-mode listener. It must not close this explicit button opening.
@@ -331,9 +340,7 @@ export function useMaterialPicker({
           )),
       selected:
         item.kind === "Skill"
-          ? composerEditor(anchorRef?.current)
-              ?.value.trimStart()
-              .match(/^\/skill:([^\s]+)/u)?.[1] === item.name
+          ? activeSkill === item.name
           : selected.some(
               (value) =>
                 value.id === item.id ||
@@ -346,7 +353,7 @@ export function useMaterialPicker({
     pane === "resources"
       ? [
           ...(inputMode === "slash" &&
-          queryRange.current.start === 0 &&
+          leadingQuery &&
           (onInsert || onTextChange)
             ? [
                 {

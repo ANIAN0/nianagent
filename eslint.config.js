@@ -4,7 +4,6 @@ import reactHooks from "eslint-plugin-react-hooks"
 import reactRefresh from "eslint-plugin-react-refresh"
 import tseslint from "typescript-eslint"
 import { defineConfig, globalIgnores } from "eslint/config"
-import path from "node:path"
 import moonUi from "./scripts/eslint-ui-consistency.mjs"
 import { moonBoundary } from "./scripts/eslint-module-boundaries.mjs"
 
@@ -14,15 +13,11 @@ export default defineConfig([
     "src-tauri/runtime",
     "src-tauri/target",
     ".dev",
-    "apps/workbench/.next/",
-    "apps/workbench/.dev/next/",
-    "apps/workbench/.releases/",
   ]),
   {
     files: [
       "backend/**/*.mjs",
       "scripts/**/*.mjs",
-      "apps/workbench/src/server/**/*.mjs",
     ],
     extends: [js.configs.recommended],
     languageOptions: { globals: globals.node },

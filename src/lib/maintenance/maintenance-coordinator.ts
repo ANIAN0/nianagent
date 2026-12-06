@@ -86,7 +86,8 @@ export function useMaintenanceBlocker(
 }
 export async function saveForMaintenance() {
   const blockers: Activity[] = []
-  for (const [key, save] of [...participants]) {
+  const registered = [...participants]
+  for (const [key, save] of registered) {
     if (!participants.has(key)) continue
     try {
       const result = await save()
