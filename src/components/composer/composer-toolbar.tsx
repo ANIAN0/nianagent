@@ -23,6 +23,7 @@ export type ComposerToolbarProps = {
   materialsDisabledReason?: string
   allowCompact?: boolean
   leadingControls?: ReactNode
+  extraActions?: ReactNode
   sendControl?: ReactNode
   sessionId?: string
   data: Pick<
@@ -56,6 +57,7 @@ export function ComposerToolbar({
   materialsDisabledReason,
   allowCompact = false,
   leadingControls,
+  extraActions,
   sendControl,
   sessionId,
   data,
@@ -143,6 +145,7 @@ export function ComposerToolbar({
           workspacePath={workspacePath}
           onChange={(session) => onChange({ session })}
         />
+        {extraActions}
         {sendControl ?? (
           <SendControl
             disabled={!canSubmit}

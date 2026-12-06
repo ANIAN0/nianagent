@@ -649,5 +649,6 @@
   "src/features/pet-overlay/pet-panel-window.tsx": "按浮窗面板可见性和当前页签管理业务订阅。",
   "src/features/settings/shortcut-settings.tsx": "录制、清除和恢复 Windows 全局快捷键。",
   "src/lib/rpc/resource-monitor.ts": "通过正式插件调用处理浮窗偏好迁移和草稿暂存。",
-  "scripts/workbench-publication.test.mjs": "正式回归：覆盖维护冻结、桌面开关所有权与工作台组合升级失败恢复。"
+  "scripts/workbench-publication.test.mjs": "正式回归：覆盖维护冻结、桌面开关所有权与工作台组合升级失败恢复。",
+  "src/components/composer/stage-draft-button.tsx": "将对话输入选区或全文显式暂存到桌面浮窗。"
 }

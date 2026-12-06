@@ -1,5 +1,6 @@
 import { useComposerAnchor } from "@/lib/composer/use-composer-anchor"
 import { type ComposerEditorElement } from "@/components/composer/composer-editor-contract"
+import { StageDraftButton } from "@/components/composer/stage-draft-button"
 import { effectiveThinking } from "@/lib/composer/model-thinking"
 import "./composer.css"
 import {
@@ -408,6 +409,9 @@ export function ConversationComposer({
                       : undefined
                   }
                   choosingMaterials={materialController.choosing}
+                  extraActions={
+                    <StageDraftButton text={draft.text} anchorRef={anchorRef} />
+                  }
                   sendControl={
                     <ConversationSendControl
                       allowQueue={allowQueue}
