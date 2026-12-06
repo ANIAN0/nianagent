@@ -6,6 +6,7 @@ use crate::{
 };
 use serde_json::json;
 use std::{
+    io::Write,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -14,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_updater::UpdaterExt;
+use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 const CHECK_INTERVAL_HOURS: i64 = 6;
@@ -38,6 +39,16 @@ fn staged_meta_path(paths: &StoragePaths) -> PathBuf {
 
 fn staged_payload_path(paths: &StoragePaths) -> PathBuf {
     staged_dir(paths).join("payload.bin")
+}
+
+fn committed_payload_path(paths: &StoragePaths, meta: &serde_json::Value) -> Option<PathBuf> {
+    match meta.get("payloadId") {
+        Some(id) => {
+            let id = uuid::Uuid::parse_str(id.as_str()?).ok()?;
+            Some(staged_dir(paths).join(format!("payload-{id}.bin")))
+        }
+        None => Some(staged_payload_path(paths)),
+    }
 }
 
 fn pending_install_path(paths: &StoragePaths) -> PathBuf {
@@ -91,7 +102,7 @@ pub fn init_update_state(paths: &StoragePaths, unavailable_reason: Option<String
             .ok()
             .zip(semver::Version::parse(current_version).ok())
             .is_some_and(|(staged, current)| staged > current);
-        if !newer || !staged_payload_path(paths).exists() {
+        if !newer || !committed_payload_path(paths, &meta).is_some_and(|path| path.is_file()) {
             cleanup_staged(paths);
         }
     }
@@ -132,17 +143,14 @@ pub fn init_update_state(paths: &StoragePaths, unavailable_reason: Option<String
     }
 }
 
-fn load_verified_staged_bytes(
-    paths: &StoragePaths,
-    update: &tauri_plugin_updater::Update,
-) -> Option<Vec<u8>> {
+fn load_verified_staged_bytes(paths: &StoragePaths, update: &Update) -> Option<Vec<u8>> {
     let meta = storage::read_json(&staged_meta_path(paths)).ok()?;
     if meta["version"].as_str() != Some(update.version.as_str())
         || meta["signature"].as_str() != Some(update.signature.as_str())
     {
         return None;
     }
-    let payload = std::fs::read(staged_payload_path(paths)).ok()?;
+    let payload = std::fs::read(committed_payload_path(paths, &meta)?).ok()?;
     if payload.is_empty() {
         cleanup_staged(paths);
         return None;
@@ -155,25 +163,123 @@ fn load_verified_staged_bytes(
     Some(payload)
 }
 
-fn save_staged_bytes(paths: &StoragePaths, version: &str, signature: &str, bytes: &[u8]) {
+fn save_staged_bytes(paths: &StoragePaths, update: &Update, bytes: &[u8]) -> Result<(), String> {
     let dir = staged_dir(paths);
-    if std::fs::create_dir_all(&dir).is_err() {
-        return;
-    }
-    let payload_path = staged_payload_path(paths);
-    let temp_path = dir.join("payload.bin.tmp");
-    if std::fs::write(&temp_path, bytes).is_ok() {
-        let _ = std::fs::rename(&temp_path, &payload_path);
-        let _ = storage::atomic_json(
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let previous = storage::read_json(&staged_meta_path(paths))
+        .ok()
+        .and_then(|meta| committed_payload_path(paths, &meta));
+    let id = uuid::Uuid::new_v4();
+    let payload_path = dir.join(format!("payload-{id}.bin"));
+    let result = (|| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&payload_path)
+            .map_err(|error| error.to_string())?;
+        file.write_all(bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|error| error.to_string())?;
+        storage::atomic_json(
             &staged_meta_path(paths),
             &json!({
-                "version": version,
-                "signature": signature,
-                "savedAt": now(),
-                "size": bytes.len(),
+                "version": update.version,
+                "signature": update.signature,
+                "manifest": update.raw_json,
+                "payloadId": id.to_string(),
             }),
-        );
+        )
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(payload_path);
+    } else if let Some(previous) = previous {
+        let _ = std::fs::remove_file(previous);
     }
+    result
+}
+
+fn build_updater(app: &AppHandle) -> tauri_plugin_updater::Result<Updater> {
+    let before_exit = app.clone();
+    app.updater_builder()
+        .timeout(Duration::from_secs(30))
+        .on_before_exit(move || {
+            if let Some(backend) = before_exit.try_state::<ModelBackend>() {
+                backend.shutdown();
+            }
+        })
+        .build()
+}
+
+fn trusted_release_source(update: &Update) -> bool {
+    let prefix = format!(
+        "/{RELEASE_REPO_OWNER}/{RELEASE_REPO_NAME}/releases/download/v{}/",
+        update.version
+    );
+    update.download_url.scheme() == "https"
+        && update.download_url.host_str() == Some("github.com")
+        && update.download_url.path().starts_with(&prefix)
+}
+
+fn describe_release(update: &Update) -> UpdateRelease {
+    UpdateRelease {
+        release_id: uuid::Uuid::new_v4().to_string(),
+        version: update.version.clone(),
+        notes: update.body.clone().unwrap_or_default(),
+        published_at: update.date.and_then(|date| date.format(&Rfc3339).ok()),
+        release_url: release_tag_url(&update.version),
+    }
+}
+
+fn restore_staged_update(app: &AppHandle) {
+    let service = app.state::<DesktopRuntime>();
+    let _action = service
+        .actions
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let snapshot = service.snapshot();
+    if !snapshot.capabilities.check_updates
+        || snapshot.maintenance.writes_frozen
+        || !matches!(snapshot.update.phase, UpdatePhase::Idle)
+    {
+        return;
+    }
+    let Ok(meta) = storage::read_json(&staged_meta_path(&service.paths)) else {
+        return;
+    };
+    let Some(manifest) = meta.get("manifest") else {
+        return;
+    };
+    let update =
+        match build_updater(app).and_then(|updater| updater.restore_update(manifest.clone())) {
+            Ok(Some(update)) if trusted_release_source(&update) => update,
+            result => {
+                if let Err(error) = result {
+                    log::warn!("cannot restore staged update: {error}");
+                }
+                cleanup_staged(&service.paths);
+                return;
+            }
+        };
+    let Some(bytes) = load_verified_staged_bytes(&service.paths, &update) else {
+        cleanup_staged(&service.paths);
+        return;
+    };
+    let release = describe_release(&update);
+    let size = bytes.len() as u64;
+    service.change(app, |state| {
+        *service
+            .update
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(update);
+        *service
+            .bytes
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(bytes);
+        state.update.release = Some(release);
+        state.update.phase = UpdatePhase::Ready;
+        state.update.downloaded_bytes = size;
+        state.update.total_bytes = Some(size);
+    });
 }
 
 fn map_updater_error(error: tauri_plugin_updater::Error) -> UpdateError {
@@ -254,7 +360,7 @@ pub fn check_update(app: &AppHandle, silent: bool) -> DesktopResult<UpdateState>
         state.update.phase = UpdatePhase::Checking;
         state.update.checked_at = Some(checked_at);
         state.update.error = None;
-        if !silent {
+        if !silent && !matches!(previous_phase, UpdatePhase::Ready) {
             state.update.downloaded_bytes = 0;
             state.update.total_bytes = None;
         }
@@ -264,35 +370,21 @@ pub fn check_update(app: &AppHandle, silent: bool) -> DesktopResult<UpdateState>
     let operation = id.clone();
     let task = tauri::async_runtime::spawn(async move {
         let service = handle.state::<DesktopRuntime>();
-        let before_exit = handle.clone();
-        let result = match handle
-            .updater_builder()
-            .timeout(Duration::from_secs(30))
-            .on_before_exit(move || {
-                if let Some(backend) = before_exit.try_state::<ModelBackend>() {
-                    backend.shutdown();
-                }
-            })
-            .build()
-        {
+        let result = match build_updater(&handle) {
             Ok(updater) => updater.check().await,
             Err(error) => Err(error),
         };
-
+        let action = service
+            .actions
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         if service.snapshot().update.operation_id.as_deref() != Some(&operation) {
             return;
         }
 
         match result {
             Ok(Some(update)) => {
-                let prefix = format!(
-                    "/{RELEASE_REPO_OWNER}/{RELEASE_REPO_NAME}/releases/download/v{}/",
-                    update.version
-                );
-                if update.download_url.scheme() != "https"
-                    || update.download_url.host_str() != Some("github.com")
-                    || !update.download_url.path().starts_with(&prefix)
-                {
+                if !trusted_release_source(&update) {
                     service.change_update(&handle, &operation, |state| {
                         state.update.phase = UpdatePhase::Error;
                         state.update.error = Some(UpdateError {
@@ -305,15 +397,19 @@ pub fn check_update(app: &AppHandle, silent: bool) -> DesktopResult<UpdateState>
                     return;
                 }
 
-                let release = UpdateRelease {
-                    release_id: uuid::Uuid::new_v4().to_string(),
-                    version: update.version.clone(),
-                    notes: update.body.clone().unwrap_or_default(),
-                    published_at: update.date.and_then(|date| date.format(&Rfc3339).ok()),
-                    release_url: release_tag_url(&update.version),
-                };
-
+                let release = describe_release(&update);
                 let staged = load_verified_staged_bytes(&service.paths, &update);
+                if staged.is_some()
+                    && let Ok(mut meta) = storage::read_json(&staged_meta_path(&service.paths))
+                    && meta.get("manifest").is_none()
+                {
+                    meta["manifest"] = update.raw_json.clone();
+                    if let Err(error) =
+                        storage::atomic_json(&staged_meta_path(&service.paths), &meta)
+                    {
+                        log::warn!("cannot persist release manifest: {error}");
+                    }
+                }
 
                 if !service.change_update(&handle, &operation, |state| {
                     *service
@@ -322,16 +418,18 @@ pub fn check_update(app: &AppHandle, silent: bool) -> DesktopResult<UpdateState>
                         .unwrap_or_else(|poison| poison.into_inner()) = Some(update);
                     state.update.release = Some(release.clone());
                     state.update.error = None;
+                    let mut cached = service
+                        .bytes
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner());
                     if let Some(bytes) = staged {
                         let size = bytes.len() as u64;
-                        *service
-                            .bytes
-                            .lock()
-                            .unwrap_or_else(|poison| poison.into_inner()) = Some(bytes);
+                        *cached = Some(bytes);
                         state.update.phase = UpdatePhase::Ready;
                         state.update.downloaded_bytes = size;
                         state.update.total_bytes = Some(size);
                     } else {
+                        *cached = None;
                         state.update.phase = UpdatePhase::Available;
                         state.update.downloaded_bytes = 0;
                         state.update.total_bytes = None;
@@ -340,6 +438,7 @@ pub fn check_update(app: &AppHandle, silent: bool) -> DesktopResult<UpdateState>
                     return;
                 }
 
+                drop(action);
                 let current = service.snapshot();
                 if matches!(current.update.phase, UpdatePhase::Available)
                     && current.update_preferences.auto_download
@@ -364,7 +463,10 @@ pub fn check_update(app: &AppHandle, silent: bool) -> DesktopResult<UpdateState>
             }
             Err(error) => {
                 service.change_update(&handle, &operation, |state| {
-                    if silent {
+                    if matches!(previous_phase, UpdatePhase::Ready) {
+                        state.update.phase = UpdatePhase::Ready;
+                        state.update.error = None;
+                    } else if silent {
                         // 后台静默检查失败不打扰用户，恢复到之前的健康状态
                         state.update.phase = match previous_phase {
                             UpdatePhase::Available if previous_release.is_some() => {
@@ -464,8 +566,6 @@ pub fn download_update(app: &AppHandle, release_id: &str) -> DesktopResult<Updat
     });
 
     let handle = app.clone();
-    let version = update.version.clone();
-    let signature = update.signature.clone();
     let task = tauri::async_runtime::spawn(async move {
         let chunks = handle.clone();
         let chunks_id = operation.clone();
@@ -496,6 +596,10 @@ pub fn download_update(app: &AppHandle, release_id: &str) -> DesktopResult<Updat
             .await;
 
         let service = handle.state::<DesktopRuntime>();
+        let _action = service
+            .actions
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         if service.snapshot().update.operation_id.as_deref() != Some(&operation) {
             return;
         }
@@ -503,7 +607,19 @@ pub fn download_update(app: &AppHandle, release_id: &str) -> DesktopResult<Updat
         match result {
             Ok(bytes) => {
                 let size = bytes.len() as u64;
-                save_staged_bytes(&service.paths, &version, &signature, &bytes);
+                if let Err(error) = save_staged_bytes(&service.paths, &update, &bytes) {
+                    service.change_update(&handle, &operation, |state| {
+                        state.update.phase = UpdatePhase::Error;
+                        state.update.error = Some(UpdateError {
+                            code: UpdateErrorCode::CacheFailed,
+                            message: "无法保存已下载的更新，请检查磁盘空间和目录权限后重试。"
+                                .into(),
+                            detail: Some(error),
+                            active_sessions: vec![],
+                        });
+                    });
+                    return;
+                }
                 service.change_update(&handle, &operation, |state| {
                     *service
                         .bytes
@@ -557,6 +673,18 @@ pub fn cancel_update(app: &AppHandle) -> DesktopResult<UpdateState> {
     service.change(app, |state| {
         state.update.operation_id = None;
         state.update.error = None;
+        if matches!(state.update.phase, UpdatePhase::Checking)
+            && state.update.release.is_some()
+            && state.update.total_bytes.is_some()
+            && service
+                .bytes
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .is_some()
+        {
+            state.update.phase = UpdatePhase::Ready;
+            return;
+        }
         state.update.downloaded_bytes = 0;
         state.update.total_bytes = None;
         state.update.phase = if state.update.release.is_some() {
@@ -925,6 +1053,7 @@ pub fn schedule_background_checks(app: &AppHandle) {
     }
     let handle = app.clone();
     std::thread::spawn(move || {
+        restore_staged_update(&handle);
         // 启动稳定 10 秒后再做首次静默检查，避免与启动抢占资源
         std::thread::sleep(Duration::from_secs(STARTUP_CHECK_DELAY_SECS));
         loop {

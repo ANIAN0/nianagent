@@ -455,10 +455,7 @@ export default function App() {
         hideNavigation={settingsOpen}
       >
         <MaintenanceStatus />
-        <UpdateNotifier
-          onOpenUpdates={() => navigation.run(openUpdateSettings)}
-          viewingUpdates={settingsOpen && settingsSection === "updates"}
-        />
+        <UpdateNotifier />
         {notice && (
           <div className="shrink-0 px-4 py-2">
             <OperationFeedback
@@ -517,10 +514,10 @@ export default function App() {
         {pluginsOpen && (
           <div className="flex min-h-0 flex-1 flex-col">
             <Suspense fallback={<SecondaryViewLoading label="正在打开插件" />}>
-                  targetPage={petPage}
               <PageErrorBoundary key="plugins">
                 <PluginWorkbench
                   active={pluginsOpen}
+                  targetPage={petPage}
                   onReturn={() => leaveSettings(() => {})}
                 />
               </PageErrorBoundary>

@@ -39,7 +39,6 @@ export function UserMenu({
   const { theme, setTheme } = useTheme()
   const updateReady = updateIndicator?.phase === "ready"
   const updateAvailable = updateIndicator?.phase === "available"
-  const hasUpdateDot = Boolean(updateIndicator)
 
   return (
     <DropdownMenu>
@@ -55,7 +54,7 @@ export function UserMenu({
             aria-label="设置与外观"
           >
             <Settings className="size-4 shrink-0 text-muted-foreground" />
-            {compact && hasUpdateDot && (
+            {compact && updateReady && (
               <span
                 aria-hidden
                 className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary"
@@ -66,7 +65,7 @@ export function UserMenu({
                 <span className="flex-1 text-left text-[13px] font-medium">
                   设置与外观
                 </span>
-                {hasUpdateDot && (
+                {updateReady && (
                   <span
                     aria-hidden
                     className="size-1.5 shrink-0 rounded-full bg-primary"
@@ -91,7 +90,7 @@ export function UserMenu({
             >
               <RefreshCw className="size-4" />
               <span className="truncate">
-                重启以更新 ({updateIndicator.version})
+                重启并更新 ({updateIndicator.version})
               </span>
             </DropdownMenuItem>
           )}
