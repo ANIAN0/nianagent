@@ -14,11 +14,20 @@ import {
 import { dirname, isAbsolute, join, resolve } from "node:path"
 import { Readable, Transform } from "node:stream"
 import { pipeline } from "node:stream/promises"
+import { Agent, EnvHttpProxyAgent, fetch as httpFetch } from "undici"
 import { readPluginBuild } from "./plugin-builds.mjs"
 
 const versionPattern = /^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/
 const pluginId = /^[a-z][a-z0-9-]{0,63}$/
 const safeName = /^\w[\w.-]*$/
+
+// Pi can replace the process-wide fetch dispatcher after the market opens.
+const marketDispatcher =
+  process.env.NODE_USE_ENV_PROXY === "1" ? new EnvHttpProxyAgent() : new Agent()
+
+export function fetchMarketResource(url, options) {
+  return httpFetch(url, { ...options, dispatcher: marketDispatcher })
+}
 
 const publicReleases = new Map()
 const catalogDocuments = new Map()
@@ -27,7 +36,7 @@ async function lookupRelease(repository, tag) {
   const api = "https://api.github.com/repos/" + repository
   const responses = await Promise.all(
     ["releases/tags", "commits"].map((endpoint) =>
-      fetch(`${api}/${endpoint}/${tag}`, {
+      fetchMarketResource(`${api}/${endpoint}/${tag}`, {
         headers: { Accept: "application/vnd.github+json" },
         signal: AbortSignal.timeout(20000),
       }).catch(() => null)
@@ -51,7 +60,7 @@ async function downloadAsset(url, staging, name, shared, requestSignal) {
     : controller.signal
   let received = 0
   try {
-    const download = await fetch(url, { signal })
+    const download = await fetchMarketResource(url, { signal })
     if (download.status !== 200 || !download.body) {
       await download.body?.cancel().catch(() => {})
       throw Object.assign(

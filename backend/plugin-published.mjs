@@ -5,7 +5,7 @@ import { createHash } from "node:crypto"
 import { fileURLToPath } from "node:url"
 import { check, identifier, samePath, safeError } from "./plugin-primitives.mjs"
 import { replaceJson } from "./atomic-file.mjs"
-import { fetchPinnedPlugin } from "./plugin-artifacts.mjs"
+import { fetchMarketResource, fetchPinnedPlugin } from "./plugin-artifacts.mjs"
 import { readPluginBuild } from "./plugin-builds.mjs"
 import { operationError, publicFailure } from "./operation-issue.mjs"
 import { currentTraceId } from "./request-context.mjs"
@@ -61,7 +61,7 @@ const snapshot = (value) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex")
 
 async function readCatalogJson(url, signal) {
-  const response = await fetch(url, {
+  const response = await fetchMarketResource(url, {
     signal: AbortSignal.any([
       AbortSignal.timeout(30000),
       ...(signal ? [signal] : []),
@@ -256,7 +256,7 @@ export class PublishedPlugins {
     const cached = this.marketMetadata.get(key)
     if (cached) return cached
     try {
-      const response = await fetch(
+      const response = await fetchMarketResource(
         `https://raw.githubusercontent.com/${repository}/${key}/package.json`,
         {
           signal: AbortSignal.any([
