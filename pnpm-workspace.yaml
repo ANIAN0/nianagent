@@ -1,7 +1,5 @@
 packages:
-  - apps/*
   - backend
-  - backend/plugins/*
 
 injectWorkspacePackages: true
 

@@ -2,36 +2,25 @@ import { Card, CardContent } from "@/components/ui/card"
 
 const groups = [
   {
-    title: "核心文件",
+    title: "核心宿主",
     root: "backend/",
     files: [
       ["rpc.mjs", "Moon 本机服务入口"],
       ["pi-sdk.mjs", "加载 Pi SDK"],
-      ["pi-session-adapter.mjs", "创建 Agent 会话"],
-      ["plugin-host.mjs", "装载插件、管理生命周期"],
+      ["pi-session-adapter.mjs", "创建 Agent 会话与通用内置钩子"],
+      ["plugin-host.mjs", "装载外部插件、管理通用能力与生命周期"],
+      ["core-logs.mjs", "运行日志与诊断查询（内化核心）"],
+      ["mcp-gateway.mjs", "对外 MCP 共享网关（内化核心）"],
+      ["remote-access/", "已授权的远程访问通道（内化核心）"],
     ],
   },
   {
-    title: "内置插件",
-    root: "backend/plugins/",
+    title: "官方插件",
+    root: "nianagent-plugins/",
     files: [
-      ["logs/", "宿主诊断日志"],
-      ["mcp-service/", "对外共享工具"],
-      ["remote-access/", "已授权的远程访问"],
-      ["resource-monitor/", "桌面浮窗与资源监控"],
-      ["screen-pin/", "截图贴图"],
-      ["selection-translate/", "划词翻译"],
-    ],
-  },
-  {
-    title: "共享工作台",
-    root: "nianagent-plugins/apps/workbench/",
-    files: [
-      ["src/app/notes/", "Next.js 笔记入口"],
-      ["src/app/skills/", "Next.js Skill 入口"],
-      ["src/app/api/", "工作台 HTTP 接口"],
-      ["src/server/", "笔记与 Skill 业务及存储"],
-      ["node_modules/", "项目依赖"],
+      ["plugins/", "各插件独立预构建前端（@moon/plugin-sdk）"],
+      ["packages/plugin-apps/", "独立按需后台与桌面实用插件（含工作台胶水层）"],
+      ["apps/workbench/", "笔记 / Skill / 会话共享 Next.js 工作台"],
     ],
   },
 ] as const
@@ -42,7 +31,9 @@ export function ArchitectureSettings() {
       <div className="settings-page-inner">
         <header>
           <h2>应用解耦设计</h2>
-          <p>Pi 提供会话与工具执行能力，Next.js 承载可单独启动的工作台。</p>
+          <p>
+            主仓只保留干净核心与通用宿主协议，全部插件与工作台均在独立插件仓库维护与按需安装。
+          </p>
         </header>
         <Card>
           <CardContent>
@@ -104,20 +95,21 @@ export function ArchitectureSettings() {
           <dl className="settings-facts">
             <dt>只运行核心</dt>
             <dd>
-              停用两个工作台后，Moon 的 Node 服务仍可加载 Pi
-              SDK、创建会话。桌面界面在 src/，由 src-tauri/ 启动本机服务。
+              主仓不再内嵌任何业务插件或工作台源码；Moon 的 Node 服务可直接加载
+              Pi SDK、运行日志、MCP 共享网关与远程访问，桌面界面在 src/，由
+              src-tauri/ 启动本机服务。
             </dd>
             <dt>同时运行</dt>
             <dd>
-              启用工作台时，内置插件负责启停和健康检查。笔记与 Skill 共用
-              Next.js 源码，可分别运行服务进程。桌面开发模式下，笔记也支持由
-              Moon 宿主直接托管。
+              从插件市场或本地开发目录安装对应工作台插件与共享工作台后，核心按通用
+              <code>workbenchModule</code> 协议监管共享 Next.js
+              服务，笔记、Skill 与会话共用同一进程实例。
             </dd>
             <dt>单独运行工作台</dt>
             <dd>
-              在仓库内可用 <code>pnpm --filter @moon/workbench dev</code>{" "}
-              单独启动默认笔记服务。工作台仍从 backend/plugins/
-              加载业务实现，单独分发时也需要这些文件。
+              在插件仓库（<code>nianagent-plugins</code>）可用{" "}
+              <code>pnpm --filter @moon/workbench dev</code>{" "}
+              单独启动共享工作台开发服务，并在工作台插件详情中关联本机开发地址。
             </dd>
           </dl>
         </section>

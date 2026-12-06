@@ -103,8 +103,6 @@ const BACKEND_ASSEMBLY_EXEMPT = new Set([
   "backend/storage-validation",
   "backend/governance.test",
   "backend/diagnostic-query.test",
-  "backend/workbench-pi.test",
-  "backend/startup-maintenance.test",
 ])
 
 export function checkDirectionalBoundary(

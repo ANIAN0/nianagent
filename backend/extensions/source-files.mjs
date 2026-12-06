@@ -1,30 +1,5 @@
 import { readdir, lstat, realpath } from "node:fs/promises"
-import {
-  basename,
-  join,
-  relative,
-  resolve,
-  isAbsolute,
-  dirname,
-} from "node:path"
-
-// 干净核心发行包仅包含 6 个系统基础设施、3 个工作台宿主桥接及 2 个宿主侧原生 Pi 薄钩子，
-// 已迁出至独立插件仓库的业务插件源码不再进入桌面安装包。
-const packagedPluginDirs = new Set([
-  "logs",
-  "mcp-service",
-  "remote-access",
-  "resource-monitor",
-  "screen-pin",
-  "selection-translate",
-  "notes-workbench",
-  "skill-workbench",
-  "session-workbench",
-])
-const packagedPluginFiles = new Set([
-  "plugins/file-workbench/pi-hooks.mjs",
-  "plugins/desktop-control/pi-hooks.mjs",
-])
+import { basename, join, relative, resolve, isAbsolute } from "node:path"
 
 // 枚举可打包源码，与 backend/package.json 的发布范围一致；本地说明和用户数据不打包。
 // 宿主使用固定通信协议版本，修改源码后须重启 dev 宿主才能加载。
@@ -52,32 +27,11 @@ export async function backendSourceFiles(directory) {
       )
         return
       for (const child of (await readdir(path)).sort()) {
-        if (
-          kind === "plugins" &&
-          normalized === "plugins" &&
-          !packagedPluginDirs.has(child) &&
-          child !== "file-workbench" &&
-          child !== "desktop-control"
-        )
-          continue
         await visit(join(path, child), kind)
       }
     } else if (
       entry.isFile() &&
-      kind === "plugins" &&
-      !packagedPluginDirs.has(normalized.split("/")[1])
-    ) {
-      if (packagedPluginFiles.has(normalized)) files.push(normalized)
-    } else if (
-      entry.isFile() &&
-      (path.endsWith(".mjs") ||
-        path === join(root, "plugin-app.d.mts") ||
-        (kind === "plugin-sdk" && path.endsWith(".d.mts")) ||
-        (kind === "plugins" && basename(path) === "manifest.json") ||
-        (dirname(path) === join(root, "plugins", "screen-pin") &&
-          path.endsWith(".cs")) ||
-        path ===
-          join(root, "plugins", "resource-monitor", "ResourceMonitor.cs")) &&
+      (path.endsWith(".mjs") || path.endsWith(".d.mts")) &&
       !basename(path).endsWith(".test.mjs")
     )
       files.push(normalized)
@@ -85,10 +39,16 @@ export async function backendSourceFiles(directory) {
       throw new Error("扩展正式目录仅支持mjs源码与说明文档。")
   }
   for (const name of (await readdir(root)).sort()) {
-    if (name.endsWith(".mjs") || name === "plugin-app.d.mts")
-      await visit(join(root, name), "root")
-    else if (["extensions", "plugins", "plugin-sdk"].includes(name))
-      await visit(join(root, name), name)
+    const path = join(root, name)
+    const entry = await lstat(path)
+    if (
+      entry.isFile() &&
+      (name.endsWith(".mjs") || name.endsWith(".d.mts")) &&
+      !name.endsWith(".test.mjs")
+    )
+      files.push(name)
+    else if (["extensions", "plugin-sdk", "remote-access"].includes(name))
+      await visit(path, name)
   }
-  return files.sort()
+  return files
 }

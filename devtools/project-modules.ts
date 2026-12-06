@@ -105,7 +105,10 @@ export const codeModules = [
     prefixes: [
       "src/features/plugins/",
       "src/features/extensions/",
-      "backend/plugins/",
+      "src/features/remote-access/",
+      "backend/remote-access/",
+      "backend/mcp-gateway",
+      "backend/core-logs",
       "backend/plugin",
       "backend/loopback-host.mjs",
       "backend/workbench-settings.mjs",
@@ -113,7 +116,6 @@ export const codeModules = [
       "backend/activity-log",
       "backend/extension",
       "backend/extensions",
-      "backend/workbench-pi.test.mjs",
       "backend/native-overlay.mjs",
     ],
     entry: "src/features/plugins/plugin-settings.tsx",
@@ -121,13 +123,13 @@ export const codeModules = [
   {
     id: "pet-overlay",
     title: "桌面浮窗宠物",
-    task: "以志摩凛 Q 版头像浮窗展示状态、最近会话交接与实例监控",
+    task: "用桌面按钮或角色打开会话、剪贴板、常用文本和性能面板",
     description:
-      "使用独立透明 Tauri 副窗承载桌面宠物交互，通过最小权限原生命令与插件代理联动最近会话与性能采样。",
+      "独立 Win32 进程常驻，按需打开 Tauri React 面板，通过受控接口读取会话、本地文本和性能。",
     boundary:
       "浮窗不直接调用主窗口敏感能力，所有会话与策略读取均经由受控代理。",
-    prefixes: ["src/features/pet-overlay/", "public/pet-rin/"],
-    entry: "src/features/pet-overlay/pet-overlay-app.tsx",
+    prefixes: ["src/features/pet-overlay/"],
+    entry: "src/features/pet-overlay/pet-panel-window.tsx",
   },
   {
     id: "startup",
@@ -141,7 +143,6 @@ export const codeModules = [
       "src/features/settings/",
       "src-tauri/",
       "public/startup",
-      "backend/startup",
       "backend/boot",
       "backend/desktop-",
       "backend/migration-",

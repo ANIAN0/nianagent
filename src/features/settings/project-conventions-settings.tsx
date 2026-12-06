@@ -21,12 +21,12 @@ const capabilityGroups = [
         "需要执行本机程序时，后端可提交一次性命令或登记受管进程。核心跟踪执行结果，按约定处理超时、停止与空闲回收；不得借子进程常驻替代原生钩子。",
       ],
       [
-        "按需进程保活",
-        "独立服务确需持续监听时可以申请保活，并在监听结束时释放。核心结合保活请求、活动任务和空闲超时决定何时回收进程。",
+        "按需进程热启动与保活",
+        "独立后台默认按需拉起；声明 appStartup: 'eager' 的桌面常驻插件可在启用时立即启动并申请保活，在监听结束或停用时释放。核心结合保活请求、活动任务和空闲超时决定何时回收进程。",
       ],
       [
         "日志与运行诊断",
-        "后端按入口记录活动或写入诊断事件。具备诊断读取权限的入口可查询操作记录、读取状态及进程和任务快照。",
+        "运行日志（core-logs.mjs）已内化为核心基础服务，统一记录活动、诊断与传输终态，并在「设置 → 运行日志」直接查看，不再依赖插件系统。",
       ],
     ],
   },
@@ -60,7 +60,7 @@ const capabilityGroups = [
       ],
       [
         "原生桌面交互",
-        "全局快捷键、托盘、桌面浮窗与划词监听等原生能力统一由 Rust 核心承接生命周期，指定入口按授权启停、接收动作并读取摘要；停用时彻底销毁对应窗口与监听。",
+        "全局快捷键、托盘、桌面浮窗与划词监听等原生能力统一由 Rust 核心承接生命周期，外部插件通过声明通用 desktopCapabilities（translation / screenPin / petOverlay）与事件订阅接收动作；停用时彻底销毁对应窗口与监听。",
       ],
     ],
   },
@@ -73,11 +73,11 @@ const capabilityGroups = [
       ],
       [
         "本机服务连接",
-        "已接入的工作台模块可取得对应模块的操作入口；指定桌面入口可取得经过核验的会话页面地址。核心负责连接与空闲回收，模块负责自己的业务与数据。",
+        "声明 workbenchModule 的独立插件可通过通用进程代理取得共享工作台连接与启停操作；核心负责进程监管与空闲回收，工作台插件与 Next.js 服务负责各自业务与数据。",
       ],
       [
         "身份与请求转发",
-        "远程接入入口可注册请求身份解析器。宿主对特定入口开放操作转发、数据根、会话身份或工作目录查询；这些权限取决于来源、加载方式和具体方法。",
+        "远程访问（backend/remote-access/）已内化为核心网关服务，并在「设置 → 远程访问」管理设备信任与网页入口；经认证的远端请求由核心统一注入上下文并校验准入清单。",
       ],
     ],
   },
@@ -86,11 +86,11 @@ const capabilityGroups = [
     capabilities: [
       [
         "Agent 工具与扩展",
-        "启用的执行扩展可注册工具、事件、命令和模型提供方，也可将已声明的后端操作作为工具。核心把工具调用关联到会话、调用身份和当前实例。",
+        "外部插件通过清单声明 piTools、sessionHooks（如 session_shutdown 回调）或 Pi 扩展入口向会话注册工具，不再在核心硬编码特定插件钩子；内置文件写入/修改交付由核心会话适配器统一标注。",
       ],
       [
         "共享工具与 MCP",
-        "获授权的服务可以列举、调用或订阅共享工具。项目管理入口还可维护 MCP 定义、执行验证、处理信任与清理记录。核心分别授权工具调用和配置变更。",
+        "对外 MCP 共享网关（backend/mcp-gateway.mjs）已内化为核心服务，在「设置 → 对外 MCP 共享」管理授权工具与凭据；各插件只需在 piTools 中声明 shareable 即可被安全暴露。",
       ],
     ],
   },
@@ -132,16 +132,16 @@ const runtimeLayers = [
 
 const pluginClasses = [
   [
-    "A 类 · 原生钩子型",
-    "全局热键与系统监听进 Rust（设计预算 < 2 MiB），交互 UI 按需唤起，禁用 PowerShell/.NET 常驻。例：screen-pin、selection-translate。",
+    "A 类 · 原生钩子型（外部插件）",
+    "全局热键与系统监听进 Rust（设计预算 < 2 MiB），插件以 on-demand-process + eager 接入通用 desktopCapabilities，禁用 PowerShell/.NET 常驻。例：screen-pin、selection-translate。",
   ],
   [
-    "B 类 · 轻量共享型",
-    "留在唯一共享 Node 核心内按需加载，不新开 OS 进程，启动时不预加载，停用时须独立释放定时器与监听。例：file-workbench、git-repos、project-manager、agents-md、memos、filebrowser、keydex、logs。",
+    "B 类 · 轻量按需进程型（外部插件）",
+    "全部从插件仓库独立构建并按需拉起，空闲自动回收，不进入主仓。例：example-note、board、file-workbench、git-repos、project-manager、agents-md、memos、filebrowser、keydex。",
   ],
   [
-    "C 类 · 重型隔离服务型",
-    "独立进程运行，默认不随开机自启；打开时拉起，关闭页面且无活跃调用后按空闲策略（目标 5–10 分钟）自动停服回收（显式钉选的后台守护除外）。例：notes/session/skill-workbench、remote-access、mcp-service、android-control、desktop-control、opencli。",
+    "C 类 · 重型隔离服务型（外部插件）",
+    "独立进程运行，默认不随开机自启；打开时拉起，关闭页面且无活跃调用后按空闲策略自动停服回收（注：日志、对外 MCP 网关与远程访问已内化为核心基础服务，不再归类为插件）。例：notes/session/skill-workbench、android-control、desktop-control、opencli。",
   ],
   [
     "D 类 · 多窗口 WebView 型",
@@ -160,10 +160,7 @@ export function ProjectConventionsSettings() {
               按独立约定沉淀核心与插件共同遵守的工程底线；新增项目级规范时按条目追加。
             </p>
           </div>
-          <nav
-            aria-label="项目约定目录"
-            className="flex flex-wrap gap-2"
-          >
+          <nav aria-label="项目约定目录" className="flex flex-wrap gap-2">
             {conventionAnchors.map(({ id, label }) => (
               <a
                 key={id}

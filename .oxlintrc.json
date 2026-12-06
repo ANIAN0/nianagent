@@ -6,9 +6,6 @@
     "src-tauri/runtime",
     "src-tauri/target",
     ".dev",
-    "apps/workbench/.next",
-    "apps/workbench/.dev",
-    "apps/workbench/.releases",
     "node_modules"
   ]
 }

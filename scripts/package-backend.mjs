@@ -9,7 +9,6 @@ import {
   verifyRuntimeResources,
   writeRuntimeInventory,
 } from "./runtime-packaging.mjs"
-import { assembleBundledPluginWeb } from "./bundled-plugin-web.mjs"
 const root = fileURLToPath(new URL("../", import.meta.url))
 const output = resolve(root, "src-tauri/runtime")
 const sourceFiles = await backendSourceFiles(resolve(root, "backend"))
@@ -59,7 +58,5 @@ for (const file of sourceFiles) {
     throw new Error(`Backend deployment omitted or changed ${file}`)
 }
 await packageNodeRuntime(output)
-// 干净核心发行包仅内嵌 3 个系统基础设施前端，业务插件与共享工作台由应用启动后按需在线安装。
-await assembleBundledPluginWeb(output)
 await writeRuntimeInventory(output)
 await verifyRuntimeResources(output)
