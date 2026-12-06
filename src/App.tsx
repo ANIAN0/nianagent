@@ -1,4 +1,6 @@
 import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
+import { listen } from "@tauri-apps/api/event"
+import { isTauri } from "@tauri-apps/api/core"
 import {
   lazy,
   Suspense,
@@ -143,10 +145,49 @@ export default function App() {
     openArchivedSettings,
     openUpdateSettings,
     openPlugins,
+    showPlugins,
     openSchedules,
     leaveSettings,
     selectConversation,
   } = nav
+
+  const [petPage, setPetPage] = useState<{
+    pluginId: string
+    pageId: string
+    navigationTarget?: { id: string }
+  }>()
+  const previousPluginsOpen = useRef(pluginsOpen)
+  useEffect(() => {
+    if (previousPluginsOpen.current && !pluginsOpen) setPetPage(undefined)
+    previousPluginsOpen.current = pluginsOpen
+  }, [pluginsOpen])
+  useEffect(() => {
+    if (!isTauri()) return
+    const subscription = listen<string>(
+      "moon://open-pet-settings",
+      ({ payload }) => {
+        if (payload !== "pet-settings" && payload !== "pet-characters") return
+        setPetPage({ pluginId: "resource-monitor", pageId: payload })
+        showPlugins()
+      }
+    )
+    const project = listen<{ pluginId: string; projectId: string }>(
+      "moon://open-project-manager",
+      ({ payload }) => {
+        if (!payload?.pluginId || !payload.projectId) return
+        setPetPage({
+          pluginId: payload.pluginId,
+          pageId: "manager",
+          navigationTarget: { id: payload.projectId },
+        })
+        showPlugins()
+      }
+    )
+    return () => {
+      void subscription.then((stop) => stop()).catch(() => {})
+      void project.then((stop) => stop()).catch(() => {})
+    }
+  }, [showPlugins])
 
   const [renameTarget, setRenameTarget] = useState<Conversation | null>(null)
   const [archiveTarget, setArchiveTarget] = useState<Conversation | null>(null)
@@ -476,6 +517,7 @@ export default function App() {
         {pluginsOpen && (
           <div className="flex min-h-0 flex-1 flex-col">
             <Suspense fallback={<SecondaryViewLoading label="正在打开插件" />}>
+                  targetPage={petPage}
               <PageErrorBoundary key="plugins">
                 <PluginWorkbench
                   active={pluginsOpen}

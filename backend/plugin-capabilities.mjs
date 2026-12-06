@@ -3,23 +3,6 @@ import { createPluginProcesses } from "./plugin-processes.mjs"
 import { createPluginTasks } from "./plugin-tasks.mjs"
 import { createPluginStorage } from "./plugin-storage.mjs"
 
-const grants = {
-  setTranslationEnabled: ["selection-translate"],
-  setScreenPinHotkeysEnabled: ["screen-pin"],
-  onScreenPinHotkey: ["screen-pin"],
-  setOverlayEnabled: ["resource-monitor"],
-  onOverlayAction: ["resource-monitor"],
-  agentActivitySummary: ["resource-monitor"],
-  workbenchSessionUrl: ["resource-monitor"],
-  workbench: ["notes-workbench", "skill-workbench", "session-workbench"],
-  projects: ["agents-md", "project-manager"],
-  mcp: ["project-manager"],
-  registerRemoteContextResolver: ["remote-access"],
-  sharedTools: ["mcp-service"],
-  operationLog: ["logs"],
-  diagnostics: ["logs", "notes-workbench", "remote-access"],
-  runtimeSnapshot: ["logs"],
-}
 const closeExecGrants = new Set(["desktop-control", "android-control"])
 
 export function createPluginRuntime(entry, common, privileged) {
@@ -34,19 +17,40 @@ export function createPluginRuntime(entry, common, privileged) {
     tasks: tasks.tasks,
     ...createPluginStorage(common.directory),
   }
-  if (entry.sourceKind === "bundled") {
-    const compatibility = {
-      dispatch: ["remote-access", "project-manager"],
-      dataRoot: ["remote-access"],
-      materials: ["remote-access", "file-workbench"],
-      sessions: ["remote-access"],
-      workspaces: ["project-manager", "git-repos", "remote-access"],
+  if (entry.id === "project-manager") {
+    capabilities.projects = privileged.projects
+    capabilities.mcp = privileged.mcp
+  }
+  if (entry.manifest?.workbenchModule && privileged.workbench) {
+    capabilities.workbench = privileged.workbench
+    if (privileged.diagnostics)
+      capabilities.diagnostics = privileged.diagnostics
+  }
+  const desktop = entry.manifest?.desktopCapabilities
+  if (Array.isArray(desktop)) {
+    if (desktop.includes("translation") && privileged.setTranslationEnabled)
+      capabilities.setTranslationEnabled = privileged.setTranslationEnabled
+    if (desktop.includes("screenPin")) {
+      if (privileged.setScreenPinHotkeysEnabled)
+        capabilities.setScreenPinHotkeysEnabled =
+          privileged.setScreenPinHotkeysEnabled
+      if (privileged.onScreenPinHotkey)
+        capabilities.onScreenPinHotkey = privileged.onScreenPinHotkey
     }
-    for (const [name, ids] of Object.entries(compatibility)) {
-      if (!ids.includes(entry.id)) delete capabilities[name]
+    if (entry.id === "resource-monitor" && desktop.includes("petOverlay")) {
+      if (privileged.onOverlayAction)
+        capabilities.onOverlayAction = privileged.onOverlayAction
+      if (privileged.agentActivitySummary)
+        capabilities.agentActivitySummary = privileged.agentActivitySummary
+      if (privileged.onAgentRunFinished)
+        capabilities.onAgentRunFinished = privileged.onAgentRunFinished
+      if (privileged.onAgentActivityChange)
+        capabilities.onAgentActivityChange = privileged.onAgentActivityChange
+      if (privileged.overlayPanel)
+        capabilities.overlayPanel = privileged.overlayPanel
+      if (privileged.workbenchSessionUrl)
+        capabilities.workbenchSessionUrl = privileged.workbenchSessionUrl
     }
-    for (const [name, ids] of Object.entries(grants))
-      if (ids.includes(entry.id)) capabilities[name] = privileged[name]
   }
   let closing
   return {

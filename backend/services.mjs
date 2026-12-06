@@ -2,6 +2,7 @@
 import { ModelService } from "./models.mjs"
 import { BootService } from "./boot.mjs"
 import { TelemetryService } from "./telemetry.mjs"
+import * as switchControl from "./desktop-switches.mjs"
 import { PluginHost } from "./plugin-host.mjs"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -25,10 +26,10 @@ import { settleResources } from "./close-resources.mjs"
 import { requestContext, withRequestContext } from "./request-context.mjs"
 import { operationError } from "./operation-issue.mjs"
 import { ScheduleService } from "./schedules.mjs"
-
 import { createCoreLogsService } from "./core-logs.mjs"
 import { createMcpGatewayService } from "./mcp-gateway.mjs"
 import { createRemoteAccessService } from "./remote-access/host.mjs"
+
 /** 服务装配根：业务服务不再创建其他领域；就绪失败只阻断真实依赖它的操作。 */
 export class MoonServices {
   /** @param {string} directory @param {{dispatchRequest?: (operation: string, input: any, signal?: AbortSignal) => Promise<any>, diagnostics?: {append: (record: any) => any}, operationLog?: {query: (input: any) => Promise<any>, status: () => {queued: number, dropped: number, issue: string}}, notify?: (value: any) => void, onStartupStep?: (name: string, elapsed: number) => void}} [options] */
@@ -54,6 +55,7 @@ export class MoonServices {
     this.extensions = new ExtensionService(directory)
     recordStep("extensions")
     this.plugins = new PluginHost(directory, {
+      switchControl,
       authorizeSession: this.authorizeSession.bind(this),
       // G01：装配只消费领域活动快照端口，不遍历会话/对话内部状态
       assertIdle: (tools) => {
@@ -63,13 +65,20 @@ export class MoonServices {
         )
           throw new Error("当前执行或审批结束后才能更改插件。")
       },
+      petProjectDirectory: (recent) =>
+        this.conversations.petProjectDirectory(recent),
       agentActivitySummary: () => this.conversations.petActivitySummary(),
+      onAgentRunFinished: (listener) =>
+        this.conversations.onAgentRunFinished(listener),
+      onAgentActivityChange: (listener) =>
+        this.conversations.onAgentActivityChange(listener),
       dispatch: options.dispatchRequest ?? this.dispatch.bind(this),
       // T20-3：传输终态日志只读诊断端口（logs 插件消费），未装配时为 undefined
       operationLog: options.operationLog,
       diagnostics: options.diagnostics,
       // 后端主动通知链：包任务终态等经传输层转达桌面端（未装配时安全省略）
       notify: options.notify,
+      onPluginChange: () => this.remoteAccess?.notifyPluginChange(),
       // G02：插件只获得显式窄端口，不获取服务根；directory 用 getter 惰性解析
       // （materials 在本构造器后段才创建）。
       dataRoot: () => this.directory,
@@ -78,7 +87,6 @@ export class MoonServices {
           return self.materials.directory
         },
         selection: (context, input, signal) =>
-      onPluginChange: () => this.remoteAccess?.notifyPluginChange(),
           self.materials.selection(context, input, signal),
         upload: (
           sessionId,
@@ -142,14 +150,6 @@ export class MoonServices {
       },
     })
     recordStep("plugins")
-    this.sessions = new SessionService(
-      directory,
-      {
-        runtime: this.models.runtime.bind(this.models),
-        mcp: this.mcp,
-        extensions: this.extensions,
-        plugins: this.plugins,
-      },
     this.coreLogs = createCoreLogsService({
       logs: this.plugins.logs,
       operationLog: options.operationLog,
@@ -163,6 +163,14 @@ export class MoonServices {
       },
       logs: this.plugins.logs,
     })
+    this.sessions = new SessionService(
+      directory,
+      {
+        runtime: this.models.runtime.bind(this.models),
+        mcp: this.mcp,
+        extensions: this.extensions,
+        plugins: this.plugins,
+      },
       options.diagnostics
     )
     recordStep("sessions")
@@ -176,14 +184,6 @@ export class MoonServices {
     recordStep("materials")
     this.workspaces = new WorkspaceService(directory)
     recordStep("workspaces")
-    this.conversationStore = new ConversationStore(directory)
-    recordStep("conversationStore")
-    this.conversations = new ConversationService(
-      directory,
-      {
-        store: this.models.store,
-        present: this.models.present.bind(this.models),
-        runtime: this.models.runtime.bind(this.models),
     this.remoteAccess = createRemoteAccessService(directory, {
       dispatch: (operation, input, signal) =>
         (options.dispatchRequest ?? this.dispatch.bind(this))(
@@ -209,6 +209,14 @@ export class MoonServices {
       logs: this.plugins.logs,
       notify: options.notify,
     })
+    this.conversationStore = new ConversationStore(directory)
+    recordStep("conversationStore")
+    this.conversations = new ConversationService(
+      directory,
+      {
+        store: this.models.store,
+        present: this.models.present.bind(this.models),
+        runtime: this.models.runtime.bind(this.models),
         mcp: this.mcp,
         extensions: this.extensions,
         plugins: this.plugins,
@@ -323,6 +331,9 @@ export class MoonServices {
     // errors remain in plugin descriptors and cannot block boot/ordinary Chat.
     if (operation === "bootStatus") {
       void this.plugins.initialize().catch(() => {})
+      void this.mcpGateway.initialize().catch(() => {})
+      void this.remoteAccess.initialize().catch(() => {})
+    }
     // 工作区和材料/回执的独立读取不应因模型配置损坏而失去恢复入口。
     const initializers = {
       models: () => this.models.initialize(),
@@ -331,9 +342,6 @@ export class MoonServices {
         this.conversationStore.initialize({ recoverInterrupted: true }),
     }
     for (const dependency of operationDependencies(definition.method))
-      void this.mcpGateway.initialize().catch(() => {})
-      void this.remoteAccess.initialize().catch(() => {})
-    }
       await this.initializeOnce(dependency, initializers[dependency])
     signal?.throwIfAborted()
     // AC12：owner 与方法解析契约统一——dispatchOperation 以装配根为起点按
@@ -372,14 +380,6 @@ export class MoonServices {
           : this.models.store
     return readWriteReceipt(store, operation, requestId, signal)
   }
-  async close({ strict = false } = {}) {
-    this.closed = true
-    this.schedules.setFrozen(true)
-    this.schedules.stopPreparations()
-    this.workspaces.close()
-    // 先结束执行/会话持有者，再释放共享资源；关闭期间不再创建新依赖。
-    const failures = []
-    for (const resource of [
   maintenanceParticipants = new Map()
   ingressTransition = Promise.resolve()
 
@@ -415,11 +415,21 @@ export class MoonServices {
     })
   }
 
+  async close({ strict = false } = {}) {
+    this.closed = true
+    this.schedules.setFrozen(true)
+    this.schedules.stopPreparations()
+    this.workspaces.close()
+    // 先结束执行/会话持有者，再释放共享资源；关闭期间不再创建新依赖。
+    const failures = []
+    for (const resource of [
       this.conversations,
       this.schedules,
       this.sessions,
       this.models,
       this.mcp,
+      this.mcpGateway,
+      this.remoteAccess,
       this.extensions,
       this.plugins,
     ]) {
@@ -428,8 +438,6 @@ export class MoonServices {
       } catch (error) {
         failures.push(error)
       }
-      this.mcpGateway,
-      this.remoteAccess,
     }
     try {
       await settleResources([...this.ready.values()], strict)

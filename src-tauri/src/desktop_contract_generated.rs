@@ -407,6 +407,8 @@ pub enum UpdateErrorCode {
     ActiveSessions,
     #[serde(rename = "installFailed")]
     InstallFailed,
+    #[serde(rename = "cacheFailed")]
+    CacheFailed,
     #[serde(rename = "cancelled")]
     Cancelled,
     #[serde(rename = "unavailable")]
@@ -574,6 +576,10 @@ pub enum PetOverlayActionKind {
     SetCopyMode,
     #[serde(rename = "requestPerfSample")]
     RequestPerfSample,
+    #[serde(rename = "stopPerfSample")]
+    StopPerfSample,
+    #[serde(rename = "stopSessions")]
+    StopSessions,
     #[serde(rename = "openSession")]
     OpenSession,
 }
@@ -585,33 +591,4 @@ pub struct PetOverlayActionInput {
     pub source: Option<String>,
     pub copy_mode: Option<String>,
     pub session_id: Option<String>,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PetRegionRect {
-    pub left: u64,
-    pub top: u64,
-    pub right: u64,
-    pub bottom: u64,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PetOverlayRegionInput {
-    pub rectangles: Vec<PetRegionRect>,
-    pub full: Option<bool>,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PetOverlayAvoidFullscreenInput {
-    pub enabled: bool,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PetOverlayPowerState {
-    pub on_ac: bool,
-    pub known: bool,
 }

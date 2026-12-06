@@ -199,6 +199,7 @@ export type UpdateErrorCode =
   | "compatibility"
   | "activeSessions"
   | "installFailed"
+  | "cacheFailed"
   | "cancelled"
   | "unavailable"
 export type UpdateActiveSession = { id: string; title: string }
@@ -275,6 +276,8 @@ export type PetOverlayActionKind =
   | "refreshSessions"
   | "setCopyMode"
   | "requestPerfSample"
+  | "stopPerfSample"
+  | "stopSessions"
   | "openSession"
 export type PetOverlayActionInput = {
   action: PetOverlayActionKind
@@ -282,18 +285,6 @@ export type PetOverlayActionInput = {
   copyMode: string | null
   sessionId: string | null
 }
-export type PetRegionRect = {
-  left: number
-  top: number
-  right: number
-  bottom: number
-}
-export type PetOverlayRegionInput = {
-  rectangles: PetRegionRect[]
-  full: boolean | null
-}
-export type PetOverlayAvoidFullscreenInput = { enabled: boolean }
-export type PetOverlayPowerState = { onAc: boolean; known: boolean }
 export type DesktopRequests = {
   file_editors: undefined
   file_choose_editor: undefined
@@ -327,11 +318,6 @@ export type DesktopRequests = {
   pet_overlay_get_perf: undefined
   pet_overlay_action: PetOverlayActionInput
   pet_overlay_show_main: undefined
-  pet_overlay_close: undefined
-  pet_overlay_set_region: PetOverlayRegionInput
-  pet_overlay_set_avoid_fullscreen: PetOverlayAvoidFullscreenInput
-  pet_overlay_ready: undefined
-  pet_overlay_get_power_state: undefined
 }
 export type DesktopResults = {
   file_editors: InstalledEditors
@@ -366,11 +352,6 @@ export type DesktopResults = {
   pet_overlay_get_perf: PetOverlayPerfSnapshot
   pet_overlay_action: null
   pet_overlay_show_main: null
-  pet_overlay_close: null
-  pet_overlay_set_region: null
-  pet_overlay_set_avoid_fullscreen: null
-  pet_overlay_ready: null
-  pet_overlay_get_power_state: PetOverlayPowerState
 }
 export type DesktopCommand = keyof DesktopRequests
 export const desktopCommandMetadata = {
@@ -639,48 +620,6 @@ export const desktopCommandMetadata = {
     input: null,
     result: null,
     effect: "仅桌面浮窗调用，从桌面或托盘恢复主窗口。",
-    source: "src-tauri/src/pet_overlay.rs",
-  },
-  pet_overlay_close: {
-    module: "桌面浮窗",
-    title: "关闭桌面浮窗",
-    input: null,
-    result: null,
-    effect: "仅桌面浮窗调用，停用桌面浮窗插件并释放窗口和后台监听。",
-    source: "src-tauri/src/pet_overlay.rs",
-  },
-  pet_overlay_set_region: {
-    module: "桌面浮窗",
-    title: "更新可见窗口区域",
-    input: "PetOverlayRegionInput",
-    result: null,
-    effect: "按窗口物理像素矩形更新 Windows 浮窗区域。失败保留原区域。",
-    source: "src-tauri/src/pet_overlay.rs",
-  },
-  pet_overlay_set_avoid_fullscreen: {
-    module: "桌面浮窗",
-    title: "设置桌面浮窗全屏避让",
-    input: "PetOverlayAvoidFullscreenInput",
-    result: null,
-    effect: "仅桌面浮窗调用，启用后检测到其他应用全屏时自动暂时隐藏浮窗。",
-    source: "src-tauri/src/pet_overlay.rs",
-  },
-  pet_overlay_ready: {
-    module: "桌面浮窗",
-    title: "通知宿主浮窗首帧已就绪",
-    input: null,
-    result: null,
-    effect:
-      "仅桌面浮窗调用，前端完成首次定位与绘制后通知宿主无焦点显示窗口，避免黑底闪屏。",
-    source: "src-tauri/src/pet_overlay.rs",
-  },
-  pet_overlay_get_power_state: {
-    module: "桌面浮窗",
-    title: "获取系统电源供电状态",
-    input: null,
-    result: "PetOverlayPowerState",
-    effect:
-      "仅桌面浮窗调用，返回当前是否接通交流电源及状态是否可信，用于省电模式调度。",
     source: "src-tauri/src/pet_overlay.rs",
   },
 } as const
@@ -984,6 +923,7 @@ export const desktopSchemaMetadata = {
       "compatibility",
       "activeSessions",
       "installFailed",
+      "cacheFailed",
       "cancelled",
       "unavailable",
     ],
@@ -1121,6 +1061,8 @@ export const desktopSchemaMetadata = {
       "refreshSessions",
       "setCopyMode",
       "requestPerfSample",
+      "stopPerfSample",
+      "stopSessions",
       "openSession",
     ],
   },
@@ -1132,30 +1074,6 @@ export const desktopSchemaMetadata = {
       copyMode: { nullable: { type: "string" } },
       sessionId: { nullable: { type: "string" } },
     },
-  },
-  PetRegionRect: {
-    type: "object",
-    properties: {
-      left: { type: "integer" },
-      top: { type: "integer" },
-      right: { type: "integer" },
-      bottom: { type: "integer" },
-    },
-  },
-  PetOverlayRegionInput: {
-    type: "object",
-    properties: {
-      rectangles: { type: "array", items: { $ref: "PetRegionRect" } },
-      full: { nullable: { type: "boolean" } },
-    },
-  },
-  PetOverlayAvoidFullscreenInput: {
-    type: "object",
-    properties: { enabled: { type: "boolean" } },
-  },
-  PetOverlayPowerState: {
-    type: "object",
-    properties: { onAc: { type: "boolean" }, known: { type: "boolean" } },
   },
 } as const
 export type DesktopEvents = {

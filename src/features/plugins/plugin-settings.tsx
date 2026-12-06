@@ -153,7 +153,8 @@ const matchesQuery = (plugin: PluginDescriptor, query: string) => {
 function renderBusinessPage(
   plugin: PluginDescriptor,
   pageId?: string,
-  openPlugin?: (pluginId: string) => void
+  openPlugin?: (pluginId: string) => void,
+  navigationTarget?: { id: string }
 ) {
   const module = getPluginModule(plugin)
   const Page = module?.pages?.find(
@@ -164,7 +165,11 @@ function renderBusinessPage(
       data-moon-plugin-root={plugin.webPluginId || plugin.id}
       className="contents"
     >
-      <Page pluginId={plugin.id} openPlugin={openPlugin} />
+      <Page
+        pluginId={plugin.id}
+        openPlugin={openPlugin}
+        navigationTarget={navigationTarget}
+      />
     </div>
   ) : (
     <p role="status">插件页面尚未加载，请返回后重新读取。</p>
@@ -176,17 +181,24 @@ export function PluginWorkbench({
   renderPage = renderBusinessPage,
   active = false,
   onReturn,
+  targetPage,
 }: {
   service?: PluginManagementService
   renderPage?: (
     plugin: PluginDescriptor,
     pageId?: string,
-    openPlugin?: (pluginId: string) => void
+    openPlugin?: (pluginId: string) => void,
+    navigationTarget?: { id: string }
   ) => ReactNode
   /** 宿主视图可见时为真：驱动状态轮询。 */
   active?: boolean
   /** 返回会话工作台；提供时在列表头部展示显式返回入口。 */
   onReturn?: () => void
+  targetPage?: {
+    pluginId: string
+    pageId: string
+    navigationTarget?: { id: string }
+  }
 } = {}) {
   const registry = usePluginRegistry(service === managementService)
   const [plugins, setPlugins] = useState<PluginDescriptor[]>([])
@@ -194,6 +206,11 @@ export function PluginWorkbench({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
   const [drafts, setDrafts] = useState<Record<string, ConfigurationDraft>>({})
   const [selectedId, setSelectedId] = useState("")
+  const [handledTarget, setHandledTarget] = useState<typeof targetPage>()
+  if (targetPage && targetPage !== handledTarget) {
+    setHandledTarget(targetPage)
+    setSelectedId(targetPage.pluginId)
+  }
   const [source, setSource] = useState("")
   const [importOpen, setImportOpen] = useState(false)
   const [publishedOpen, setPublishedOpen] = useState(false)
@@ -640,6 +657,9 @@ export function PluginWorkbench({
             )}
             <PluginDetail
               key={selected.id}
+              targetPage={
+                selected.id === targetPage?.pluginId ? targetPage : undefined
+              }
               plugin={selected}
               busy={busy}
               draft={drafts[selected.id]}
@@ -670,7 +690,15 @@ export function PluginWorkbench({
                 return entry?.error || entry?.runtimeError
               })()}
               renderPage={(plugin, pageId) =>
-                renderPage(plugin, pageId, (id) => setSelectedId(id))
+                renderPage(
+                  plugin,
+                  pageId,
+                  (id) => setSelectedId(id),
+                  plugin.id === targetPage?.pluginId &&
+                    pageId === targetPage.pageId
+                    ? targetPage.navigationTarget
+                    : undefined
+                )
               }
             />
           </div>

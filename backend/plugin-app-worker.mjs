@@ -11,6 +11,7 @@ globalThis.console = new Console(process.stderr)
 const scope = createPluginScope()
 const requests = new Map()
 const hostCalls = new Map()
+const hostEvents = new Map()
 const hostProcesses = new Map()
 const earlyExit = new Map()
 const context = new AsyncLocalStorage()
@@ -97,7 +98,7 @@ async function activate(options) {
       send({ type: "taskSummary", value: taskOwner.summary() })
     }
   )
-  const wrapProcess = (description, stop) => {
+  const wrapProcess = (description, stop, write) => {
     const streams = { stdout: new PassThrough(), stderr: new PassThrough() }
     const { promise: done, resolve } = Promise.withResolvers()
     let state = description.state
@@ -125,6 +126,7 @@ async function activate(options) {
       ...streams,
       done,
       stop,
+      write,
     }
   }
   const launch = grants.processes?.supervise
@@ -136,13 +138,112 @@ async function activate(options) {
       )
         throw new Error("按需应用的常驻程序应通过宿主状态执行就绪和停止流程。")
       const description = await launch(spec)
-      return wrapProcess(description, () =>
-        grants.processes.stop(description.id)
+      return wrapProcess(
+        description,
+        () => grants.processes.stop(description.id),
+        (text) => grants.processes.write(description.id, text)
       )
     }
+  const workbenchFactory = grants.workbench
+    ? (operationsSpec) => {
+        let cachedBaseUrl = ""
+        let cachedHeaders = {}
+        const refresh = async (resolveOnly = false) => {
+          const info = await grants.workbench.connection(resolveOnly)
+          cachedBaseUrl = info.baseUrl
+          cachedHeaders = info.headers || {}
+          return info
+        }
+        return {
+          isRunning: async () => (await refresh()).running,
+          baseUrl: () => cachedBaseUrl,
+          requestHeaders: () => cachedHeaders,
+          resolvedBaseUrl: async () => (await refresh(true)).resolvedBaseUrl,
+          baseOperations: Object.fromEntries(
+            ["status", "reload", "save"].map((name) => [
+              name,
+              {
+                ...operationsSpec?.[name],
+                execute: (input) => grants.workbench[name](input),
+              },
+            ])
+          ),
+          statusText: () => "共享工作台",
+          quiesce: () => grants.workbench.quiesce(),
+          resume: () => grants.workbench.resume(),
+          close: () => grants.workbench.close(),
+        }
+      }
+    : undefined
+  const subscribeHostEvent = (group, subscribeCall) => (listener) => {
+    let set = hostEvents.get(group)
+    if (!set) {
+      set = new Set()
+      hostEvents.set(group, set)
+      void subscribeCall().catch(() => {})
+    }
+    set.add(listener)
+    return () => set.delete(listener)
+  }
+  const desktopCapabilities = grants.desktop
+    ? {
+        ...(grants.desktop.setTranslationEnabled
+          ? { setTranslationEnabled: grants.desktop.setTranslationEnabled }
+          : {}),
+        ...(grants.desktop.setScreenPinHotkeysEnabled
+          ? {
+              setScreenPinHotkeysEnabled:
+                grants.desktop.setScreenPinHotkeysEnabled,
+            }
+          : {}),
+        ...(grants.desktop.subscribeScreenPinHotkey
+          ? {
+              onScreenPinHotkey: subscribeHostEvent(
+                "screenPinHotkey",
+                grants.desktop.subscribeScreenPinHotkey
+              ),
+            }
+          : {}),
+        ...(grants.desktop.subscribeOverlayAction
+          ? {
+              onOverlayAction: subscribeHostEvent(
+                "overlayAction",
+                grants.desktop.subscribeOverlayAction
+              ),
+            }
+          : {}),
+        ...(grants.desktop.agentActivitySummary
+          ? { agentActivitySummary: grants.desktop.agentActivitySummary }
+          : {}),
+        ...(grants.desktop.subscribeAgentRunFinished
+          ? {
+              onAgentRunFinished: subscribeHostEvent(
+                "agentRunFinished",
+                grants.desktop.subscribeAgentRunFinished
+              ),
+            }
+          : {}),
+        ...(grants.desktop.subscribeAgentActivity
+          ? {
+              onAgentActivityChange: subscribeHostEvent(
+                "agentActivity",
+                grants.desktop.subscribeAgentActivity
+              ),
+            }
+          : {}),
+        ...(grants.desktop.overlayPanel
+          ? { overlayPanel: grants.desktop.overlayPanel }
+          : {}),
+        ...(grants.desktop.workbenchSessionUrl
+          ? { workbenchSessionUrl: grants.desktop.workbenchSessionUrl }
+          : {}),
+      }
+    : {}
   const module = await import(options.url)
   application = await module.activate({
     ...grants,
+    ...desktopCapabilities,
+    ...(workbenchFactory ? { workbench: workbenchFactory } : {}),
     dispatch: grants.host?.dispatch,
     secrets: { ...grants.secrets, mask: maskCredential },
     configuration: options.configuration,
@@ -197,6 +298,14 @@ input.on("line", (line) => {
         delete value.encodedStdout
       }
       call?.resolve(value)
+    }
+  } else if (packet.type === "hostEvent") {
+    for (const listener of hostEvents.get(packet.group) || []) {
+      try {
+        listener(packet.value)
+      } catch {
+        // Event listener errors cannot crash the worker loop.
+      }
     }
   } else if (packet.type === "hostOutput") {
     try {

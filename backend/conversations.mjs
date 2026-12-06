@@ -48,6 +48,8 @@ export class ConversationService {
     this.store = store
     this.workspaces = workspaces
     this.active = new Map()
+    this.runFinishedListeners = new Set()
+    this.activityListeners = new Set()
     this.persistence = new WeakMap()
     this.epoch = randomUUID()
     this.version = Date.now()
@@ -170,6 +172,7 @@ export class ConversationService {
     })
 
     this.conversation_run = new ConversationRun({
+      publishRunFinished: this.publishRunFinished.bind(this),
       sessions: this.sessions,
       ensureOpen: this.ensureOpen.bind(this),
       store: this.store,
@@ -212,6 +215,7 @@ export class ConversationService {
   touch(state) {
     state.version = ++this.version
     this.live.wake(state)
+    this.scheduleAgentActivity()
   }
   follow(...args) {
     return this.live.follow(...args)
@@ -1122,6 +1126,77 @@ export class ConversationService {
   }
 
   /** 桌面浮窗只读活动摘要：不含正文、路径或敏感字段。 */
+  /** @param {string} runId @param {"succeeded" | "failed" | "cancelled"} outcome */
+  publishRunFinished(runId, outcome) {
+    if (!this.runFinishedListeners.size) return
+    const event = Object.freeze({
+      eventId: randomUUID(),
+      runId,
+      outcome,
+      finishedAt: Date.now(),
+    })
+    for (const listener of this.runFinishedListeners) {
+      try {
+        listener(event)
+      } catch {
+        // A desktop observer cannot change a committed run outcome.
+      }
+    }
+  }
+
+  onAgentRunFinished(listener) {
+    this.runFinishedListeners.add(listener)
+    return () => this.runFinishedListeners.delete(listener)
+  }
+
+  onAgentActivityChange(listener) {
+    this.activityListeners.add(listener)
+    return () => this.activityListeners.delete(listener)
+  }
+
+  scheduleAgentActivity() {
+    if (this.activityScheduled || !this.activityListeners.size) return
+    this.activityScheduled = true
+    queueMicrotask(() => {
+      this.activityScheduled = false
+      if (!this.activityListeners.size) return
+      const summary = this.petActivitySummary()
+      const key = JSON.stringify(summary)
+      if (key === this.lastActivityKey) return
+      this.lastActivityKey = key
+      for (const listener of this.activityListeners) {
+        try {
+          listener(summary)
+        } catch {
+          // A desktop observer does not own conversation progress.
+        }
+      }
+    })
+  }
+
+  async petProjectDirectory(recent = false) {
+    let latest
+    for (const state of this.active.values()) {
+      if (
+        !state.record?.cwd ||
+        !(
+          state.entry?.busy ||
+          state.controlBusy ||
+          state.phase === "running" ||
+          state.phase === "stopping"
+        )
+      )
+        continue
+      if (!latest || state.record.updatedAt > latest.updatedAt)
+        latest = state.record
+    }
+    if (latest || !recent) return latest?.cwd
+    for (const item of await this.store.list()) {
+      if (!latest || item.updatedAt > latest.updatedAt) latest = item
+    }
+    return latest?.cwd
+  }
+
   petActivitySummary() {
     let activeRuns = 0
     let runningTools = 0

@@ -21,7 +21,7 @@ import {
 
 /** ConversationRun: 只通过显式端口访问所属状态；Pi 正文仍是唯一权威。 */
 export class ConversationRun {
-  /** @param {Pick<import("./conversations.mjs").ConversationService, "closed" | "contextFeedback" | "controls" | "ensureOpen" | "epoch" | "fileManager" | "handledNotice" | "lastStopReason" | "models" | "permissions" | "persistence" | "queue" | "queuePending" | "restore" | "selection" | "sessions" | "snapshot" | "store" | "touch" | "transcript" | "workspaces">} ports */
+  /** @param {Pick<import("./conversations.mjs").ConversationService, "closed" | "contextFeedback" | "controls" | "ensureOpen" | "epoch" | "fileManager" | "handledNotice" | "lastStopReason" | "models" | "permissions" | "persistence" | "queue" | "queuePending" | "restore" | "selection" | "sessions" | "snapshot" | "store" | "touch" | "transcript" | "workspaces" | "publishRunFinished">} ports */
   constructor(ports) {
     this.ports = ports
   }
@@ -394,6 +394,8 @@ export class ConversationRun {
               severity: "info",
             }
             state.entry.busy = false
+            this.ports.touch(state)
+            this.ports.publishRunFinished(runId, "cancelled")
             reserved = undefined
             return state
           }
@@ -440,7 +442,9 @@ export class ConversationRun {
                 "本轮收尾未完成，原记录已保留。请重新读取并核对原请求，不要重复发送。"
               )
               state.error = state.issue.summary
+              state.entry.busy = false
               this.ports.touch(state)
+              this.ports.publishRunFinished(runId, "failed")
             })
             .finally(() => {
               state.entry.busy = false
@@ -477,6 +481,8 @@ export class ConversationRun {
                 reserved.inputAccepted = false
                 reserved.issue = issue
                 reserved.error = issue.summary
+                this.ports.touch(reserved)
+                this.ports.publishRunFinished(reserved.record.runId, "failed")
               } else
                 receipt = await this.ports.store.rejectRequest(
                   input.sessionId,
@@ -837,6 +843,14 @@ export class ConversationRun {
             })
           })
         this.ports.touch(state)
+        this.ports.publishRunFinished(
+          state.record.runId,
+          state.phase === "completed"
+            ? "succeeded"
+            : state.phase === "interrupted"
+              ? "cancelled"
+              : "failed"
+        )
       })
       state.acceptedResolve?.()
     }

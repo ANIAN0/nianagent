@@ -101,6 +101,8 @@ export interface SuperviseSpec {
   gracefulStop?: (proc: SupervisedProcess) => Promise<void> | void
   graceMs?: number // 宽限期，默认 2_000
   onQuiesce: "keep" | "stop" // 必须显式声明
+  /** 按需 worker 的子进程默认阻塞更新；可在插件关闭时安全停止的服务可声明 stop。 */
+  onUpdate?: "wait" | "stop"
   onResume?: "none" | "restart" // 仅 onQuiesce="stop" 时生效，默认 "none"
   maxStderrBytes?: number // 默认 4 KiB 尾部缓冲
 }
@@ -116,6 +118,7 @@ export interface SupervisedProcess {
   readonly done: Promise<{ code: number | null; signal: string | null }>
   readonly stderrTail: string
   onLine(listener: (line: string) => void): () => void
+  write(text: string): Promise<void>
   stop(): Promise<void>
   restart(): Promise<void>
 }

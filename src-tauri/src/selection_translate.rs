@@ -18,49 +18,19 @@ use windows_sys::Win32::{
 
 const RESULT: u32 = WM_APP + 70;
 
-type ControlJob = (bool, Box<dyn FnOnce(Result<(), String>) + Send>);
-
-pub struct Controller {
-    tx: Option<mpsc::Sender<ControlJob>>,
-}
-impl Controller {
-    pub fn new() -> Self {
-        let (tx, rx) = mpsc::channel::<ControlJob>();
-        let _ = thread::Builder::new()
-            .name("moon-selection-ctl".into())
-            .spawn(move || {
-                let mut listener = Listener::default();
-                while let Ok((enabled, reply)) = rx.recv() {
-                    reply(listener.configure(enabled));
-                }
-            });
-        Self { tx: Some(tx) }
-    }
-    pub fn configure(
-        &self,
-        enabled: bool,
-        reply: impl FnOnce(Result<(), String>) + Send + 'static,
-    ) {
-        if let Some(tx) = &self.tx {
-            if let Err(err) = tx.send((enabled, Box::new(reply))) {
-                (err.0.1)(Err("划词控制线程已退出。".into()));
-            }
-        } else {
-            reply(Err("划词控制线程未就绪。".into()));
-        }
-    }
-}
-impl Drop for Controller {
-    fn drop(&mut self) {
-        self.tx.take();
-    }
-}
+const TRIGGER: u32 = WM_APP + 71;
 
 #[derive(Default)]
 pub struct Listener {
     worker: Option<(u32, thread::JoinHandle<()>)>,
 }
 impl Listener {
+    pub fn trigger(&self) {
+        if let Some((id, _)) = self.worker.as_ref() {
+            unsafe { PostThreadMessageW(*id, TRIGGER, 0, 0) };
+        }
+    }
+
     pub fn configure(&mut self, enabled: bool) -> Result<(), String> {
         if enabled && self.worker.is_none() {
             let (tx, rx) = mpsc::sync_channel(1);
@@ -259,9 +229,6 @@ fn run(ready: mpsc::SyncSender<Result<u32, String>>) {
 fn event_loop(ready: &mpsc::SyncSender<Result<u32, String>>) -> Result<(), String> {
     let popup = Popup::new()?;
     let thread_id = unsafe { GetCurrentThreadId() };
-    if unsafe { RegisterHotKey(null_mut(), 1, MOD_ALT | MOD_NOREPEAT, u32::from(b'1')) } == 0 {
-        return Err("无法注册 Alt+1。请释放其他应用占用的快捷键后重新启用。".into());
-    }
     let (jobs, requests) = mpsc::channel::<(u64, String)>();
     let (results, updates) = mpsc::channel();
     let current = Arc::new(AtomicU64::new(0));
@@ -289,7 +256,7 @@ fn event_loop(ready: &mpsc::SyncSender<Result<u32, String>>) -> Result<(), Strin
         let mut msg = MSG::default();
         while unsafe { GetMessageW(&mut msg, null_mut(), 0, 0) } > 0 {
             match msg.message {
-                WM_HOTKEY if msg.wParam == 1 => {
+                TRIGGER => {
                     let id = current.fetch_add(1, Ordering::AcqRel) + 1;
                     match translation_text::selection(popup.window) {
                         Ok(text) => {
@@ -318,8 +285,5 @@ fn event_loop(ready: &mpsc::SyncSender<Result<u32, String>>) -> Result<(), Strin
     }
     alive.store(false, Ordering::Release);
     current.fetch_add(1, Ordering::AcqRel);
-    unsafe {
-        UnregisterHotKey(null_mut(), 1);
-    }
     Ok(())
 }

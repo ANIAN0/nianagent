@@ -7,7 +7,7 @@ import {
   setScreenPinHotkeysEnabled,
   onScreenPinHotkey,
 } from "./native-screen-pin.mjs"
-import { setOverlayEnabled, onOverlayAction } from "./native-overlay.mjs"
+import { onOverlayAction, overlayPanel } from "./native-overlay.mjs"
 import { loadPiSdk } from "./pi-sdk.mjs"
 import { watch } from "node:fs"
 import {
@@ -1635,7 +1635,7 @@ export class PluginHost {
 
   assertPluginIdle(entry) {
     const tools =
-      entry.manifest?.entries?.pi || this.nativeHook(entry)
+      entry.manifest?.entries?.pi || entry.manifest?.sessionHooks?.shutdown
         ? undefined
         : new Set(
             (entry.manifest?.piTools ?? [])
@@ -1655,7 +1655,8 @@ export class PluginHost {
     }
     if (entry.sharedPending.size) return "等待 MCP 工具调用完成。"
     if (entry.leases.size) return "等待已受理的工具或操作完成。"
-    if (entry.application?.keepAlive) return "等待插件后台任务释放保活。"
+    if (entry.application?.blocksUpdate ?? entry.application?.keepAlive)
+      return "等待插件后台任务完成。"
   }
 
   async manager(sources = []) {
@@ -1982,9 +1983,46 @@ export class PluginHost {
             setTranslationEnabled,
             setScreenPinHotkeysEnabled,
             onScreenPinHotkey,
-            setOverlayEnabled,
             onOverlayAction,
-            agentActivitySummary: this.ports.agentActivitySummary,
+            agentActivitySummary: () =>
+              this.petActivity(this.ports.agentActivitySummary()),
+            onAgentRunFinished: this.ports.onAgentRunFinished,
+            onAgentActivityChange: (listener) => {
+              let revision = 0
+              const stop = this.ports.onAgentActivityChange?.((summary) => {
+                const current = ++revision
+                void this.petActivity(summary)
+                  .then((value) => {
+                    if (revision === current) listener(value)
+                  })
+                  .catch(() => {})
+              })
+              return () => {
+                revision++
+                stop?.()
+              }
+            },
+            overlayPanel: process.env.MOON_DESKTOP_PID
+              ? async (action, params) => {
+                  if (
+                    action !== "main.open" ||
+                    params?.route !== "active-project"
+                  ) {
+                    return overlayPanel(action, params)
+                  }
+                  const project = await this.petProject(true)
+                  return overlayPanel(
+                    "main.open",
+                    project
+                      ? {
+                          route: "project-manager",
+                          pluginId: project.pluginId,
+                          projectId: project.id,
+                        }
+                      : { route: "main" }
+                  )
+                }
+              : undefined,
             registerRemoteContextResolver,
             workbenchSessionUrl: this.workbench.verifiedSessionUrl,
             workbench: (operations) =>
@@ -2012,7 +2050,7 @@ export class PluginHost {
             application = createProcessApplication(
               entry.backendBuild,
               entry.runtime,
-              { url, timeout }
+              { url, timeout, switchControl: this.ports.switchControl }
             )
             if (entry.warmBuild) await application.warm()
           } else {
@@ -2226,6 +2264,29 @@ export class PluginHost {
           name: item.name,
           description: item.description,
           version: item.version,
+  async petProject(recent) {
+    try {
+      const entry = this.entryForIdentity("project-manager")
+      if (!entry?.enabled || this.descriptor(entry).state !== "active") return
+      const directory = await this.ports.petProjectDirectory?.(recent)
+      const project = directory && (await this.projects.match(directory))
+      if (
+        project &&
+        entry.enabled &&
+        this.descriptor(entry).state === "active"
+      ) {
+        return { ...project, pluginId: entry.id }
+      }
+    } catch {
+      // Desktop activation still works if a project was removed or is inaccessible.
+    }
+  }
+
+  async petActivity(summary) {
+    const project = await this.petProject(false)
+    return project ? { ...summary, activeProjectName: project.name } : summary
+  }
+
           source: item.id,
           sourceKind: "legacy",
           installed: true,
@@ -2867,14 +2928,6 @@ export class PluginHost {
         )
       )
   }
-  nativeHook(entry) {
-    if (entry.manifest?.appRuntime !== "on-demand-process") return undefined
-    if (entry.id === "desktop-control")
-      return new URL("./plugins/desktop-control/pi-hooks.mjs", import.meta.url)
-    if (entry.id === "file-workbench")
-      return new URL("./plugins/file-workbench/pi-hooks.mjs", import.meta.url)
-  }
-
   async factories(cwd, scope) {
     await this.initialize()
     return [...this.entries.values()]
@@ -2882,7 +2935,7 @@ export class PluginHost {
         (entry) =>
           entry.state === "active" &&
           (entry.manifest.entries.pi ||
-            this.nativeHook(entry) ||
+            entry.manifest.sessionHooks?.shutdown ||
             entry.manifest.piTools?.some((tool) => tool.pi !== false))
       )
       .map((entry) => ({
@@ -2891,11 +2944,7 @@ export class PluginHost {
           const generation = entry.generation
           let module
           let lastToolContext
-          const hook = this.nativeHook(entry)
-          if (hook) {
-            this.recordExecution(entry)
-            module = await import(hook.href)
-          } else if (entry.manifest.entries.pi) {
+          if (entry.manifest.entries.pi) {
             this.recordExecution(entry)
             module = await import(
               pathToFileURL(
@@ -3003,6 +3052,16 @@ export class PluginHost {
   }
   prepareNative(result, scope = {}) {
     for (const extension of result.extensions) {
+          const shutdownOp = entry.manifest.sessionHooks?.shutdown
+          if (shutdownOp) {
+            native.on("session_shutdown", async () => {
+              if (entry.state !== "active" || entry.generation !== generation)
+                return
+              const finish = entry.application?.operations?.[shutdownOp]
+              if (lastToolContext && finish)
+                await finish.execute({}, lastToolContext)
+            })
+          }
       const entry = [...this.entries.values()].find(
         (candidate) =>
           candidate.paths?.some(
@@ -3231,7 +3290,7 @@ export class PluginHost {
           (entry) =>
             entry.state === "active" &&
             (entry.manifest?.entries.pi ||
-              this.nativeHook(entry) ||
+              entry.manifest?.sessionHooks?.shutdown ||
               entry.paths?.length ||
               entry.manifest?.piTools?.some(
                 (tool) =>

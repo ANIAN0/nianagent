@@ -219,7 +219,7 @@ fn copy_selection(owner: HWND, front: HWND) -> Result<String, String> {
         let until = Instant::now() + Duration::from_millis(700);
         while GetClipboardSequenceNumber() == before {
             if Instant::now() >= until {
-                return Err("请先选中文字，再按 Alt+1。".into());
+                return Err("请先选中文字，再按划词翻译快捷键。".into());
             }
             thread::sleep(Duration::from_millis(12));
         }
@@ -242,11 +242,14 @@ pub fn selection(owner: HWND) -> Result<String, String> {
     let text = match accessible_selection() {
         Ok(None) => return Err("密码输入框不支持划词。".into()),
         Ok(Some(text)) if !text.trim().is_empty() => text,
-        _ => copy_selection(owner, front)?,
+        _ => {
+            let _exclusive = crate::pet_clipboard::translation_copy()?;
+            copy_selection(owner, front)?
+        }
     };
     let text = text.trim();
     if text.is_empty() {
-        return Err("请先选中文字，再按 Alt+1。".into());
+        return Err("请先选中文字，再按划词翻译快捷键。".into());
     }
     if text.chars().count() > LIMIT {
         return Err(format!("一次最多翻译 {LIMIT} 个字符，请缩小选区。"));
@@ -276,7 +279,7 @@ pub fn translate(text: &str) -> Result<String, String> {
     let body = url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs([("sl", from), ("tl", to), ("q", text)])
         .finish();
-    let problem = || "无法连接 Google 翻译，请检查网络后重新按 Alt+1。".to_string();
+    let problem = || "无法连接 Google 翻译，请检查网络后重试划词翻译。".to_string();
     unsafe {
         let session = Internet(InternetOpenW(
             wide("Moon").as_ptr(),

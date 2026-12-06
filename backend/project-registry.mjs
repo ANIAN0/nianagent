@@ -1,5 +1,5 @@
 import { mkdir, readFile, realpath, stat } from "node:fs/promises"
-import { basename, isAbsolute, join, resolve } from "node:path"
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { randomUUID } from "node:crypto"
 import lockfile from "proper-lockfile"
 import { replaceJson, withAcquiredLock } from "./atomic-file.mjs"
@@ -162,5 +162,19 @@ export function createProjectRegistry(directory, workspaces) {
       await save()
     }, signal)
   }
-  return { list, register, unregister }
+  async function match(directory, signal) {
+    const cwd = key(await realpath(directory))
+    let match
+    for (const project of await list(signal)) {
+      if (!project.available) continue
+      const path = key(project.path)
+      const child = relative(path, cwd)
+      if (child === ".." || child.startsWith(".." + sep) || isAbsolute(child))
+        continue
+      if (!match || project.path.length > match.path.length) match = project
+    }
+    return match && { id: match.id, name: match.name }
+  }
+
+  return { list, register, unregister, match }
 }

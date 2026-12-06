@@ -141,6 +141,7 @@ export interface PluginWebSDK {
 
 export type PluginPageProps = {
   pluginId: string
+  navigationTarget?: { id: string }
   openPlugin?: (pluginId: string) => void
 }
 export type PluginDelivery = {

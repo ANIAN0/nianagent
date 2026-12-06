@@ -278,6 +278,29 @@ async function packageMetadata(directory) {
     check(
       typeof dependency === "string" && !/^(workspace|link):/.test(dependency),
       "插件运行依赖必须在包内完成解析。"
+    if (moon.sessionHooks !== undefined) {
+      check(
+        moon.sessionHooks &&
+          typeof moon.sessionHooks === "object" &&
+          !Array.isArray(moon.sessionHooks) &&
+          (moon.sessionHooks.shutdown === undefined ||
+            (typeof moon.sessionHooks.shutdown === "string" &&
+              Object.hasOwn(operations, moon.sessionHooks.shutdown))),
+        "按需会话钩子须声明已登记的操作。"
+      )
+    }
+    if (moon.appStartup !== undefined) {
+      check(moon.appStartup === "eager", "按需应用启动策略无效。")
+    }
+    if (moon.desktopCapabilities !== undefined) {
+      check(
+        Array.isArray(moon.desktopCapabilities) &&
+          moon.desktopCapabilities.every((item) =>
+            ["translation", "screenPin", "petOverlay"].includes(item)
+          ),
+        "桌面能力声明无效。"
+      )
+    }
     )
     if (dependency.startsWith("file:"))
       await inside(directory, dependency.slice(5), "directory")

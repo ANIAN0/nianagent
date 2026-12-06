@@ -19,7 +19,10 @@ export function acceptOverlayMessage(message) {
     pending.get(message.id)?.(message.error)
     return true
   }
-  if (message.operation === "$petOverlayAction") {
+  if (
+    message.operation === "$petOverlayAction" ||
+    message.operation === "$petOverlayClipboard"
+  ) {
     for (const listener of actionListeners) {
       try {
         listener(message)
@@ -37,8 +40,26 @@ export function onOverlayAction(listener) {
   return () => actionListeners.delete(listener)
 }
 
-export async function setOverlayEnabled(enabled) {
-  if (!enabled && (!send || !process.env.MOON_DESKTOP_PID)) return
+export function overlayPanel(action, params = {}) {
+  if (
+    ![
+      "toggle",
+      "destroy",
+      "main.open",
+      "approvals.open",
+      "hotkeys.enable",
+      "hotkeys.disable",
+    ].includes(action)
+  )
+    throw new Error("未知的桌面浮窗操作。")
+  return requestOverlay(
+    { action, params },
+    action === "destroy" || action === "hotkeys.disable"
+  )
+}
+
+async function requestOverlay(panel, optional) {
+  if (optional && (!send || !process.env.MOON_DESKTOP_PID)) return
   if (!send || !process.env.MOON_DESKTOP_PID)
     throw new Error("桌面浮窗需要 Moon 桌面宿主。")
   const id = randomUUID()
@@ -52,7 +73,7 @@ export async function setOverlayEnabled(enabled) {
     const timer = setTimeout(() => finish("桌面浮窗操作超时。"), 10000)
     pending.set(id, finish)
     try {
-      send({ operation: "$petOverlay", id, enabled })
+      send({ operation: "$petOverlay", id, panel })
     } catch {
       finish("桌面宿主连接已关闭。")
     }

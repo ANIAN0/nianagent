@@ -364,40 +364,29 @@ impl ModelBackend {
             let generation_counter = self.bridge_generation.clone();
             let my_generation = generation_counter.fetch_add(1, Ordering::SeqCst) + 1;
             std::thread::spawn(move || {
-                #[cfg(windows)]
-                let translation = crate::selection_translate::Controller::new();
-                #[cfg(windows)]
-                let screen_pin = {
-                    let trigger_input = host_input.clone();
-                    crate::screen_pin::Controller::new(move |action| {
-                        let _ = write_message(
-                            &trigger_input,
-                            &json!({
-                                "operation": "$screenPinHotkey",
-                                "action": action,
-                            }),
-                        );
-                    })
-                };
                 for line in BufReader::new(output).lines().map_while(Result::ok) {
                     if let Ok(value) = serde_json::from_str::<Value>(&line) {
                         if value["operation"] == "$screenPinHotkeys" {
                             let id = value["id"].clone();
                             #[cfg(windows)]
                             {
-                                let reply_input = host_input.clone();
-                                screen_pin.configure(
-                                    value["enabled"].as_bool() == Some(true),
-                                    move |result| {
-                                        let _ = write_message(
-                                            &reply_input,
-                                            &json!({
-                                                "operation": "$screenPinHotkeysReply",
-                                                "id": id,
-                                                "error": result.err(),
-                                            }),
-                                        );
-                                    },
+                                let result = host_app
+                                    .as_ref()
+                                    .and_then(|app| app.try_state::<crate::hotkeys::Hotkeys>())
+                                    .ok_or_else(|| "快捷键中心未就绪。".to_owned())
+                                    .and_then(|hotkeys| {
+                                        hotkeys.configure(
+                                            crate::hotkeys::Group::Capture,
+                                            value["enabled"].as_bool() == Some(true),
+                                            my_generation,
+                                        )
+                                    });
+                                let _ = write_message(
+                                    &host_input,
+                                    &json!({
+                                        "operation": "$screenPinHotkeysReply",
+                                        "id": id, "error": result.err(),
+                                    }),
                                 );
                             }
                             #[cfg(not(windows))]
@@ -421,19 +410,23 @@ impl ModelBackend {
                             let id = value["id"].clone();
                             #[cfg(windows)]
                             {
-                                let reply_input = host_input.clone();
-                                translation.configure(
-                                    value["enabled"].as_bool() == Some(true),
-                                    move |result| {
-                                        let _ = write_message(
-                                            &reply_input,
-                                            &json!({
-                                                "operation": "$selectionTranslateReply",
-                                                "id": id,
-                                                "error": result.err()
-                                            }),
-                                        );
-                                    },
+                                let result = host_app
+                                    .as_ref()
+                                    .and_then(|app| app.try_state::<crate::hotkeys::Hotkeys>())
+                                    .ok_or_else(|| "快捷键中心未就绪。".to_owned())
+                                    .and_then(|hotkeys| {
+                                        hotkeys.configure(
+                                            crate::hotkeys::Group::Translation,
+                                            value["enabled"].as_bool() == Some(true),
+                                            my_generation,
+                                        )
+                                    });
+                                let _ = write_message(
+                                    &host_input,
+                                    &json!({
+                                        "operation": "$selectionTranslateReply",
+                                        "id": id, "error": result.err(),
+                                    }),
                                 );
                             }
                             #[cfg(not(windows))]
@@ -451,16 +444,15 @@ impl ModelBackend {
                         }
                         if value["operation"] == "$petOverlay" {
                             let id = value["id"].clone();
-                            let enabled = value["enabled"].as_bool() == Some(true);
                             // This reader runs off the UI thread. Keep window operations in
                             // wire order and leave the WebView2 message loop free to run.
                             let result = host_app
                                 .as_ref()
                                 .ok_or_else(|| "桌面宿主未就绪。".to_owned())
                                 .and_then(|app| {
-                                    crate::pet_overlay::set_enabled_for_generation(
+                                    crate::pet_overlay::control_panel(
                                         app,
-                                        enabled,
+                                        &value["panel"],
                                         my_generation,
                                     )
                                 });
@@ -510,6 +502,10 @@ impl ModelBackend {
                     }
                 }
                 if let Some(app) = host_app.as_ref() {
+                    #[cfg(windows)]
+                    if let Some(hotkeys) = app.try_state::<crate::hotkeys::Hotkeys>() {
+                        hotkeys.stop_owner(my_generation);
+                    }
                     let _ = crate::pet_overlay::disable_if_owner(app, my_generation);
                 }
                 let message = diagnostics.join().unwrap_or("模型诊断读取失败。");

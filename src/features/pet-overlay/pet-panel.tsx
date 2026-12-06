@@ -1,26 +1,37 @@
-import { Activity, AppWindow, MessageSquare, RefreshCw, X } from "lucide-react"
-import { useState } from "react"
+import {
+  Activity,
+  AppWindow,
+  Clipboard,
+  FileText,
+  MessageSquare,
+  RefreshCw,
+  X,
+} from "lucide-react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import type { PetOverlayPerfSnapshot } from "@/contracts/desktop.generated"
 import type {
+  AgentStatePayload,
   FrontendPerfPayload,
   OverlaySessionItem,
   OverlaySessionsPayload,
 } from "./pet-overlay-bridge"
-import {
-  PET_MOODS,
-  type CopyMode,
-  type PetMood,
-  type SessionSource,
-} from "./pet-state"
+import type { CopyMode, SessionSource } from "./pet-state"
 
-export type OverlayTab = "sessions" | "perf"
+const TABS = [
+  { id: "sessions", label: "最近会话", Icon: MessageSquare },
+  { id: "clipboard", label: "剪贴板", Icon: Clipboard },
+  { id: "snippets", label: "常用文本", Icon: FileText },
+  { id: "perf", label: "性能", Icon: Activity },
+] as const
+export type OverlayTab = (typeof TABS)[number]["id"]
 
 interface PetPanelProps {
   approvalText: string | null
   onApprovals: () => void
-  mood: PetMood
+  phase: AgentStatePayload["phase"]
   activeTab: OverlayTab
   onTabChange: (tab: OverlayTab) => void
+  efficiency: ReactNode
   sourceFilter: SessionSource
   onSourceChange: (source: SessionSource) => void
   sessions: OverlaySessionsPayload | null
@@ -34,6 +45,14 @@ interface PetPanelProps {
   onRefreshPerf: () => void
   onShowMain: () => void
   onCollapse: () => void
+}
+
+const ACTIVITY = {
+  idle: { label: "待机", color: "#5e8c7a" },
+  thinking: { label: "思考", color: "#4176e6" },
+  working: { label: "忙碌", color: "#e6933a" },
+  attention: { label: "提醒", color: "#e05a4f" },
+  error: { label: "告警", color: "#d94848" },
 }
 
 const SOURCE_OPTIONS: { id: SessionSource; label: string }[] = [
@@ -59,11 +78,12 @@ function formatSourceBadge(source: string): string {
 }
 
 export function PetPanel({
-  mood,
+  phase,
   approvalText,
   onApprovals,
   activeTab,
   onTabChange,
+  efficiency,
   sourceFilter,
   onSourceChange,
   sessions,
@@ -80,7 +100,9 @@ export function PetPanel({
 }: PetPanelProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [failedId, setFailedId] = useState<string | null>(null)
-  const meta = PET_MOODS[mood]
+  const activity = ACTIVITY[phase]
+  const copiedTimer = useRef<number>(undefined)
+  useEffect(() => () => window.clearTimeout(copiedTimer.current), [activeTab])
 
   const handleCopy = async (item: OverlaySessionItem) => {
     setFailedId(null)
@@ -89,7 +111,8 @@ export function PetPanel({
       return
     }
     setCopiedId(item.sessionId)
-    window.setTimeout(() => {
+    window.clearTimeout(copiedTimer.current)
+    copiedTimer.current = window.setTimeout(() => {
       setCopiedId((prev) => (prev === item.sessionId ? null : prev))
     }, 1500)
   }
@@ -104,45 +127,32 @@ export function PetPanel({
         <div className="flex items-center gap-1">
           <span
             className="mr-1 h-2 w-2 rounded-full"
-            style={{ backgroundColor: meta.ringColor }}
-            title={`志摩凛 · ${meta.label}`}
+            style={{ backgroundColor: activity.color }}
+            title={activity.label}
           />
-          <button
-            type="button"
-            onClick={() => onTabChange("sessions")}
-            className="flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors"
-            style={{
-              backgroundColor:
-                activeTab === "sessions"
-                  ? "var(--pet-surface-hover)"
-                  : "transparent",
-              color:
-                activeTab === "sessions"
-                  ? "var(--pet-foreground)"
-                  : "var(--pet-muted)",
-            }}
-          >
-            <MessageSquare className="h-3.5 w-3.5" />
-            <span>最近会话</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onTabChange("perf")}
-            className="flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors"
-            style={{
-              backgroundColor:
-                activeTab === "perf"
-                  ? "var(--pet-surface-hover)"
-                  : "transparent",
-              color:
-                activeTab === "perf"
-                  ? "var(--pet-foreground)"
-                  : "var(--pet-muted)",
-            }}
-          >
-            <Activity className="h-3.5 w-3.5" />
-            <span>实例状态</span>
-          </button>
+          {TABS.map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={activeTab === id}
+              onClick={() => onTabChange(id)}
+              className="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors"
+              style={{
+                backgroundColor:
+                  activeTab === id ? "var(--pet-surface-hover)" : "transparent",
+                color:
+                  activeTab === id
+                    ? "var(--pet-foreground)"
+                    : "var(--pet-muted)",
+              }}
+            >
+              <Icon
+                className="hidden h-3 w-3 min-[432px]:block"
+                aria-hidden="true"
+              />
+              <span>{label}</span>
+            </button>
+          ))}
         </div>
 
         <div className="flex items-center gap-1">
@@ -342,7 +352,7 @@ export function PetPanel({
             </div>
           </footer>
         </div>
-      ) : (
+      ) : activeTab === "perf" ? (
         <div className="flex min-h-0 flex-1 flex-col">
           {/* 顶部 3 枚紧凑指标胶囊 */}
           <div className="grid grid-cols-3 gap-1.5 px-3 py-2.5">
@@ -464,6 +474,8 @@ export function PetPanel({
             </button>
           </footer>
         </div>
+      ) : (
+        efficiency
       )}
     </section>
   )

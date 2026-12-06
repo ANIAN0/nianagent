@@ -249,6 +249,38 @@ export function createPluginProcesses(pluginId, scope) {
         return raw.pid
       },
       stdin: pipe ? raw.child.stdin : null,
+      async write(data, requestSignal) {
+        const stdin = handle.stdin
+        if (typeof data !== "string")
+          throw new Error("子进程输入必须为 UTF-8 文本。")
+        const size = Buffer.byteLength(data)
+        if (size > 256 * 1024) throw new Error("子进程输入超过 256 KB。")
+        if (
+          !stdin?.writable ||
+          ["stopping", "stopped", "crashed"].includes(state)
+        )
+          throw new Error("受管子进程输入通道已关闭。")
+        if (stdin.writableLength + size > 512 * 1024)
+          throw new Error("受管子进程输入缓冲区已满。")
+        const done = requestSignal
+          ? AbortSignal.any([requestSignal, signal])
+          : signal
+        done.throwIfAborted()
+        await new Promise((resolve, reject) => {
+          const abort = () => reject(done.reason)
+          done.addEventListener("abort", abort, { once: true })
+          const finish = (error) => {
+            done.removeEventListener("abort", abort)
+            if (error) reject(error)
+            else resolve()
+          }
+          try {
+            stdin.write(data, "utf8", finish)
+          } catch (error) {
+            finish(error)
+          }
+        })
+      },
       stdout: raw.stdout,
       stderr: raw.child.stderr,
       get stderrTail() {

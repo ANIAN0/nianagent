@@ -69,6 +69,7 @@ export function useAppNavigation(
   const openPlugins = useCallback(() => {
     enterView(view === "plugins" ? "conversation" : "plugins")
   }, [enterView, view])
+  const showPlugins = useCallback(() => enterView("plugins"), [enterView])
 
   const openSchedules = useCallback(() => {
     enterView(view === "schedules" ? "conversation" : "schedules")
@@ -118,6 +119,7 @@ export function useAppNavigation(
     openArchivedSettings,
     openUpdateSettings,
     openPlugins,
+    showPlugins,
     openSchedules,
     leaveSettings,
     selectConversation,

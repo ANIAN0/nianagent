@@ -12,41 +12,45 @@ import "./settings.css"
 
 export type SettingsSection =
   | "general"
+  | "shortcuts"
   | "archived"
   | "models"
   | "mcp"
-  | "storage"
   | "mcp-gateway"
-  | "guidelines"
+  | "storage"
   | "logs"
   | "remote-access"
+  | "guidelines"
   | "architecture"
   | "conventions"
   | "updates"
 const groups = [
   {
     title: "偏好",
-    sections: [{ id: "general", label: "通用与外观" }],
+    sections: [
+      { id: "general", label: "通用与外观" },
+      { id: "shortcuts", label: "快捷键" },
+    ],
   },
   {
     title: "模型与执行",
     sections: [
       { id: "models", label: "模型连接" },
       { id: "mcp", label: "入站 MCP 服务" },
+      { id: "mcp-gateway", label: "对外 MCP 共享" },
     ],
   },
   {
     title: "应用",
-      { id: "mcp-gateway", label: "对外 MCP 共享" },
     sections: [
       { id: "archived", label: "已归档会话" },
       { id: "storage", label: "数据与存储" },
+      { id: "logs", label: "运行日志" },
+      { id: "remote-access", label: "远程访问" },
       { id: "guidelines", label: "应用开发规范" },
       { id: "architecture", label: "应用解耦设计" },
       { id: "conventions", label: "项目约定" },
       { id: "updates", label: "关于与更新" },
-      { id: "logs", label: "运行日志" },
-      { id: "remote-access", label: "远程访问" },
     ],
   },
 ] as const

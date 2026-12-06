@@ -3,15 +3,17 @@ mod desktop_commands;
 mod desktop_contract_generated;
 mod desktop_runtime;
 mod diagnostics;
+#[cfg(windows)]
+mod hotkeys;
 mod managed_child;
 mod migration;
 mod models;
 mod native_directory;
 mod native_files;
+#[cfg(windows)]
+mod pet_clipboard;
 mod pet_overlay;
 mod profile;
-#[cfg(windows)]
-mod screen_pin;
 #[cfg(windows)]
 mod selection_translate;
 mod storage;
@@ -96,14 +98,25 @@ pub fn run() -> Result<(), String> {
             boot::boot_retry,
             boot::boot_acknowledge_frontend,
             boot::boot_exit,
+            #[cfg(windows)]
+            hotkeys::hotkeys_list,
+            #[cfg(windows)]
+            hotkeys::hotkeys_record,
+            #[cfg(windows)]
+            hotkeys::hotkeys_set,
             pet_overlay::pet_overlay_get_perf,
             pet_overlay::pet_overlay_action,
             pet_overlay::pet_overlay_show_main,
-            pet_overlay::pet_overlay_close,
-            pet_overlay::pet_overlay_set_region,
-            pet_overlay::pet_overlay_set_avoid_fullscreen,
-            pet_overlay::pet_overlay_ready,
-            pet_overlay::pet_overlay_get_power_state
+            pet_overlay::pet_panel_hide,
+            pet_overlay::pet_panel_library,
+            #[cfg(windows)]
+            pet_clipboard::pet_clipboard_watch,
+            #[cfg(windows)]
+            pet_clipboard::pet_clipboard_list,
+            #[cfg(windows)]
+            pet_clipboard::pet_clipboard_clear,
+            #[cfg(windows)]
+            pet_clipboard::pet_clipboard_copy,
         ]);
     let app = builder
         .plugin(tauri_plugin_dialog::init())
@@ -125,14 +138,17 @@ pub fn run() -> Result<(), String> {
                 "pet_overlay_get_perf"
                     | "pet_overlay_action"
                     | "pet_overlay_show_main"
-                    | "pet_overlay_close"
-                    | "pet_overlay_set_region"
-                    | "pet_overlay_set_avoid_fullscreen"
-                    | "pet_overlay_ready"
-                    | "pet_overlay_get_power_state"
+                    | "pet_panel_hide"
+                    | "pet_panel_library"
+                    | "pet_clipboard_watch"
+                    | "pet_clipboard_list"
+                    | "pet_clipboard_clear"
+                    | "pet_clipboard_copy"
             );
-            let allowed = (label == "main" && !overlay_command && (backend_ready || boot_command))
-                || (label == pet_overlay::OVERLAY_LABEL && overlay_command && backend_ready);
+            let allowed = (label == "main"
+                && (!overlay_command || name == "pet_clipboard_copy")
+                && (backend_ready || boot_command))
+                || (label == pet_overlay::PANEL_LABEL && overlay_command && backend_ready);
             if !allowed {
                 invoke.resolver.reject(desktop_runtime::issue(
                     desktop_contract_generated::IssueCode::Unavailable,
@@ -168,6 +184,11 @@ pub fn run() -> Result<(), String> {
                 app.manage(boot.clone());
                 app.manage(pet_overlay::OverlayRuntime::new(paths.data.join("webview")));
                 app.manage(models::ModelBackend::new(app.handle(), &paths)?);
+                #[cfg(windows)]
+                app.manage(
+                    hotkeys::Hotkeys::new(paths.data.join("hotkeys.json"), app.handle().clone())
+                        .map_err(std::io::Error::other)?,
+                );
                 // 沿用正式 WindowConfig 的 URL、尺寸和窗口行为，仅显式绑定已核验的数据根。
                 // 所有自动窗口已禁用，创建完成并确认实际 WebView2 环境后才能启动 Node。
                 let window_started = std::time::Instant::now();
@@ -204,6 +225,10 @@ pub fn run() -> Result<(), String> {
         if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
             if let Some(boot) = app.try_state::<std::sync::Arc<boot::BootRuntime>>() {
                 boot.terminate();
+            }
+            #[cfg(windows)]
+            if let Some(hotkeys) = app.try_state::<hotkeys::Hotkeys>() {
+                hotkeys.shutdown();
             }
             if let Some(backend) = app.try_state::<models::ModelBackend>() {
                 backend.shutdown();

@@ -217,6 +217,7 @@ export const desktopSchemas = {
     "compatibility",
     "activeSessions",
     "installFailed",
+    "cacheFailed",
     "cancelled",
     "unavailable"
   ),
@@ -297,6 +298,8 @@ export const desktopSchemas = {
     "refreshSessions",
     "setCopyMode",
     "requestPerfSample",
+    "stopPerfSample",
+    "stopSessions",
     "openSession"
   ),
   PetOverlayActionInput: object({
@@ -304,18 +307,6 @@ export const desktopSchemas = {
     source: nullable(str),
     copyMode: nullable(str),
     sessionId: nullable(str),
-  }),
-  PetRegionRect: object({ left: num, top: num, right: num, bottom: num }),
-  PetOverlayRegionInput: object({
-    rectangles: array(ref("PetRegionRect")),
-    full: nullable(bool),
-  }),
-  PetOverlayAvoidFullscreenInput: object({
-    enabled: bool,
-  }),
-  PetOverlayPowerState: object({
-    onAc: bool,
-    known: bool,
   }),
 }
 const command = (module, title, input, result, effect) => ({
@@ -572,56 +563,6 @@ export const desktopCommands = {
       null,
       null,
       "仅桌面浮窗调用，从桌面或托盘恢复主窗口。"
-    ),
-    source: "src-tauri/src/pet_overlay.rs",
-  },
-  pet_overlay_close: {
-    ...command(
-      "桌面浮窗",
-      "关闭桌面浮窗",
-      null,
-      null,
-      "仅桌面浮窗调用，停用桌面浮窗插件并释放窗口和后台监听。"
-    ),
-    source: "src-tauri/src/pet_overlay.rs",
-  },
-  pet_overlay_set_region: {
-    ...command(
-      "桌面浮窗",
-      "更新可见窗口区域",
-      "PetOverlayRegionInput",
-      null,
-      "按窗口物理像素矩形更新 Windows 浮窗区域。失败保留原区域。"
-    ),
-    source: "src-tauri/src/pet_overlay.rs",
-  },
-  pet_overlay_set_avoid_fullscreen: {
-    ...command(
-      "桌面浮窗",
-      "设置桌面浮窗全屏避让",
-      "PetOverlayAvoidFullscreenInput",
-      null,
-      "仅桌面浮窗调用，启用后检测到其他应用全屏时自动暂时隐藏浮窗。"
-    ),
-    source: "src-tauri/src/pet_overlay.rs",
-  },
-  pet_overlay_ready: {
-    ...command(
-      "桌面浮窗",
-      "通知宿主浮窗首帧已就绪",
-      null,
-      null,
-      "仅桌面浮窗调用，前端完成首次定位与绘制后通知宿主无焦点显示窗口，避免黑底闪屏。"
-    ),
-    source: "src-tauri/src/pet_overlay.rs",
-  },
-  pet_overlay_get_power_state: {
-    ...command(
-      "桌面浮窗",
-      "获取系统电源供电状态",
-      null,
-      "PetOverlayPowerState",
-      "仅桌面浮窗调用，返回当前是否接通交流电源及状态是否可信，用于省电模式调度。"
     ),
     source: "src-tauri/src/pet_overlay.rs",
   },

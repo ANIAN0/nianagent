@@ -1,3 +1,4 @@
+import { ShortcutSettings } from "./shortcut-settings"
 import { useCallback, useEffect, useRef, type ReactNode } from "react"
 import {
   ModelSettingsContent,
@@ -69,6 +70,7 @@ export function SettingsPage({
       }}
     >
       {section === "general" && <GeneralSettings workspaces={workspaces} />}
+      {section === "shortcuts" && <ShortcutSettings />}
       {section === "archived" && (
         <ArchivedConversationsSettings
           onUnarchived={onUnarchived}

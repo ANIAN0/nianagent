@@ -1,0 +1,245 @@
+import { useEffect, useRef, useState } from "react"
+import { invoke, isTauri } from "@tauri-apps/api/core"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
+import { Kbd } from "@/components/ui/kbd"
+
+type Shortcut = {
+  id: string
+  label: string
+  group: string
+  binding?: string | null
+  defaultBinding?: string | null
+  active: boolean
+  issue?: string | null
+}
+
+const errorText = (error: unknown) =>
+  typeof error === "string" ? error : "无法更新快捷键，请重试。"
+
+function chord(event: KeyboardEvent) {
+  const modifiers = [
+    event.ctrlKey && "Ctrl",
+    event.altKey && "Alt",
+    event.shiftKey && "Shift",
+    event.metaKey && "Win",
+  ].filter(Boolean)
+  const functionKey = /^F(?:[1-9]|1[013-9]|2[0-4])$/.test(event.code)
+  const letter = /^(?:Key([A-Z])|Digit([0-9]))$/.exec(event.code)
+  const named: Record<string, string> = {
+    Space: "Space",
+    Enter: "Enter",
+    Tab: "Tab",
+    Backspace: "Backspace",
+    Delete: "Delete",
+    ArrowUp: "Up",
+    ArrowDown: "Down",
+    ArrowLeft: "Left",
+    ArrowRight: "Right",
+  }
+  const key = functionKey
+    ? event.code
+    : (letter?.[1] ?? letter?.[2] ?? named[event.code])
+  if (key && (functionKey || modifiers.length))
+    return [...modifiers, key].join("+")
+}
+
+export function ShortcutSettings() {
+  const supported = isTauri() && navigator.platform.startsWith("Win")
+  const [rows, setRows] = useState<Shortcut[]>()
+  const [recording, setRecording] = useState<string>()
+  const [pending, setPending] = useState(false)
+  const [issue, setIssue] = useState("")
+  const mounted = useRef(false)
+  const [reload, setReload] = useState(0)
+
+  useEffect(() => {
+    mounted.current = true
+    if (supported) {
+      void invoke<Shortcut[]>("hotkeys_list")
+        .then((value) => {
+          if (mounted.current) setRows(value)
+        })
+        .catch((error) => {
+          if (mounted.current) setIssue(errorText(error))
+        })
+    }
+    return () => {
+      mounted.current = false
+    }
+  }, [supported, reload])
+
+  useEffect(() => {
+    if (!recording) return
+
+    const finish = (message = "") => {
+      setIssue(message)
+      setRecording(undefined)
+      setReload((value) => value + 1)
+    }
+    const onBlur = () => finish()
+    const onKey = (event: KeyboardEvent) => {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (event.repeat) return
+      if (event.key === "Escape") {
+        finish()
+        return
+      }
+      const binding = chord(event)
+      if (!binding) return
+      window.removeEventListener("keydown", onKey, true)
+      setRecording(undefined)
+      void save(recording, binding, false)
+    }
+    const expiry = window.setTimeout(() => finish("录制已超时。"), 11_000)
+    window.addEventListener("keydown", onKey, true)
+    window.addEventListener("blur", onBlur)
+    return () => {
+      window.clearTimeout(expiry)
+      window.removeEventListener("keydown", onKey, true)
+      window.removeEventListener("blur", onBlur)
+      void invoke("hotkeys_record", { enabled: false }).catch(() => {})
+    }
+  }, [recording])
+
+  async function start(id: string) {
+    setIssue("")
+    setPending(true)
+    try {
+      await invoke("hotkeys_record", { enabled: true })
+      if (mounted.current) setRecording(id)
+      else await invoke("hotkeys_record", { enabled: false })
+    } catch (error) {
+      if (mounted.current) setIssue(errorText(error))
+    } finally {
+      if (mounted.current) setPending(false)
+    }
+  }
+
+  async function save(id: string, binding: string | null, reset: boolean) {
+    setIssue("")
+    setPending(true)
+    try {
+      setRows(await invoke<Shortcut[]>("hotkeys_set", { id, binding, reset }))
+    } catch (error) {
+      setIssue(errorText(error))
+    } finally {
+      setPending(false)
+    }
+  }
+
+  if (!supported)
+    return (
+      <p className="text-sm text-muted-foreground">
+        全局快捷键在 Moon Windows 桌面版可用。
+      </p>
+    )
+
+  const grouped = new Map<string, Shortcut[]>()
+  for (const row of rows ?? [])
+    grouped.set(row.group, [...(grouped.get(row.group) ?? []), row])
+  return (
+    <div className="grid max-w-3xl gap-4">
+      <h2 className="text-base font-semibold">全局快捷键</h2>
+      {recording && (
+        <p role="status" className="text-sm">
+          按下新的组合键。Esc 取消。
+        </p>
+      )}
+      {issue && (
+        <p role="alert" className="text-sm text-destructive">
+          {issue}
+        </p>
+      )}
+      {!rows &&
+        (issue ? (
+          <Button
+            className="w-fit"
+            variant="outline"
+            onClick={() => {
+              setIssue("")
+              setReload((value) => value + 1)
+            }}
+          >
+            重试
+          </Button>
+        ) : (
+          <p role="status" className="text-sm text-muted-foreground">
+            正在读取快捷键…
+          </p>
+        ))}
+      {[...grouped].map(([group, shortcuts]) => (
+        <Card key={group}>
+          <CardContent className="grid gap-3">
+            <h3 className="text-sm font-semibold">{group}</h3>
+            {shortcuts.map((row) => (
+              <div
+                key={row.id}
+                className="grid gap-2 border-t pt-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
+              >
+                <div className="grid gap-1">
+                  <span className="text-sm font-medium">{row.label}</span>
+                  {!row.active && (
+                    <span className="text-xs text-muted-foreground">
+                      启用对应插件后生效
+                    </span>
+                  )}
+                  {row.issue && (
+                    <p role="status" className="text-xs text-destructive">
+                      {row.issue}
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {row.binding ? (
+                    <Kbd>{row.binding}</Kbd>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">
+                      未设置
+                    </span>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={pending || (!!recording && recording !== row.id)}
+                    aria-label={
+                      recording === row.id
+                        ? "取消录制"
+                        : `录制${row.label}快捷键`
+                    }
+                    onClick={() =>
+                      recording === row.id
+                        ? setRecording(undefined)
+                        : void start(row.id)
+                    }
+                  >
+                    {recording === row.id ? "取消录制" : "录制"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={pending || !!recording || !row.binding}
+                    aria-label={`清除${row.label}快捷键`}
+                    onClick={() => void save(row.id, null, false)}
+                  >
+                    清除
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={pending || !!recording}
+                    aria-label={`恢复${row.label}默认快捷键`}
+                    onClick={() => void save(row.id, null, true)}
+                  >
+                    恢复默认
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      ))}
+    </div>
+  )
+}

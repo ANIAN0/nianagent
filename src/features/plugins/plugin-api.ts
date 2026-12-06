@@ -35,6 +35,7 @@ export type PluginContext = {
 }
 export type PluginPageProps = {
   pluginId: string
+  navigationTarget?: { id: string }
   openPlugin?: (pluginId: string) => void
 }
 export type PluginDeliveryProps = {

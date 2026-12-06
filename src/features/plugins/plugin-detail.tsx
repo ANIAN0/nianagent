@@ -65,6 +65,7 @@ type PluginDetailProps = {
   onCancelTask: (id: string) => void
   onRemoveRequest: (plugin: PluginDescriptor) => void
   renderPage: (plugin: PluginDescriptor, pageId?: string) => ReactNode
+  targetPage?: { pageId: string }
   webError?: string
   onAttachBuild?: () => void
   onChangeBuild?: (action: "detach" | "reload" | "rollback" | "cancel") => void
@@ -239,7 +240,14 @@ export function PluginDetail(props: PluginDetailProps) {
       ? upstreamRepositories[plugin.id]
       : undefined
   const pages = plugin.contributions.filter((item) => item.kind === "page")
-  const [activePage, setActivePage] = useState(pages[0]?.id ?? "")
+  const [activePage, setActivePage] = useState(
+    props.targetPage?.pageId ?? pages[0]?.id ?? ""
+  )
+  const [handledTarget, setHandledTarget] = useState(props.targetPage)
+  if (props.targetPage && props.targetPage !== handledTarget) {
+    setHandledTarget(props.targetPage)
+    setActivePage(props.targetPage.pageId)
+  }
   const currentPageId = pages.some((p) => p.id === activePage)
     ? activePage
     : (pages[0]?.id ?? "")

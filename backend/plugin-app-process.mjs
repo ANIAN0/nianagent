@@ -12,7 +12,7 @@ const transportLimit = 16 * 1024 * 1024
 const allowed = {
   storage: new Set(["readJson", "writeJson"]),
   secrets: new Set(["getGroup", "setGroup", "deleteGroup", "migrateGroupOnce"]),
-  processes: new Set(["exec", "supervise", "stop"]),
+  processes: new Set(["exec", "supervise", "stop", "write"]),
   projects: new Set(["list", "register", "unregister"]),
   workspaces: new Set(["pickDirectory"]),
   materials: new Set(["selection", "prepare"]),
@@ -25,15 +25,64 @@ const allowed = {
     "trust",
     "verify",
   ]),
+  diagnostics: new Set(["append"]),
+  workbench: new Set([
+    "connection",
+    "status",
+    "reload",
+    "save",
+    "quiesce",
+    "resume",
+    "close",
+  ]),
+  desktop: new Set([
+    "setTranslationEnabled",
+    "setScreenPinHotkeysEnabled",
+    "subscribeScreenPinHotkey",
+    "subscribeOverlayAction",
+    "subscribeAgentRunFinished",
+    "subscribeAgentActivity",
+    "agentActivitySummary",
+    "overlayPanel",
+    "workbenchSessionUrl",
+  ]),
   host: new Set(["dispatch"]),
 }
 
+const desktopCapabilityKey = {
+  setTranslationEnabled: "setTranslationEnabled",
+  setScreenPinHotkeysEnabled: "setScreenPinHotkeysEnabled",
+  subscribeScreenPinHotkey: "onScreenPinHotkey",
+  subscribeOverlayAction: "onOverlayAction",
+  subscribeAgentRunFinished: "onAgentRunFinished",
+  subscribeAgentActivity: "onAgentActivityChange",
+  agentActivitySummary: "agentActivitySummary",
+  overlayPanel: "overlayPanel",
+  workbenchSessionUrl: "workbenchSessionUrl",
+}
+
+const desktopSwitches = new Set([
+  "setTranslationEnabled",
+  "setScreenPinHotkeysEnabled",
+])
+
+const desktopEvents = {
+  subscribeScreenPinHotkey: "screenPinHotkey",
+  subscribeOverlayAction: "overlayAction",
+  subscribeAgentRunFinished: "agentRunFinished",
+  subscribeAgentActivity: "agentActivity",
+}
+
 export function canCallAppHost(caps, group, key) {
+  if (!Object.hasOwn(allowed, group) || !allowed[group].has(key)) return false
+  if (group === "workbench") return typeof caps.workbench === "function"
+  if (group === "desktop")
+    return typeof caps[desktopCapabilityKey[key]] === "function"
   return (
-    Object.hasOwn(allowed, group) &&
-    allowed[group].has(key) &&
     typeof (group === "host" ? caps : caps[group])?.[
-      group === "processes" && key === "stop" ? "supervise" : key
+      group === "processes" && ["stop", "write"].includes(key)
+        ? "supervise"
+        : key
     ] === "function"
   )
 }
@@ -57,17 +106,53 @@ export function createProcessApplication(build, runtime, options) {
   const hostWork = new Set()
   const hostCalls = new Map()
   const services = new Map()
+  const desktopSubscriptions = new Set()
+  const workerSwitches = new WeakMap()
+  let workbenchSupervisor
   let taskSummary = []
   let lastContext
+
+  function getWorkbench() {
+    return (workbenchSupervisor ??= caps.workbench({
+      status: {},
+      reload: {},
+      save: {},
+    }))
+  }
+
+  async function releaseWorkbench() {
+    const current = workbenchSupervisor
+    workbenchSupervisor = undefined
+    if (current) await current.close()
+  }
 
   function failPending(error) {
     for (const call of calls.values()) call.reject(error)
     calls.clear()
   }
 
+  function releaseWorkerResources() {
+    keepAlive = false
+    taskSummary = []
+    for (const controller of hostCalls.values()) controller.abort()
+    for (const { child } of services.values()) void child.stop().catch(() => {})
+    for (const stop of desktopSubscriptions) {
+      try {
+        stop()
+      } catch {
+        // Other subscriptions still need to be released.
+      }
+    }
+    desktopSubscriptions.clear()
+    if (!closed && !closing && typeof caps.overlayPanel === "function")
+      void caps.overlayPanel("destroy").catch(() => {})
+    void releaseWorkbench().catch(() => {})
+  }
+
   function canRelease() {
     return (
       processHandle &&
+      !spec.workbenchModule &&
       !closing &&
       !paused &&
       !keepAlive &&
@@ -142,9 +227,19 @@ export function createProcessApplication(build, runtime, options) {
     }
   }
 
-  async function supervise(workerHandle, spec) {
+  async function supervise(workerHandle, spec, signal) {
+    check(
+      spec.onUpdate === undefined ||
+        spec.onUpdate === "wait" ||
+        (spec.onUpdate === "stop" && spec.onQuiesce === "stop"),
+      "更新时可停止的常驻进程必须支持冻结时停止。"
+    )
     const child = await caps.processes.supervise(spec)
-    services.set(child.id, child)
+    if (signal.aborted) {
+      await child.stop()
+      signal.throwIfAborted()
+    }
+    services.set(child.id, { child, blocksUpdate: spec.onUpdate !== "stop" })
     const publicHandle = { id: child.id, pid: child.pid, state: child.state }
     const forward = (channel, chunk) => {
       try {
@@ -158,39 +253,42 @@ export function createProcessApplication(build, runtime, options) {
         // Output is best-effort after worker shutdown.
       }
     }
-    child.stdout?.on("data", (chunk) => forward("stdout", chunk))
-    child.stderr?.on("data", (chunk) => forward("stderr", chunk))
-    void child.done.then(
-      (result) => {
-        const state = child.state
-        services.delete(child.id)
-        try {
-          send(workerHandle, {
-            type: "processExit",
-            id: child.id,
-            state,
-            result,
-          })
-        } catch {
-          // A closed worker cannot consume the exit notification.
+    // Send the handle before forwarding buffered output, including a startup hello.
+    setImmediate(() => {
+      child.stdout?.on("data", (chunk) => forward("stdout", chunk))
+      child.stderr?.on("data", (chunk) => forward("stderr", chunk))
+      void child.done.then(
+        (result) => {
+          const state = child.state
+          services.delete(child.id)
+          try {
+            send(workerHandle, {
+              type: "processExit",
+              id: child.id,
+              state,
+              result,
+            })
+          } catch {
+            // A closed worker cannot consume the exit notification.
+          }
+          scheduleIdle()
+        },
+        () => {
+          services.delete(child.id)
+          try {
+            send(workerHandle, {
+              type: "processExit",
+              id: child.id,
+              state: "crashed",
+              result: { code: null, signal: null },
+            })
+          } catch {
+            // A closed worker cannot consume the crash notification.
+          }
+          scheduleIdle()
         }
-        scheduleIdle()
-      },
-      () => {
-        services.delete(child.id)
-        try {
-          send(workerHandle, {
-            type: "processExit",
-            id: child.id,
-            state: "crashed",
-            result: { code: null, signal: null },
-          })
-        } catch {
-          // A closed worker cannot consume the crash notification.
-        }
-        scheduleIdle()
-      }
-    )
+      )
+    })
     return publicHandle
   }
 
@@ -266,7 +364,16 @@ export function createProcessApplication(build, runtime, options) {
           const original = calls.get(packet.requestId)
           const cleanup =
             original?.method === "close" &&
-            ["android-control", "desktop-control"].includes(spec.id)
+            (["android-control", "desktop-control"].includes(spec.id) ||
+              (packet.group === "desktop" &&
+                desktopSwitches.has(packet.key) &&
+                packet.args?.[0] === false) ||
+              (packet.group === "desktop" &&
+                packet.key === "overlayPanel" &&
+                ["destroy", "hotkeys.disable"].includes(packet.args?.[0])) ||
+              (packet.group === "workbench" &&
+                (packet.key === "close" ||
+                  (packet.key === "connection" && packet.args?.[0] === true))))
           const signal = AbortSignal.any([
             controller.signal,
             original?.signal ??
@@ -340,10 +447,81 @@ export function createProcessApplication(build, runtime, options) {
             ]
           }
           const receiver = packet.group === "host" ? caps : caps[packet.group]
-          const invoke = () => {
+          const invoke = async () => {
+            if (packet.group === "workbench") {
+              if (packet.key === "close") return releaseWorkbench()
+              const supervisor = getWorkbench()
+              if (packet.key === "connection") {
+                const resolvedBaseUrl =
+                  args[0] === true ? await supervisor.resolvedBaseUrl() : ""
+                return {
+                  running: !!resolvedBaseUrl || (await supervisor.isRunning()),
+                  baseUrl: supervisor.baseUrl(),
+                  resolvedBaseUrl,
+                  headers: supervisor.requestHeaders?.() ?? {},
+                }
+              }
+              if (["status", "reload", "save"].includes(packet.key))
+                return supervisor.baseOperations[packet.key].execute(
+                  args[0] ?? {},
+                  undefined,
+                  signal
+                )
+              return supervisor[packet.key](...args)
+            }
+            if (packet.group === "desktop") {
+              const panelHotkey =
+                packet.key === "overlayPanel" &&
+                ["hotkeys.enable", "hotkeys.disable"].includes(args[0])
+              if (desktopSwitches.has(packet.key) || panelHotkey) {
+                const owner = workerSwitches.get(handle)
+                check(owner && !owner.exited, "桌面插件进程已退出。")
+                const key = panelHotkey ? "overlayHotkeys" : packet.key
+                const enabled = panelHotkey
+                  ? args[0] === "hotkeys.enable"
+                  : args[0]
+                check(typeof enabled === "boolean", "桌面开关参数无效。")
+                const apply = panelHotkey
+                  ? (value) =>
+                      caps.overlayPanel(
+                        value ? "hotkeys.enable" : "hotkeys.disable"
+                      )
+                  : caps[key]
+                owner.switches.set(key, apply)
+                return options.switchControl.setWorkerSwitch(
+                  key,
+                  owner,
+                  enabled,
+                  apply
+                )
+              }
+              if (Object.hasOwn(desktopEvents, packet.key)) {
+                const stop = caps[desktopCapabilityKey[packet.key]]((value) => {
+                  try {
+                    send(handle, {
+                      type: "hostEvent",
+                      group: desktopEvents[packet.key],
+                      value,
+                    })
+                  } catch {
+                    // Worker exited.
+                  }
+                })
+                desktopSubscriptions.add(stop)
+                return true
+              }
+              return caps[desktopCapabilityKey[packet.key]](...args)
+            }
             if (packet.group === "processes") {
-              if (packet.key === "stop") return services.get(args[0])?.stop()
-              if (packet.key === "supervise") return supervise(handle, args[0])
+              if (packet.key === "stop")
+                return services.get(args[0])?.child.stop()
+              if (packet.key === "write") {
+                const child = services.get(args[0])?.child
+                check(child?.stdin?.writable, "受管子进程输入通道已关闭。")
+                return child.write(args[1], signal)
+              }
+              if (packet.key === "supervise")
+                return supervise(handle, args[0], signal)
               if (args[0].onQuiesce === "keep")
                 return runtime.processes.execForTask(args[0])
             }
@@ -401,6 +579,23 @@ export function createProcessApplication(build, runtime, options) {
           onQuiesce: "stop",
           startupTimeoutMs: options.timeout,
           async ready(handle, signal) {
+            const owner = options.switchControl?.createSwitchOwner(
+              build.id,
+              caps.generation
+            )
+            if (owner) workerSwitches.set(handle, owner)
+            const releaseSwitches = () => {
+              if (!owner) return
+              owner.exited = true
+              for (const [key, apply] of owner.switches) {
+                void options.switchControl
+                  .setWorkerSwitch(key, owner, false, apply)
+                  .catch((error) => {
+                    status = `桌面开关释放失败：${String(error.message || error)}`
+                  })
+              }
+            }
+            void handle.done.then(releaseSwitches, releaseSwitches)
             handle.stdin?.on("error", () => {})
             handle.onLine((line) => receive(handle, line))
             void handle.done.then(() =>
@@ -444,15 +639,12 @@ export function createProcessApplication(build, runtime, options) {
         void instance.done.finally(() => {
           if (processHandle !== instance) return
           processHandle = undefined
-          keepAlive = false
-          taskSummary = []
-          for (const controller of hostCalls.values()) controller.abort()
-          for (const child of services.values())
-            void child.stop().catch(() => {})
+          releaseWorkerResources()
           if (!closed && !closing) status = "进程已退出，可重试"
         })
         return instance
       } catch (error) {
+        releaseWorkerResources()
         status = "启动失败，可重试"
         throw error
       }
@@ -565,12 +757,13 @@ export function createProcessApplication(build, runtime, options) {
       await start()
       scheduleIdle()
     },
-    get keepAlive() {
+    get blocksUpdate() {
+      // 常驻监听在关闭旧进程时释放，更新仍需等正在处理的工作结束。
       return (
         calls.size > 0 ||
-        keepAlive ||
+        (keepAlive && spec.appStartup !== "eager") ||
         hostWork.size > 0 ||
-        services.size > 0 ||
+        [...services.values()].some((service) => service.blocksUpdate) ||
         taskSummary.some((item) => !item.terminal)
       )
     },
