@@ -2,7 +2,7 @@ import { rm, readFile, lstat } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { resolve, relative } from "node:path"
 import { spawnSync } from "node:child_process"
-import { backendSourceFiles } from "../backend/extensions/source-files.mjs"
+import { backendSourceFiles } from "./backend-source-files.mjs"
 import { packageNodeRuntime } from "./package-node-runtime.mjs"
 import { packagingEnvironment } from "./release-settings.mjs"
 import {
@@ -47,8 +47,7 @@ const result = spawnSync(
   }
 )
 if (result.status !== 0) process.exit(result.status ?? 1)
-// Includes bundled plugin server modules and manifests; web-only sources stay
-// in the frontend graphs. Compare actual bytes rather than file fingerprints.
+// 检查发布包保留所需的后端运行时源码。
 for (const file of sourceFiles) {
   const [source, packaged] = await Promise.all([
     readFile(resolve(root, "backend", file)),

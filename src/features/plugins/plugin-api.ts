@@ -3,7 +3,7 @@ import type { ComponentType } from "react"
 import type { notifyToast } from "@/components/ui/notification-toast"
 import type {
   MaterialReference,
-  ExtensionPresentation,
+  PluginDelivery,
   PluginDescriptor,
   ConversationChatTool,
   PluginRuntimeSnapshot,
@@ -11,6 +11,8 @@ import type {
 
 import type { InstalledEditor } from "@/contracts/desktop.generated"
 import type { pluginWebUi } from "./plugin-web-ui"
+
+export type PluginRecord = PluginDescriptor
 
 /** Moon Web API 1. Only plugin-owned context crosses the public boundary. */
 export type PluginContext = {
@@ -39,8 +41,8 @@ export type PluginPageProps = {
   openPlugin?: (pluginId: string) => void
 }
 export type PluginDeliveryProps = {
-  delivery: ExtensionPresentation
-  deliveries?: ExtensionPresentation[]
+  delivery: PluginDelivery
+  deliveries?: PluginDelivery[]
   context: PluginContext
 }
 export type PluginWebModule = {
@@ -118,7 +120,7 @@ export type PluginWebSDK = {
     signal?: AbortSignal
   ) => Promise<T>
   resource: (path: string, signal?: AbortSignal) => Promise<string>
-  onEvent?: (event: string, listener: (payload: unknown) => void) => () => void
+  onEvent: (event: string, listener: (payload: unknown) => void) => () => void
 }
 export type PluginWebFactory = (
   sdk: PluginWebSDK

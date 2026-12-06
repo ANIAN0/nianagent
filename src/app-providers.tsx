@@ -27,22 +27,15 @@ import {
   MaterialServiceContext,
   type MaterialService,
 } from "@/features/materials/material-service"
-import {
-  ExtensionServiceContext,
-  type ExtensionService,
-} from "@/features/extensions/extension-service"
 import { MaterialRuntimeContext } from "@/lib/composer/material-runtime-port"
 import {
-  ExtensionManagerContext,
   PermissionControlContext,
-  type ExtensionManagerSlotProps,
   type PermissionControlSlotProps,
 } from "@/lib/composer/session-config-port"
 import { useComposerMaterials } from "@/features/materials/use-composer-materials"
 import { useMaterialPreparation } from "@/features/materials/use-material-preparation"
 import { MaterialSourcesBridge } from "@/features/materials/material-sources-bridge"
 import { SessionPermissionControl } from "@/features/conversation/permissions/permission-picker"
-import { ExtensionConfig } from "@/features/extensions/extension-config"
 
 const materialRuntime = {
   useComposerMaterials,
@@ -56,7 +49,6 @@ export type AppProvidersProps = {
   navigation: ReturnType<typeof useNavigationBoundaryState>
   sessionService: SessionService
   materialService: MaterialService
-  extensionService: ExtensionService
   children: ReactNode
 }
 
@@ -66,7 +58,6 @@ export function AppProviders({
   navigation,
   sessionService,
   materialService,
-  extensionService,
   children,
 }: AppProvidersProps) {
   const desktop = useDesktopLifecycle()
@@ -92,30 +83,18 @@ export function AppProviders({
             <NavigationBoundaryContext.Provider value={navigation}>
               <SessionServiceContext.Provider value={sessionService}>
                 <MaterialServiceContext.Provider value={materialService}>
-                  <ExtensionServiceContext.Provider value={extensionService}>
-                    <MaterialRuntimeContext.Provider value={materialRuntime}>
-                      <PermissionControlContext.Provider
-                        value={(slotProps: PermissionControlSlotProps) => (
-                          <SessionPermissionControl
-                            key={slotProps.sessionId}
-                            {...slotProps}
-                          />
-                        )}
-                      >
-                        <ExtensionManagerContext.Provider
-                          value={(slotProps: ExtensionManagerSlotProps) => (
-                            <ExtensionConfig
-                              embedded
-                              {...slotProps}
-                              service={extensionService}
-                            />
-                          )}
-                        >
-                          {children}
-                        </ExtensionManagerContext.Provider>
-                      </PermissionControlContext.Provider>
-                    </MaterialRuntimeContext.Provider>
-                  </ExtensionServiceContext.Provider>
+                  <MaterialRuntimeContext.Provider value={materialRuntime}>
+                    <PermissionControlContext.Provider
+                      value={(slotProps: PermissionControlSlotProps) => (
+                        <SessionPermissionControl
+                          key={slotProps.sessionId}
+                          {...slotProps}
+                        />
+                      )}
+                    >
+                      {children}
+                    </PermissionControlContext.Provider>
+                  </MaterialRuntimeContext.Provider>
                 </MaterialServiceContext.Provider>
               </SessionServiceContext.Provider>
             </NavigationBoundaryContext.Provider>

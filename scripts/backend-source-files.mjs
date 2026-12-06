@@ -6,7 +6,7 @@ import { basename, join, relative, resolve, isAbsolute } from "node:path"
 export async function backendSourceFiles(directory) {
   const root = resolve(directory)
   const files = []
-  async function visit(path, kind) {
+  async function visit(path) {
     const entry = await lstat(path)
     if (
       entry.isSymbolicLink() ||
@@ -27,7 +27,7 @@ export async function backendSourceFiles(directory) {
       )
         return
       for (const child of (await readdir(path)).sort()) {
-        await visit(join(path, child), kind)
+        await visit(join(path, child))
       }
     } else if (
       entry.isFile() &&
@@ -35,8 +35,6 @@ export async function backendSourceFiles(directory) {
       !basename(path).endsWith(".test.mjs")
     )
       files.push(normalized)
-    else if (kind === "extensions" && entry.isFile() && !path.endsWith(".md"))
-      throw new Error("扩展正式目录仅支持mjs源码与说明文档。")
   }
   for (const name of (await readdir(root)).sort()) {
     const path = join(root, name)
@@ -47,8 +45,7 @@ export async function backendSourceFiles(directory) {
       !name.endsWith(".test.mjs")
     )
       files.push(name)
-    else if (["extensions", "plugin-sdk", "remote-access"].includes(name))
-      await visit(path, name)
+    else if (["plugin-sdk", "remote-access"].includes(name)) await visit(path)
   }
   return files
 }

@@ -12,7 +12,6 @@ import { queueSchemas } from "./queue-contract.mjs"
 import { controlSchemas } from "./conversation-control-contract.mjs"
 import { mcpSchemas } from "./mcp-contract.mjs"
 import { issueSchemas } from "./issue-contract.mjs"
-import { extensionSchemas } from "./extension-contract.mjs"
 import { writeReceiptSchemas } from "./write-receipt-contract.mjs"
 import { scheduleSchemas } from "./schedule-contract.mjs"
 import { logsSchemas } from "./logs-contract.mjs"
@@ -49,7 +48,6 @@ export const schemas = {
   ...mcpGatewaySchemas,
   ...remoteAccessSchemas,
   ...pluginSchemas,
-  ...extensionSchemas,
   ...writeReceiptSchemas,
   ...issueSchemas,
   ...queueSchemas,

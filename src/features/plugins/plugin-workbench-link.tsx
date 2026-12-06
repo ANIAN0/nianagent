@@ -1,29 +1,18 @@
-import { useEffect, useId, useState } from "react"
-import type {
-  WorkbenchDependency,
-  WorkbenchRecovery,
-} from "@/contracts/rpc.generated"
+import { useEffect, useId, useRef, useState } from "react"
+import { Check, Copy, RefreshCw } from "lucide-react"
+import type { WorkbenchDependency } from "@/contracts/rpc.generated"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { rpcCall } from "@/lib/rpc/client"
-import { PublishedPluginDialog } from "./plugin-published-dialog"
-import { pluginsChanged } from "./plugin-service"
+import { refreshBrowserPlugins, usePluginStore } from "./plugin-store"
 
 export function useWorkbenchDependency(enabled: boolean) {
   const [status, setStatus] = useState<WorkbenchDependency>()
   const [error, setError] = useState("")
   const [revision, setRevision] = useState(0)
+  const catalogRevision = usePluginStore((state) => state.catalogRevision)
   useEffect(() => {
     if (!enabled) return
     let controller: AbortController | undefined
@@ -48,223 +37,110 @@ export function useWorkbenchDependency(enabled: boolean) {
       )
     }
     refresh()
-    window.addEventListener("moon:plugins-changed", refresh)
-    return () => {
-      controller?.abort()
-      window.removeEventListener("moon:plugins-changed", refresh)
-    }
-  }, [enabled, revision])
+    return () => controller?.abort()
+  }, [enabled, revision, catalogRevision])
   return { status, error, refresh: () => setRevision((value) => value + 1) }
 }
 
-export function hasWorkbenchDependencyIssue(
-  dependency: ReturnType<typeof useWorkbenchDependency>,
-  requireService = true
-) {
-  const { status, error } = dependency
-  if (error) return true
-  if (!status) return false
-  if (status.developmentId && !status.developmentConnected) return true
-  if (requireService && !status.installedBuildId && !status.developmentId) {
-    return true
-  }
-  return false
+const DEFAULT_DEV_PORT = "19831"
+
+function randomUrlSafe(byteLength: number) {
+  const bytes = new Uint8Array(byteLength)
+  crypto.getRandomValues(bytes)
+  let binary = ""
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary)
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "")
 }
 
-export function PluginWorkbenchDependencyPanel({
-  dependency: { status, error, refresh },
-  disabled,
+function generateDevId() {
+  return `workbench-dev-${randomUrlSafe(6).toLowerCase()}`
+}
+
+function generateLinkToken() {
+  return randomUrlSafe(24)
+}
+
+function quotePowerShell(value: string) {
+  return `'${value.replaceAll("'", "''")}'`
+}
+
+function buildStartupCommand({
+  port,
+  identity,
+  token,
+  dataRoot,
 }: {
-  dependency: ReturnType<typeof useWorkbenchDependency>
-  disabled?: boolean
+  port: string
+  identity: string
+  token: string
+  dataRoot?: string
 }) {
-  const [marketOpen, setMarketOpen] = useState(false)
-  const disconnected = status?.developmentId && !status.developmentConnected
-  let summary = "正在检查当前数据集的共享工作台服务…"
-  if (error) summary = error
-  else if (disconnected)
-    summary = status?.installedBuildId
-      ? "本地开发服务无法连接。重新连接，或断开开发连接以切回正式服务。"
-      : "本地开发服务无法连接。重新连接，或断开开发连接后安装正式服务。"
-  else if (status?.developmentConnected)
-    summary = "笔记、Skill 与会话工作台共用此开发连接。"
-  else if (status?.installedBuildId)
-    summary = "笔记、Skill 与会话工作台共用此服务，打开工作台时按需启动。"
-  else if (status)
-    summary =
-      "笔记、Skill 与会话工作台共用此服务。安装正式服务或连接本地开发服务后即可使用。"
-  return (
-    <Alert>
-      <AlertTitle>共享工作台服务</AlertTitle>
-      <AlertDescription className="space-y-2">
-        {status && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="secondary">
-              {status.installedBuildId ? "正式服务已安装" : "正式服务未安装"}
-            </Badge>
-            {(status.installedBuildId || status.developmentId) && (
-              <Badge variant="outline">
-                {status.developmentId
-                  ? status.developmentConnected
-                    ? "本地开发服务已连接"
-                    : "本地开发服务已断开"
-                  : status.running
-                    ? "运行中"
-                    : status.statusLabel}
-              </Badge>
-            )}
-            {status.installedBuildId && (
-              <span className="font-mono text-xs break-all">
-                {status.installedBuildId}
-              </span>
-            )}
-          </div>
-        )}
-        <p className="break-words">{summary}</p>
-        <div className="flex flex-wrap gap-2">
-          {(error || status) && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={disabled}
-              onClick={refresh}
-            >
-              重新检查
-            </Button>
-          )}
-          {status && !status.installedBuildId && !status.developmentId && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={disabled}
-              onClick={() => setMarketOpen(true)}
-            >
-              安装正式工作台服务
-            </Button>
-          )}
-          <PluginWorkbenchLink
-            disabled={disabled}
-            dataRoot={status?.dataRoot}
-          />
-        </div>
-        {marketOpen && (
-          <PublishedPluginDialog
-            selectWorkbench
-            onClose={() => setMarketOpen(false)}
-            onApplied={pluginsChanged}
-          />
-        )}
-      </AlertDescription>
-    </Alert>
-  )
+  const lines: string[] = []
+  if (dataRoot) lines.push(`$env:MOON_DATA_DIR=${quotePowerShell(dataRoot)}`)
+  if (identity.trim()) {
+    lines.push(`$env:MOON_WORKBENCH_DEV_ID=${quotePowerShell(identity.trim())}`)
+  }
+  if (token.trim()) {
+    lines.push(
+      `$env:MOON_WORKBENCH_LINK_TOKEN=${quotePowerShell(token.trim())}`
+    )
+  }
+  if (port.trim()) lines.push(`$env:PORT=${quotePowerShell(port.trim())}`)
+  lines.push("pnpm --filter @moon/workbench dev")
+  return lines.join("\n")
 }
 
-export function PluginWorkbenchRecoveryBanner() {
+export function PluginWorkbenchLink() {
+  const { status, error: readError, refresh } = useWorkbenchDependency(true)
+  const dataRoot = status?.dataRoot
+  const fieldId = useId()
+  const [port, setPort] = useState(DEFAULT_DEV_PORT)
+  const [identity, setIdentity] = useState(generateDevId)
+  const [token, setToken] = useState(generateLinkToken)
   const [busy, setBusy] = useState(false)
-  const [pending, setPending] = useState<WorkbenchRecovery | null>(null)
-  const [recoveryError, setRecoveryError] = useState("")
+  const [copied, setCopied] = useState(false)
+  const [error, setError] = useState("")
+  const copyTimerRef = useRef<number | null>(null)
 
   useEffect(() => {
-    const controller = new AbortController()
-    const refresh = () => {
-      void rpcCall(
-        "pluginWorkbenchRecovery",
-        { action: "status" },
-        controller.signal
-      ).then(
-        (result) => setPending(result.pending),
-        () => {}
-      )
-    }
-    refresh()
-    window.addEventListener("moon:plugins-changed", refresh)
     return () => {
-      controller.abort()
-      window.removeEventListener("moon:plugins-changed", refresh)
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
     }
   }, [])
 
-  if (!pending) return null
+  const startupCommand = buildStartupCommand({
+    port,
+    identity,
+    token,
+    dataRoot,
+  })
 
-  const recover = async (action: "restore" | "resume") => {
-    setBusy(true)
-    setRecoveryError("")
-    try {
-      const result = await rpcCall("pluginWorkbenchRecovery", {
-        action,
-        transactionId: pending.transactionId,
-      })
-      setPending(result.pending)
-      pluginsChanged()
-    } catch (failure) {
-      setRecoveryError(
-        failure instanceof Error
-          ? failure.message
-          : "恢复结果未知，请重新读取状态。"
-      )
-    } finally {
-      setBusy(false)
-    }
+  const regenerateCredentials = () => {
+    setIdentity(generateDevId())
+    setToken(generateLinkToken())
+    setCopied(false)
   }
 
-  return (
-    <Alert>
-      <AlertTitle>共享工作台等待恢复</AlertTitle>
-      <AlertDescription className="space-y-2">
-        <p>{pending.reason}</p>
-        <p className="text-xs text-muted-foreground">
-          候选构建 {pending.targetBuildId}
-          {pending.actualVersion !== undefined
-            ? ` · 数据版本 ${pending.actualVersion}`
-            : ""}
-        </p>
-        {recoveryError && (
-          <p role="alert" className="text-destructive">
-            {recoveryError}
-          </p>
-        )}
-        <div className="flex flex-wrap gap-2">
-          {pending.canRestore && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => void recover("restore")}
-            >
-              恢复备份
-            </Button>
-          )}
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => void recover("resume")}
-          >
-            重试候选
-          </Button>
-        </div>
-      </AlertDescription>
-    </Alert>
-  )
-}
-
-export function PluginWorkbenchLinkDialog({
-  open,
-  onOpenChange,
-  dataRoot,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  dataRoot?: string
-}) {
-  const fieldId = useId()
-  const [port, setPort] = useState("")
-  const [identity, setIdentity] = useState("")
-  const [token, setToken] = useState("")
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState("")
+  const copyCommand = async () => {
+    try {
+      await navigator.clipboard.writeText(startupCommand)
+      setCopied(true)
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null
+        setCopied(false)
+      }, 1500)
+    } catch {
+      setError("无法写入剪贴板，请手动复制上方启动命令。")
+    }
+  }
 
   const setConnection = async (connect: boolean) => {
     setBusy(true)
@@ -281,9 +157,8 @@ export function PluginWorkbenchLinkDialog({
             }
           : { action: "disconnect" }
       )
-      setToken("")
-      onOpenChange(false)
-      pluginsChanged()
+      refresh()
+      refreshBrowserPlugins()
     } catch (failure) {
       setError(
         failure instanceof Error ? failure.message : "无法确认工作台连接状态。"
@@ -294,47 +169,93 @@ export function PluginWorkbenchLinkDialog({
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!busy) {
-          onOpenChange(next)
-          setError("")
-          if (!next) setToken("")
-        }
-      }}
-    >
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>本机 Next 开发服务</DialogTitle>
-          <DialogDescription>
-            在插件仓库运行 <code>pnpm --filter @moon/workbench dev</code>。
-            启动前设置 <code>MOON_WORKBENCH_DEV_ID</code>、
-            <code>MOON_WORKBENCH_LINK_TOKEN</code> 和 <code>MOON_DATA_DIR</code>
-            。 可通过 <code>MOON_WORKBENCH_PORT</code> 指定空闲端口。
-          </DialogDescription>
-          {dataRoot && (
-            <p className="text-xs break-all text-muted-foreground">
-              当前 <code>MOON_DATA_DIR</code> 为 <code>{dataRoot}</code>
-            </p>
+    <section className="grid gap-4 rounded-xl border bg-card p-5">
+      <div className="grid gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm leading-5 font-semibold text-foreground">
+            连接本地工作台服务
+          </h2>
+          {status?.developmentId && (
+            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span
+                aria-hidden="true"
+                className={
+                  status.developmentConnected
+                    ? "size-2 rounded-full bg-emerald-500"
+                    : "size-2 rounded-full bg-muted-foreground/40"
+                }
+              />
+              {status.developmentConnected ? "已连接" : "已断开"}
+            </span>
           )}
-        </DialogHeader>
-        <form
-          className="flex flex-col gap-4"
-          onSubmit={(event) => {
-            event.preventDefault()
-            event.stopPropagation()
-            void setConnection(true)
-          }}
-        >
+        </div>
+        {readError && (
+          <p className="text-xs text-destructive" role="alert">
+            {readError}
+          </p>
+        )}
+        <div className="grid gap-2 rounded-lg bg-muted/45 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium text-foreground/85">
+              启动命令（PowerShell）
+            </span>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                disabled={busy}
+                onClick={regenerateCredentials}
+              >
+                <RefreshCw className="size-3.5" aria-hidden="true" />
+                重新生成
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                onClick={() => void copyCommand()}
+              >
+                {copied ? (
+                  <>
+                    <Check className="size-3.5" aria-hidden="true" />
+                    已复制
+                  </>
+                ) : (
+                  <>
+                    <Copy className="size-3.5" aria-hidden="true" />
+                    复制命令
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+          <pre className="overflow-x-auto font-mono text-xs leading-5 text-foreground/85 select-all">
+            {startupCommand}
+          </pre>
+        </div>
+      </div>
+
+      <form
+        className="grid gap-4"
+        onSubmit={(event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          void setConnection(true)
+        }}
+      >
+        <div className="grid gap-3 sm:grid-cols-[140px_minmax(0,1fr)]">
           <Field>
             <FieldLabel htmlFor={`${fieldId}-port`}>端口</FieldLabel>
             <Input
               id={`${fieldId}-port`}
+              variant="compact"
               type="number"
               min={1024}
               max={65535}
-              placeholder="例如 3000"
+              placeholder="19831"
               value={port}
               disabled={busy}
               onChange={(event) => setPort(event.target.value)}
@@ -344,81 +265,60 @@ export function PluginWorkbenchLinkDialog({
             <FieldLabel htmlFor={`${fieldId}-identity`}>开发实例 ID</FieldLabel>
             <Input
               id={`${fieldId}-identity`}
-              placeholder="输入启动时设置的实例 ID"
+              variant="compact"
+              placeholder="MOON_WORKBENCH_DEV_ID"
               value={identity}
               disabled={busy}
               onChange={(event) => setIdentity(event.target.value)}
             />
           </Field>
-          <Field>
-            <FieldLabel htmlFor={`${fieldId}-token`}>连接凭据</FieldLabel>
-            <Input
-              id={`${fieldId}-token`}
-              type="password"
-              autoComplete="off"
-              placeholder="至少 24 位连接凭据"
-              value={token}
-              disabled={busy}
-              onChange={(event) => setToken(event.target.value)}
-            />
-            {token.length > 0 && token.trim().length < 24 && (
-              <FieldDescription>连接凭据至少需要 24 个字符。</FieldDescription>
-            )}
-          </Field>
-          {error && (
-            <Alert>
-              <AlertTitle>连接未完成</AlertTitle>
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-          <DialogFooter className="gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={() => void setConnection(false)}
-            >
-              断开连接
-            </Button>
-            <Button
-              type="submit"
-              disabled={
-                busy || !port || !identity.trim() || token.trim().length < 24
-              }
-            >
-              {busy ? "连接中…" : "连接"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  )
-}
+        </div>
 
-export function PluginWorkbenchLink({
-  disabled,
-  dataRoot,
-}: {
-  disabled?: boolean
-  dataRoot?: string
-}) {
-  const [open, setOpen] = useState(false)
-  return (
-    <>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        disabled={disabled}
-        onClick={() => setOpen(true)}
-      >
-        连接本地工作台服务
-      </Button>
-      <PluginWorkbenchLinkDialog
-        open={open}
-        onOpenChange={setOpen}
-        dataRoot={dataRoot}
-      />
-    </>
+        <Field>
+          <FieldLabel htmlFor={`${fieldId}-token`}>连接凭据</FieldLabel>
+          <Input
+            id={`${fieldId}-token`}
+            variant="compact"
+            type="password"
+            autoComplete="off"
+            placeholder="MOON_WORKBENCH_LINK_TOKEN（至少 24 位）"
+            value={token}
+            disabled={busy}
+            onChange={(event) => setToken(event.target.value)}
+          />
+          {token.length > 0 && token.trim().length < 24 && (
+            <FieldDescription>连接凭据至少需要 24 个字符。</FieldDescription>
+          )}
+        </Field>
+
+        {error && (
+          <Alert className="border-destructive/30 bg-destructive/5 text-destructive">
+            <AlertTitle>连接未完成</AlertTitle>
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+
+        <div className="flex flex-wrap justify-end gap-2 border-t border-border/60 pt-4">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={busy || !status?.developmentId}
+            onClick={() => void setConnection(false)}
+          >
+            断开连接
+          </Button>
+          <Button
+            type="submit"
+            size="sm"
+            disabled={
+              busy || !port || !identity.trim() || token.trim().length < 24
+            }
+          >
+            {busy ? "连接中…" : "连接"}
+          </Button>
+        </div>
+      </form>
+    </section>
   )
 }

@@ -1,3 +1,4 @@
+import { assertPluginPair } from "./plugin-contract.mjs"
 import { mkdir, readFile, rm } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { createHash } from "node:crypto"
@@ -52,81 +53,9 @@ function satisfiesMinVersion(actual, minimum) {
 
 const repository = "ANIAN0/nianagent-plugins"
 const origin = "https://github.com/" + repository
-const catalogMeta = {
-  "moon-workbench": {
-    name: "共享工作台服务",
-    description: "为笔记、Skill 与会话工作台提供统一的本机页面与数据服务。",
-  },
-  "notes-workbench": {
-    name: "笔记工作台",
-    description: "管理本机笔记、知识条目与 AI 读写工具。",
-  },
-  "skill-workbench": {
-    name: "Skill 工作台",
-    description: "管理、导入、编辑与向项目安装 Agent Skills。",
-  },
-  "session-workbench": {
-    name: "会话工作台",
-    description: "按项目与时间线浏览、检索并复盘历史会话。",
-  },
-  "file-workbench": {
-    name: "文件工作台",
-    description: "在会话侧栏浏览工作区文件、Git 变更、源码与 PDF。",
-  },
-  "project-manager": {
-    name: "项目管理",
-    description: "集中管理本地项目目录、MCP 配置与 AGENTS.md 规则。",
-  },
-  "agents-md": {
-    name: "AGENTS.md 规则管理",
-    description: "组合、预览并向项目写入 AGENTS.md 协作规范。",
-  },
-  "git-repos": {
-    name: "Git 仓库管理",
-    description: "扫描、克隆并管理本机 Git 仓库与上游状态。",
-  },
-  board: {
-    name: "任务看板",
-    description: "通过看板追踪任务进度并支持 AI 读写卡片。",
-  },
-  memos: {
-    name: "Memos 备忘录",
-    description: "连接本机或远端 Memos 服务，支持检索与记录闪念。",
-  },
-  filebrowser: {
-    name: "FileBrowser 远程文件",
-    description: "连接 FileBrowser 管理远程文件上传、下载与目录浏览。",
-  },
-  keydex: {
-    name: "Keydex 凭据管理",
-    description: "接入 Keydex 安全管理本地密钥与服务凭据。",
-  },
-  opencli: {
-    name: "OpenCLI 终端工具",
-    description: "在 Moon 中接入并管理 OpenCLI 扩展命令能力。",
-  },
-  "android-control": {
-    name: "Android 设备控制",
-    description: "基于 ADB 与 scrcpy 查看界面树并操控 Android 设备。",
-  },
-  "desktop-control": {
-    name: "桌面自动化控制",
-    description: "截屏、识别界面元素并执行桌面自动化操作。",
-  },
-  "example-note": {
-    name: "短记录样例",
-    description: "用于演示和验证插件独立开发与热更新的轻量示例插件。",
-  },
-}
 const firstText = (...values) =>
   values.find((value) => typeof value === "string" && value.trim())?.trim() ??
   ""
-const legacyDependencies = Object.fromEntries(
-  ["notes-workbench", "session-workbench", "skill-workbench"].map((id) => [
-    id,
-    ["moon-workbench"],
-  ])
-)
 const tagPattern = /^catalog-v\d+\.\d+\.\d+$/
 const snapshot = (value) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex")
@@ -209,6 +138,7 @@ export class PublishedPlugins {
   constructor(host) {
     this.host = host
     this.blocked = new Set()
+    this.marketMetadata = new Map()
   }
   isBlocked(entry) {
     return this.blocked.has(entry.id) || this.blocked.has(entry.declaredId)
@@ -295,7 +225,62 @@ export class PublishedPlugins {
         catalogJson(api + "/commits/" + tag, signal)
       ),
     ])
-    return step("assembleCatalog", () => this.catalogItems(tag, index, ref))
+    const catalog = await step("assembleCatalog", () =>
+      this.catalogItems(tag, index, ref)
+    )
+    if (operation === "pluginPublishedCatalog") {
+      await Promise.all(
+        catalog.items.map(async ({ pins, view, manifestDirectory }) => {
+          const pin = pins.plugin || pins.backend
+          const installed = this.host.entryForIdentity(view.id)?.manifest?.ui
+          const published =
+            pin?.schemaVersion === 2
+              ? await this.publishedMetadata(pin, manifestDirectory, signal)
+              : undefined
+          const ui = published ?? installed
+          for (const field of ["category", "icon", "repository"]) {
+            if (typeof ui?.[field] === "string" && ui[field])
+              view[field] = ui[field]
+          }
+        })
+      )
+      signal?.throwIfAborted()
+    }
+    return catalog
+  }
+
+  async publishedMetadata(pin, directory, signal) {
+    // Release coordinates predate UI metadata. Read the manifest from the
+    // artifact's source commit, which can be older than the catalog commit.
+    const key = `${pin.sourceCommit}/${directory}`
+    const cached = this.marketMetadata.get(key)
+    if (cached) return cached
+    try {
+      const response = await fetch(
+        `https://raw.githubusercontent.com/${repository}/${key}/package.json`,
+        {
+          signal: AbortSignal.any([
+            AbortSignal.timeout(4000),
+            ...(signal ? [signal] : []),
+          ]),
+        }
+      )
+      if (!response.ok) return undefined
+      const { moon } = await response.json()
+      if (
+        moon?.schemaVersion !== 2 ||
+        moon.id !== pin.id ||
+        moon.version !== pin.version ||
+        !moon.ui
+      )
+        return undefined
+      if (this.marketMetadata.size >= 128)
+        this.marketMetadata.delete(this.marketMetadata.keys().next().value)
+      this.marketMetadata.set(key, moon.ui)
+      return moon.ui
+    } catch {
+      return undefined
+    }
   }
 
   async catalogItems(tag, index, ref) {
@@ -306,7 +291,7 @@ export class PublishedPlugins {
         index.sourceCommit === ref.sha,
       "插件集来源与标签不一致。"
     )
-    const deps = index.schema === 1 ? legacyDependencies : index.dependencies
+    const deps = index.dependencies
     const items = []
     for (const id of new Set([
       ...Object.keys(index.plugins),
@@ -362,7 +347,6 @@ export class PublishedPlugins {
           )
       const candidate = Object.values(pins).map((pin) => pin.buildId)
       const primaryPin = pins.plugin || pins.backend
-      const meta = catalogMeta[id]
       const hostVersion = await currentHostVersion()
       const requiredVersions = Object.values(pins)
         .map((pin) => pin.minHostVersion)
@@ -374,27 +358,30 @@ export class PublishedPlugins {
       const incompatiblePin = Object.values(pins).find(
         (pin) => pin.platform !== "any" && pin.platform !== hostPlatform
       )
-      const compatible = !unsatisfiedVersion && !incompatiblePin
-      const incompatibleReason = unsatisfiedVersion
-        ? `需要 Moon ${unsatisfiedVersion} 及以上版本（当前 ${hostVersion}）`
-        : incompatiblePin
-          ? `此制品需要 ${incompatiblePin.platform}（当前 ${hostPlatform}）。`
-          : ""
-      const displayName = firstText(
-        primaryPin?.name,
-        entry?.manifest?.name,
-        meta?.name,
-        id
+      const supportsManifest = Object.values(pins).every(
+        (pin) => pin.schemaVersion === 2
       )
+      const compatible =
+        supportsManifest && !unsatisfiedVersion && !incompatiblePin
+      const incompatibleReason = !supportsManifest
+        ? "版本不兼容，请更新或重新安装"
+        : unsatisfiedVersion
+          ? `需要 Moon ${unsatisfiedVersion} 及以上版本（当前 ${hostVersion}）`
+          : incompatiblePin
+            ? `此制品需要 ${incompatiblePin.platform}（当前 ${hostPlatform}）。`
+            : ""
+      const displayName = firstText(primaryPin?.name, entry?.manifest?.name, id)
       const displayDescription = firstText(
         primaryPin?.description,
-        entry?.manifest?.description,
-        meta?.description
+        entry?.manifest?.description
       )
       const candidateVersion = firstText(primaryPin?.version)
       items.push({
         id,
         pins,
+        manifestDirectory: standalone
+          ? "apps/workbench"
+          : `${pins.plugin ? "plugins" : "packages/plugin-apps"}/${id}`,
         dependencies,
         installed,
         view: {
@@ -565,6 +552,7 @@ export class PublishedPlugins {
       const web = plugin?.manifest.frontendOnly === true ? plugin : undefined
       const base = this.host.baseBuild(entry)
       check(app || base, "工作台页面缺少基础应用。")
+      assertPluginPair(web ?? entry.publishedFrontendBuild, app ?? base)
       const next = {
         ...before,
         ...(app && { buildId: app.buildId, previousBuildId: before.buildId }),

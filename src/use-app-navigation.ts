@@ -2,6 +2,10 @@ import { useCallback, useRef, useState } from "react"
 import { profileLocalStorage as localStorage } from "@/lib/rpc/profile-storage"
 import type { LeaveGuard } from "@/lib/navigation/leave-guard"
 import type { useNavigationBoundaryState } from "@/lib/navigation/navigation-boundary"
+import {
+  guardPluginDraft,
+  navigatePlugin,
+} from "@/features/plugins/plugin-store"
 import type { SettingsSection } from "@/features/settings/settings-shell"
 
 const selectedKey = "moon.conversation.selected.v1"
@@ -26,6 +30,7 @@ export function useAppNavigation(
   hooksRef?: React.MutableRefObject<AppNavigationHooks>
 ) {
   const [view, setView] = useState<AppView>("conversation")
+  const [pluginsMounted, setPluginsMounted] = useState(false)
   const [settingsSection, setSettingsSection] =
     useState<SettingsSection>("general")
   const [selected, setSelected] = useState<string | undefined>(restoreSelection)
@@ -37,14 +42,18 @@ export function useAppNavigation(
 
   // 进入新视图须先过设置页的未保存修改守卫；从会话进入互不拦截。
   const enterView = useCallback(
-    (next: AppView, section?: SettingsSection) => {
+    (next: AppView, section?: SettingsSection, onEnter?: () => void) => {
       const enter = () => {
         hooksRef?.current.onBeforeNavigate?.()
         setView(next)
+        if (next === "plugins") setPluginsMounted(true)
+        onEnter?.()
         if (section) setSettingsSection(section)
       }
       if (view === "settings" && settingsGuard.current)
         settingsGuard.current(enter)
+      else if (view === "plugins" && (next !== "plugins" || onEnter))
+        guardPluginDraft(enter)
       else enter()
     },
     [hooksRef, view]
@@ -67,9 +76,14 @@ export function useAppNavigation(
   }, [enterView])
 
   const openPlugins = useCallback(() => {
-    enterView(view === "plugins" ? "conversation" : "plugins")
+    if (view === "plugins")
+      enterView("plugins", undefined, () => navigatePlugin("overview"))
+    else enterView("plugins")
   }, [enterView, view])
-  const showPlugins = useCallback(() => enterView("plugins"), [enterView])
+  const showPlugins = useCallback(
+    (onEnter: () => void) => enterView("plugins", undefined, onEnter),
+    [enterView]
+  )
 
   const openSchedules = useCallback(() => {
     enterView(view === "schedules" ? "conversation" : "schedules")
@@ -85,6 +99,10 @@ export function useAppNavigation(
           })
         if (view === "settings" && settingsGuard.current)
           settingsGuard.current(leave)
+        else if (view === "plugins")
+          guardPluginDraft(() => {
+            leave()
+          })
         else leave()
       })
     },
@@ -111,6 +129,7 @@ export function useAppNavigation(
     selected,
     settingsOpen: view === "settings",
     pluginsOpen: view === "plugins",
+    pluginsMounted,
     settingsSection,
     setSettingsSection,
     registerSettingsLeave,

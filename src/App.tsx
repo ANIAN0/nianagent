@@ -6,6 +6,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -52,6 +53,12 @@ import {
   PluginDeliveryList,
   PluginSessionHost,
 } from "@/features/plugins/plugin-workspace"
+import {
+  navigatePlugin,
+  openWorkbenchPage,
+  resolvePluginAlias,
+  startPluginStore,
+} from "@/features/plugins/plugin-store"
 import { PluginSidebarToggle } from "@/features/plugins/plugin-sidebar"
 import { appendPreparedMaterials } from "@/lib/composer/material-service-port"
 import { useNavigationBoundaryState } from "@/lib/navigation/navigation-boundary"
@@ -86,7 +93,6 @@ import type { ConversationReadingPosition } from "@/features/conversation/conver
 import { useHomeSubmissionController } from "@/features/home/use-home-submission-controller"
 import { createMaterialService } from "@/features/materials/material-service"
 import { hasRetainedUploadSources } from "@/lib/composer/upload-retry-sources"
-import { createExtensionService } from "@/features/extensions/extension-service"
 import { isRemoteWeb } from "@/lib/rpc/remote-transport"
 
 const permissionService = createPermissionService()
@@ -137,6 +143,7 @@ export default function App() {
     selected,
     settingsOpen,
     pluginsOpen,
+    pluginsMounted,
     settingsSection,
     setSettingsSection,
     registerSettingsLeave,
@@ -151,43 +158,83 @@ export default function App() {
     selectConversation,
   } = nav
 
-  const [petPage, setPetPage] = useState<{
-    pluginId: string
-    pageId: string
-    navigationTarget?: { id: string }
-  }>()
-  const previousPluginsOpen = useRef(pluginsOpen)
   useEffect(() => {
-    if (previousPluginsOpen.current && !pluginsOpen) setPetPage(undefined)
-    previousPluginsOpen.current = pluginsOpen
-  }, [pluginsOpen])
+    void startPluginStore()
+  }, [])
+  const openAlias = useEffectEvent(
+    async (
+      signal: AbortSignal,
+      alias: string,
+      pluginId?: string,
+      projectId?: string
+    ) => {
+      try {
+        const match = await resolvePluginAlias(alias, pluginId, signal)
+        if (!match || signal.aborted) return
+        if (match.host === "workbench") {
+          await openWorkbenchPage(match.pluginId, match.pageId)
+        } else {
+          showPlugins(() =>
+            navigatePlugin(
+              {
+                kind: "workspace",
+                pluginId: match.pluginId,
+                pageId: match.pageId,
+              },
+              projectId
+                ? {
+                    pluginId: match.pluginId,
+                    pageId: match.pageId,
+                    id: projectId,
+                  }
+                : undefined
+            )
+          )
+        }
+      } catch (error) {
+        if (!signal.aborted)
+          notifyToast(feedbackFromError(error, "插件页面未能打开。").message, {
+            tone: "error",
+          })
+      }
+    }
+  )
   useEffect(() => {
     if (!isTauri()) return
-    const subscription = listen<string>(
-      "moon://open-pet-settings",
-      ({ payload }) => {
-        if (payload !== "pet-settings" && payload !== "pet-characters") return
-        setPetPage({ pluginId: "resource-monitor", pageId: payload })
-        showPlugins()
-      }
-    )
-    const project = listen<{ pluginId: string; projectId: string }>(
-      "moon://open-project-manager",
-      ({ payload }) => {
-        if (!payload?.pluginId || !payload.projectId) return
-        setPetPage({
-          pluginId: payload.pluginId,
-          pageId: "manager",
-          navigationTarget: { id: payload.projectId },
-        })
-        showPlugins()
-      }
-    )
+    const controller = new AbortController()
+    const subscriptions = [
+      listen<{ alias: string; pluginId?: string; projectId?: string }>(
+        "moon://open-plugin-page",
+        ({ payload }) => {
+          if (payload?.alias)
+            void openAlias(
+              controller.signal,
+              payload.alias,
+              payload.pluginId,
+              payload.projectId
+            )
+        }
+      ),
+      listen<string>("moon://open-pet-settings", ({ payload }) => {
+        void openAlias(controller.signal, payload ?? "open-pet-settings")
+      }),
+      listen<{ pluginId?: string; projectId?: string }>(
+        "moon://open-project-manager",
+        ({ payload }) =>
+          void openAlias(
+            controller.signal,
+            "open-project-manager",
+            payload?.pluginId,
+            payload?.projectId
+          )
+      ),
+    ]
     return () => {
-      void subscription.then((stop) => stop()).catch(() => {})
-      void project.then((stop) => stop()).catch(() => {})
+      controller.abort()
+      for (const subscription of subscriptions)
+        void subscription.then((stop) => stop()).catch(() => {})
     }
-  }, [showPlugins])
+  }, [])
 
   const [renameTarget, setRenameTarget] = useState<Conversation | null>(null)
   const [archiveTarget, setArchiveTarget] = useState<Conversation | null>(null)
@@ -208,7 +255,6 @@ export default function App() {
         ]
       : []
   )
-  const [extensionService] = useState(createExtensionService)
   const [positions] = useState(
     () => new BoundedCache<string, ConversationReadingPosition>(200)
   )
@@ -425,7 +471,6 @@ export default function App() {
       navigation={navigation}
       sessionService={sessionService}
       materialService={materialService}
-      extensionService={extensionService}
     >
       <AppShell
         data={data}
@@ -511,15 +556,14 @@ export default function App() {
             </PageErrorBoundary>
           </Suspense>
         )}
-        {pluginsOpen && (
-          <div className="flex min-h-0 flex-1 flex-col">
+        {pluginsMounted && (
+          <div
+            className={pluginsOpen ? "flex min-h-0 flex-1 flex-col" : "hidden"}
+            inert={!pluginsOpen}
+          >
             <Suspense fallback={<SecondaryViewLoading label="正在打开插件" />}>
               <PageErrorBoundary key="plugins">
-                <PluginWorkbench
-                  active={pluginsOpen}
-                  targetPage={petPage}
-                  onReturn={() => leaveSettings(() => {})}
-                />
+                <PluginWorkbench active={pluginsOpen} />
               </PageErrorBoundary>
             </Suspense>
           </div>
@@ -600,7 +644,7 @@ export default function App() {
 }
 
 function renderTurnDeliveries(
-  records: import("@/contracts/rpc.generated").ExtensionPresentation[]
+  records: import("@/contracts/rpc.generated").PluginDelivery[]
 ) {
   return <PluginDeliveryList records={records} />
 }

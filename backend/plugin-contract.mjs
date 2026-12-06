@@ -1,3 +1,183 @@
+import semver from "semver"
+import { check, identifier } from "./plugin-primitives.mjs"
+import { operationError } from "./operation-issue.mjs"
+
+export const unsupportedPluginSchema = "schema_v1_unsupported"
+const upgradeMessage = "版本不兼容，请更新或重新安装"
+
+const record = (value) =>
+  value && typeof value === "object" && !Array.isArray(value)
+const text = (value) => typeof value === "string" && !!value.trim()
+const stableId = (value) => typeof value === "string" && identifier.test(value)
+const uniqueList = (items, validate, label) => {
+  if (items === undefined) return
+  check(
+    Array.isArray(items) && items.length <= 128 && items.every(validate),
+    `插件清单 ${label} 无效。`
+  )
+  const keys = items.map((item) => (record(item) ? item.id : item))
+  check(keys.length === new Set(keys).size, `插件清单 ${label} 存在重复。`)
+}
+
+export function validatePluginManifest(moon, metadata) {
+  if (moon?.schemaVersion !== 2)
+    throw operationError(unsupportedPluginSchema, upgradeMessage, "settings")
+  check(
+    stableId(moon.id) &&
+      text(moon.name) &&
+      semver.valid(moon.version) &&
+      moon.version === metadata.version,
+    "插件清单身份或版本无效。"
+  )
+  const { ui, capabilities, contributions, compatibility } = moon
+  check(
+    record(ui) &&
+      text(ui.summary) &&
+      (ui.icon === undefined || text(ui.icon)) &&
+      (ui.category === undefined ||
+        [
+          "workspace",
+          "automation",
+          "integration",
+          "desktop",
+          "utility",
+        ].includes(ui.category)) &&
+      (ui.repository === undefined ||
+        (typeof ui.repository === "string" &&
+          /^https?:\/\/[^\s]+$/i.test(ui.repository))),
+    "插件清单 ui 无效。"
+  )
+  check(
+    capabilities === undefined || record(capabilities),
+    "插件清单 capabilities 无效。"
+  )
+  uniqueList(capabilities?.backend, text, "capabilities.backend")
+  uniqueList(capabilities?.web, text, "capabilities.web")
+  uniqueList(
+    capabilities?.interPluginCall,
+    stableId,
+    "capabilities.interPluginCall"
+  )
+  uniqueList(
+    moon.dependencies,
+    (id) => stableId(id) && id !== moon.id,
+    "dependencies"
+  )
+  check(
+    contributions === undefined || record(contributions),
+    "插件清单 contributions 无效。"
+  )
+  uniqueList(
+    contributions?.pages,
+    (page) =>
+      record(page) &&
+      stableId(page.id) &&
+      text(page.title) &&
+      ["app", "workbench"].includes(page.host) &&
+      (page.host === "workbench"
+        ? typeof page.path === "string" &&
+          /^\/(?!api(?:\/|$))[a-z][a-z0-9-]*(?:\/[a-zA-Z0-9_-]+)*$/.test(
+            page.path
+          ) &&
+          moon.dependencies?.includes("moon-workbench")
+        : page.path === undefined) &&
+      (page.default === undefined || typeof page.default === "boolean"),
+    "contributions.pages"
+  )
+  const pages = contributions?.pages ?? []
+  for (const page of pages)
+    uniqueList(page.deepLinkAliases, stableId, "deepLinkAliases")
+  uniqueList(
+    pages.flatMap((page) => page.deepLinkAliases ?? []),
+    stableId,
+    "deepLinkAliases"
+  )
+  check(
+    pages.filter((page) => page.default).length <= 1,
+    "插件只能声明一个默认页面。"
+  )
+  uniqueList(
+    contributions?.sessionTabs,
+    (tab) =>
+      record(tab) &&
+      stableId(tab.id) &&
+      text(tab.title) &&
+      (tab.icon === undefined || text(tab.icon)),
+    "contributions.sessionTabs"
+  )
+  uniqueList(contributions?.deliveries, stableId, "contributions.deliveries")
+  for (const slot of ["piTools", "cli"])
+    uniqueList(
+      contributions?.[slot],
+      (value) =>
+        typeof value === "string" && /^[a-z][a-z0-9_-]{0,127}$/.test(value),
+      `contributions.${slot}`
+    )
+  check(
+    compatibility === undefined ||
+      (record(compatibility) &&
+        text(compatibility.webSdk) &&
+        semver.validRange(compatibility.webSdk) &&
+        (compatibility.backend === undefined ||
+          (text(compatibility.backend) &&
+            semver.validRange(compatibility.backend)))),
+    "插件清单 compatibility 无效。"
+  )
+  if (moon.web)
+    check(
+      compatibility && semver.satisfies("2.0.0", compatibility.webSdk),
+      "插件需要兼容的 Moon Web SDK。"
+    )
+  if (moon.frontendOnly)
+    check(compatibility?.backend, "独立前端必须声明所需后台版本范围。")
+}
+
+export function assertPluginPair(frontend, backend) {
+  if (!frontend?.manifest.frontendOnly || frontend.manifest.schemaVersion !== 2)
+    return
+  const range = frontend.manifest.compatibility.backend
+  if (
+    backend?.manifest.schemaVersion !== 2 ||
+    frontend.id !== backend.id ||
+    !semver.satisfies(backend.manifest.version, range)
+  )
+    throw operationError(
+      "plugin_backend_incompatible",
+      `插件「${frontend.id}」需要后台版本 ${range}，当前为 ${backend?.manifest.version ?? "未安装"}。`,
+      "settings"
+    )
+}
+
+export function pluginContributionRecords(moon) {
+  const {
+    pages = [],
+    sessionTabs = [],
+    deliveries = [],
+  } = moon.contributions ?? {}
+  return [
+    ...pages.map((page) => ({
+      version: 1,
+      remote: false,
+      ...page,
+      kind: "page",
+    })),
+    ...sessionTabs.map((tab) => ({
+      version: 1,
+      remote: false,
+      ...tab,
+      kind: "session-tab",
+    })),
+    ...deliveries.map((id) => ({
+      id,
+      title: id,
+      version: 1,
+      remote: false,
+      ...moon.deliveryMetadata?.[id],
+      kind: "delivery",
+    })),
+  ]
+}
+
 const s = (description, extra = {}) => ({
   type: "string",
   description,
@@ -21,6 +201,26 @@ const json = s(
   { maxLength: 16777216 }
 )
 export const pluginSchemas = {
+  PluginDelivery: o(
+    {
+      originId: s("所属真实工具调用位置，跟随会话分支恢复"),
+      pluginId: s("交付所属插件；卸载后仍保留身份"),
+      source: s("交付插件名称"),
+      summary: s("保存的可读交付摘要", { maxLength: 16000 }),
+      kind: s(
+        "声明中的稳定结果种类；按kind/version选择展示，不按工具或插件名称分支"
+      ),
+      version: {
+        type: "integer",
+        minimum: 1,
+        description: "结果协议版本；不支持的版本仍呈现原始文本",
+      },
+      payload: s("插件显式提交的JSON展示数据，最多64KiB；不含宿主对象或函数", {
+        maxLength: 65536,
+      }),
+    },
+    ["kind", "version", "payload"]
+  ),
   RuntimeProcessSummary: o(
     {
       id,
@@ -141,13 +341,21 @@ export const pluginSchemas = {
     tasks: { type: "array", items: r("RuntimeTaskSummary") },
     sharedServices: a(r("RuntimeSharedServiceSummary")),
   }),
-  PluginContribution: o({
-    id,
-    kind: s("网页贡献类型", { enum: ["page", "session-tab", "delivery"] }),
-    title: s("贡献名称"),
-    version: { type: "integer", minimum: 1 },
-    remote: { type: "boolean" },
-  }),
+  PluginContribution: o(
+    {
+      id,
+      kind: s("网页贡献类型", { enum: ["page", "session-tab", "delivery"] }),
+      title: s("贡献名称"),
+      version: { type: "integer", minimum: 1 },
+      remote: { type: "boolean" },
+      host: s("页面宿主", { enum: ["workbench", "app"] }),
+      path: s("共享工作台的本机路径"),
+      default: { type: "boolean" },
+      deepLinkAliases: a(id),
+      icon: s("图标"),
+    },
+    ["id", "kind", "title", "version", "remote"]
+  ),
   PluginDescriptor: o(
     {
       id,
@@ -155,9 +363,43 @@ export const pluginSchemas = {
       name: s("名称"),
       description: s("用途"),
       version: s("代码版本"),
+      schemaVersion: { type: "integer", enum: [2] },
+      ui: o(
+        {
+          summary: s("简介"),
+          icon: s("清单图标"),
+          category: s("分类"),
+          repository: s("仓库链接"),
+        },
+        ["summary"]
+      ),
+      capabilities: o(
+        {
+          backend: a(s("后台能力")),
+          web: a(s("前端能力")),
+          interPluginCall: a(id),
+        },
+        []
+      ),
+      compatibility: o(
+        { webSdk: s("Web SDK 版本范围"), backend: s("后台版本范围") },
+        ["webSdk"]
+      ),
+      dependencies: a(id),
+      incompatibleReason: s("不兼容原因"),
+      capabilityDenied: a(s("策略未授予的能力")),
+      buildIssue: o(
+        {
+          code: s("构建诊断代码"),
+          summary: s("摘要"),
+          recovery: s("恢复方式"),
+          details: s("详情"),
+        },
+        ["code", "summary", "recovery"]
+      ),
       source: s("真实来源路径或包来源"),
       sourceKind: s("来源类型", {
-        enum: ["bundled", "local", "npm", "git", "legacy"],
+        enum: ["local", "npm", "git"],
       }),
       installed: { type: "boolean" },
       enabled: { type: "boolean" },
@@ -165,6 +407,7 @@ export const pluginSchemas = {
       generation: { type: "integer", minimum: 0 },
       webGeneration: { type: "integer", minimum: 0 },
       workbenchModule: s("依赖共享工作台的模块"),
+      workbenchService: { type: "boolean" },
       development: s("当前选择的本地开发目录"),
       savedDevelopment: s("可切回的本地开发目录"),
       removableBuild: { type: "boolean" },
@@ -179,7 +422,14 @@ export const pluginSchemas = {
       restartRequired: { type: "boolean" },
       dataDirectory: s("实际数据目录"),
       state: s("应用激活状态", {
-        enum: ["disabled", "loading", "active", "stopping", "failed"],
+        enum: [
+          "disabled",
+          "loading",
+          "active",
+          "stopping",
+          "failed",
+          "incompatible",
+        ],
       }),
       businessState: s("插件业务连接状态"),
       error: s("受控失败及恢复原因"),
@@ -340,9 +590,21 @@ export const pluginOperations = {
     "plugins.list",
     ["$signal"],
     o({}),
-    a(r("PluginDescriptor")),
+    o({
+      plugins: a(r("PluginDescriptor")),
+      configCorrupted: { type: "boolean" },
+    }),
     "读取插件及应用状态",
     {}
+  ),
+  pluginOpenWorkbenchPage: op(
+    "plugins.openWorkbenchPage",
+    ["pluginId", "pageId", "$signal"],
+    o({ pluginId: id, pageId: id }),
+    o({ url: s("工作台本机页面的一次性链接") }),
+    "启动共享工作台并获取页面链接",
+    { pluginId: "plugin-id", pageId: "workbench" },
+    "retry"
   ),
   pluginConfigure: op(
     "plugins.configure",
@@ -420,20 +682,39 @@ export const pluginOperations = {
     o({
       tag: s("发布标签"),
       items: a(
-        o({
-          id,
-          name: s("插件名称"),
-          description: s("插件简介"),
-          version: s("候选版本"),
-          dependencies: a(id),
-          installed: s("已装制品"),
-          running: s("实际运行制品"),
-          candidate: s("候选制品"),
-          update: { type: "boolean" },
-          compatible: { type: "boolean" },
-          incompatibleReason: s("不兼容原因"),
-          state: id,
-        })
+        o(
+          {
+            id,
+            name: s("插件名称"),
+            description: s("插件简介"),
+            version: s("候选版本"),
+            category: s("发布清单分类"),
+            icon: s("发布清单图标"),
+            repository: s("发布清单仓库链接"),
+            dependencies: a(id),
+            installed: s("已装制品"),
+            running: s("实际运行制品"),
+            candidate: s("候选制品"),
+            update: { type: "boolean" },
+            compatible: { type: "boolean" },
+            incompatibleReason: s("不兼容原因"),
+            state: id,
+          },
+          [
+            "id",
+            "name",
+            "description",
+            "version",
+            "dependencies",
+            "installed",
+            "running",
+            "candidate",
+            "update",
+            "compatible",
+            "incompatibleReason",
+            "state",
+          ]
+        )
       ),
     }),
     "读取可选插件及更新",
@@ -617,6 +898,33 @@ export const pluginOperations = {
     { action: "status" },
     "check"
   ),
+  pluginWorkbenchService: op(
+    "plugins.workbenchService",
+    ["action", "port", "revision", "$signal"],
+    o(
+      {
+        action: s("共享工作台服务操作", { enum: ["status", "reload", "save"] }),
+        port: { type: "integer", minimum: 1024, maximum: 65535 },
+        revision: { type: "integer", minimum: 0 },
+      },
+      ["action"]
+    ),
+    o(
+      {
+        running: { type: "boolean" },
+        port: { type: "integer" },
+        revision: { type: "integer" },
+        issue: s("运行诊断"),
+        logIssue: s("日志诊断"),
+        url: s("工作台链接"),
+        version: { type: "integer" },
+      },
+      []
+    ),
+    "管理共享工作台服务",
+    { action: "status" },
+    "check"
+  ),
   pluginWorkbenchDependency: op(
     "plugins.workbenchDependency",
     [],
@@ -655,7 +963,7 @@ export const pluginOperations = {
       }),
     }),
     r("PluginDescriptor"),
-    "显式导入Pi扩展来源",
+    "显式导入 Pi 插件来源",
     { source: "H:/extensions/example.mjs" },
     "check"
   ),

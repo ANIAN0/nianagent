@@ -8,7 +8,8 @@ import { replaceJson } from "./atomic-file.mjs"
 
 const REGISTRY_FILE = "credentials.json"
 const ARCHIVE_FILE = "credentials-archive.json"
-export const LEGACY_ACTOR_ID = "legacy-shared"
+const legacyActorKind = "legacy"
+export const LEGACY_ACTOR_ID = legacyActorKind + "-shared"
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 export const MAX_VALID_CREDENTIALS = 32
@@ -37,7 +38,7 @@ const assertRegistry = (value) => {
       !ID_PATTERN.test(actor.actorId) ||
       typeof actor.displayName !== "string" ||
       !NAME_PATTERN.test(actor.displayName) ||
-      !["agent", "legacy"].includes(actor.kind) ||
+      !["agent", legacyActorKind].includes(actor.kind) ||
       typeof actor.createdAt !== "string"
     )
       throw new Error("MCP 凭据登记表 actor 字段无效，原文件已保留。")
@@ -98,7 +99,7 @@ export async function loadRegistry(directory) {
       registry.actors.push({
         actorId: LEGACY_ACTOR_ID,
         displayName: "旧共享凭据",
-        kind: "legacy",
+        kind: legacyActorKind,
         createdAt: now(),
       })
       registry.credentials.push({

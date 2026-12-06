@@ -1,0 +1,669 @@
+import { useEffect, useSyncExternalStore } from "react"
+import { isTauri } from "@tauri-apps/api/core"
+import { listen } from "@tauri-apps/api/event"
+import { feedbackFromError } from "@/lib/operation-issue"
+import { rpcCall, RpcTransportError } from "@/lib/rpc/client"
+import { isRemoteWeb, subscribeRemoteReady } from "@/lib/rpc/remote-transport"
+import type {
+  PluginDescriptor,
+  PluginPackageTask,
+  RpcRequests,
+  RpcResults,
+} from "@/contracts/rpc.generated"
+import {
+  isPluginEvent,
+  publishPluginEvent,
+  subscribeRemotePluginState,
+} from "./plugin-service"
+import {
+  draftChanged,
+  reconcileDrafts,
+  taskLabel,
+  type ConfigurationDraft,
+} from "./plugin-settings-state"
+import {
+  loadPluginWeb,
+  openLocalPluginUrl,
+  pluginWebGeneration,
+  pluginWebKey,
+  type PluginWebEntry,
+} from "./plugin-web"
+
+export type PluginTab = "installed" | "market" | "developer"
+export type StatusFilter = "all" | "enabled" | "issue" | "pending"
+export type PluginRoute =
+  | "overview"
+  | { kind: "config"; pluginId: string }
+  | { kind: "workspace"; pluginId: string; pageId: string }
+
+export type ActionKind =
+  | "configure"
+  | "openWorkbench"
+  | "install"
+  | "update"
+  | "remove"
+  | "cancel"
+  | "build"
+  | "workbenchService"
+
+type NavigationTarget = { pluginId: string; pageId: string; id: string }
+type DraftGuard = {
+  pluginId: string
+  proceed: (draft?: ConfigurationDraft) => void | Promise<void>
+  toggling: boolean
+}
+
+function byId<T>(values?: Record<string, T>): Record<string, T> {
+  return Object.assign(Object.create(null), values)
+}
+
+const initialState = {
+  entries: [] as PluginWebEntry[],
+  pluginsById: byId<PluginDescriptor>(),
+  webModules: byId<PluginWebEntry>(),
+  webGeneration: byId<number>(),
+  ready: false,
+  configCorrupted: false,
+  readError: "",
+  lifecycleError: "",
+  catalogRevision: 0,
+  pendingByPluginId: byId<ActionKind>(),
+  tasks: byId<PluginPackageTask>(),
+  tab: "installed" as PluginTab,
+  route: "overview" as PluginRoute,
+  query: "",
+  statusFilter: "all" as StatusFilter,
+  marketQuery: "",
+  marketCategory: "all",
+  marketCatalog: undefined as RpcResults["pluginPublishedCatalog"] | undefined,
+  marketLoading: false,
+  marketError: "",
+  developerMode: false,
+  draftsByPluginId: byId<ConfigurationDraft>(),
+  navigationTarget: undefined as NavigationTarget | undefined,
+  draftGuard: undefined as DraftGuard | undefined,
+}
+type State = typeof initialState
+type PluginNotification =
+  | "plugins-changed"
+  | { type: "plugin-updated"; plugin: PluginDescriptor }
+  | { type: "plugin-removed"; pluginId: string }
+  | { type: "plugin-task"; plugin: PluginDescriptor; task: PluginPackageTask }
+  | import("./plugin-service").PluginHostEvent
+
+let snapshot: State = initialState
+const listeners = new Set<() => void>()
+const lifetime = new AbortController()
+const subscribe = (listener: () => void) => {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+const update = (patch: Partial<State>) => {
+  if (lifetime.signal.aborted) return
+  snapshot = { ...snapshot, ...patch }
+  listeners.forEach((listener) => listener())
+}
+const getSnapshot = () => snapshot
+export function usePluginStore<T>(select: (state: State) => T): T {
+  useEffect(() => {
+    startPluginStore()
+  }, [])
+  return useSyncExternalStore(subscribe, () => select(getSnapshot()))
+}
+
+let started: Promise<void> | undefined
+let unlisten: (() => void) | undefined
+let stopRemote: (() => void) | undefined
+let queue = Promise.resolve()
+let reading: Promise<void> | undefined
+let invalidated = false
+
+function enqueue(action: () => Promise<void>) {
+  const next = queue.then(async () => {
+    lifetime.signal.throwIfAborted()
+    await action()
+  })
+  queue = next.catch(() => {})
+  return next
+}
+
+async function reconcile(
+  plugins: PluginDescriptor[],
+  patch: Partial<State> = {},
+  updatedId?: string
+) {
+  const previous = snapshot.webModules
+  const entries = await Promise.all(
+    plugins.map(async (plugin) => {
+      const entry = Object.hasOwn(previous, plugin.id)
+        ? previous[plugin.id]
+        : undefined
+      if (
+        entry &&
+        pluginWebKey(entry.descriptor) === pluginWebKey(plugin) &&
+        (!entry.error || (updatedId !== undefined && updatedId !== plugin.id))
+      ) {
+        entry.updateGeneration?.(plugin.generation)
+        return JSON.stringify(entry.descriptor) === JSON.stringify(plugin)
+          ? entry
+          : { ...entry, descriptor: plugin }
+      }
+      return plugin.state === "active" &&
+        plugin.webEntry &&
+        (!isRemoteWeb() || plugin.contributions.some((item) => item.remote))
+        ? loadPluginWeb(plugin, {
+            read(id) {
+              const current = getPluginDescriptor(id)
+              return id === plugin.id &&
+                (!current || current.generation < plugin.generation)
+                ? plugin
+                : current
+            },
+            configure: (input, signal) => configurePlugin(input, signal, false),
+            subscribe: subscribePluginDescriptor,
+            refresh: invalidatePlugins,
+          })
+        : { descriptor: plugin }
+    })
+  )
+  const next = byId(
+    Object.fromEntries(entries.map((entry) => [entry.descriptor.id, entry]))
+  )
+  const failures: string[] = []
+  for (const entry of Object.values(previous)) {
+    if (entry.dispose && next[entry.descriptor.id]?.dispose !== entry.dispose) {
+      try {
+        entry.dispose()
+      } catch {
+        failures.push(entry.descriptor.id)
+      }
+    }
+  }
+  if (lifetime.signal.aborted) {
+    for (const entry of entries)
+      if (previous[entry.descriptor.id]?.dispose !== entry.dispose)
+        entry.dispose?.()
+    return
+  }
+  const changed =
+    entries.length !== snapshot.entries.length ||
+    entries.some((entry, index) => entry !== snapshot.entries[index])
+  if (changed) {
+    const ordered = entries.map((entry) => entry.descriptor)
+    Object.assign(patch, {
+      entries,
+      pluginsById: byId(
+        Object.fromEntries(ordered.map((plugin) => [plugin.id, plugin]))
+      ),
+      webModules: next,
+      webGeneration: byId(
+        Object.fromEntries(
+          ordered.map((plugin) => [plugin.id, pluginWebGeneration(plugin)])
+        )
+      ),
+      draftsByPluginId: reconcileDrafts(ordered, snapshot.draftsByPluginId),
+    })
+    const { route } = snapshot
+    if (route !== "overview" && !Object.hasOwn(next, route.pluginId)) {
+      patch.route = "overview"
+      patch.navigationTarget = undefined
+    }
+  }
+  if (failures.length)
+    patch.lifecycleError = `插件卸载未完成：${failures.join("、")}。请重新启动 moon。`
+  if (Object.keys(patch).length) update(patch)
+}
+
+function readPlugins() {
+  return enqueue(async () => {
+    try {
+      const { plugins, configCorrupted } = await rpcCall(
+        "pluginList",
+        {},
+        lifetime.signal
+      )
+      await reconcile(plugins, {
+        ready: true,
+        configCorrupted,
+        readError: "",
+        catalogRevision: snapshot.catalogRevision + 1,
+      })
+    } catch (error) {
+      update({
+        readError: feedbackFromError(error, "插件状态读取失败，请重新读取。")
+          .message,
+      })
+      throw error
+    }
+  })
+}
+
+export function refreshPlugins() {
+  if (reading) return reading
+  reading = readPlugins().finally(() => {
+    reading = undefined
+    if (invalidated) {
+      invalidated = false
+      invalidatePlugins()
+    }
+  })
+  return reading
+}
+
+export function refreshBrowserPlugins() {
+  if (!isTauri()) invalidatePlugins()
+}
+
+export async function refreshPluginMarket() {
+  if (snapshot.marketLoading) return
+  update({ marketLoading: true, marketError: "" })
+  try {
+    const marketCatalog = await rpcCall(
+      "pluginPublishedCatalog",
+      {},
+      lifetime.signal
+    )
+    update({ marketCatalog })
+  } catch (error) {
+    update({
+      marketError: feedbackFromError(error, "无法读取官方插件目录，请重试。")
+        .message,
+    })
+  } finally {
+    update({ marketLoading: false })
+  }
+}
+
+export function invalidatePlugins() {
+  if (reading) invalidated = true
+  else void refreshPlugins().catch(() => {})
+}
+
+export function startPluginStore() {
+  started ??= (async () => {
+    if (isTauri()) {
+      try {
+        const stop = await listen<PluginNotification>(
+          "moon://plugins-state",
+          ({ payload }) => {
+            if (isPluginEvent(payload)) publishPluginEvent(payload)
+            else if (
+              typeof payload === "object" &&
+              payload?.type === "plugin-updated"
+            )
+              void applyPlugin(payload.plugin)
+            else if (
+              typeof payload === "object" &&
+              payload?.type === "plugin-removed"
+            )
+              void removePlugin(payload.pluginId)
+            else if (
+              typeof payload === "object" &&
+              payload?.type === "plugin-task"
+            )
+              void applyPlugin(payload.plugin, payload.task)
+            else if (payload === "plugins-changed") invalidatePlugins()
+          }
+        )
+        if (lifetime.signal.aborted) stop()
+        else unlisten = stop
+      } catch (error) {
+        update({
+          lifecycleError: feedbackFromError(error, "插件状态通知订阅失败。")
+            .message,
+        })
+      }
+    }
+    if (isRemoteWeb()) {
+      const stopReady = subscribeRemoteReady(invalidatePlugins)
+      const stopState = subscribeRemotePluginState(invalidatePlugins)
+      stopRemote = () => {
+        stopState()
+        stopReady()
+      }
+    }
+    if (!lifetime.signal.aborted) await refreshPlugins().catch(() => {})
+  })()
+  return started
+}
+
+export async function readyPlugins(signal?: AbortSignal) {
+  await startPluginStore()
+  signal?.throwIfAborted()
+  if (!snapshot.ready) await refreshPlugins()
+  signal?.throwIfAborted()
+  return snapshot.entries
+}
+
+export function getPluginDescriptor(id: string) {
+  return Object.hasOwn(snapshot.pluginsById, id)
+    ? snapshot.pluginsById[id]
+    : undefined
+}
+
+export function findPluginByCapability(capability: string) {
+  let fallback: PluginDescriptor | undefined
+  for (const plugin of Object.values(snapshot.pluginsById)) {
+    if (!plugin.capabilities?.backend?.includes(capability)) continue
+    if (plugin.state === "active") return plugin
+    fallback ??= plugin
+  }
+  return fallback
+}
+
+export function getPluginModule(plugin: PluginDescriptor) {
+  const entry = snapshot.webModules[plugin.id]
+  return entry && pluginWebKey(entry.descriptor) === pluginWebKey(plugin)
+    ? entry.module
+    : undefined
+}
+
+export function subscribePluginDescriptor(id: string, listener: () => void) {
+  let previous = getPluginDescriptor(id)
+  return subscribe(() => {
+    const current = getPluginDescriptor(id)
+    if (current === previous) return
+    previous = current
+    listener()
+  })
+}
+
+export function subscribePluginByCapability(
+  capability: string,
+  listener: (plugin: PluginDescriptor | undefined) => void
+) {
+  let previous = findPluginByCapability(capability)
+  return subscribe(() => {
+    const current = findPluginByCapability(capability)
+    if (current === previous) return
+    previous = current
+    listener(current)
+  })
+}
+
+export function reportPluginLifecycleFailure(
+  id: string,
+  phase: "连接" | "释放"
+) {
+  update({ lifecycleError: `插件 ${id} 的会话${phase}失败，请重新加载插件。` })
+}
+
+export function reportPluginRenderFailure(
+  plugin: PluginDescriptor,
+  error: Error
+) {
+  const entry = snapshot.webModules[plugin.id]
+  if (
+    !plugin.development ||
+    !entry ||
+    pluginWebKey(entry.descriptor) !== pluginWebKey(plugin)
+  )
+    return
+  const original = error.stack || error.message
+  const stack = entry.mapStack?.(original) ?? original
+  if (entry.runtimeError === stack) return
+  const next = { ...entry, runtimeError: stack }
+  update({
+    entries: snapshot.entries.map((item) => (item === entry ? next : item)),
+    webModules: byId({ ...snapshot.webModules, [plugin.id]: next }),
+  })
+}
+
+export function applyPlugin(
+  plugin: PluginDescriptor,
+  task?: PluginPackageTask
+) {
+  return enqueue(async () => {
+    const current = getPluginDescriptor(plugin.id)
+    if (
+      current &&
+      (current.generation > plugin.generation ||
+        current.revision > plugin.revision)
+    )
+      return
+    const patch = task
+      ? { tasks: byId({ ...snapshot.tasks, [plugin.id]: task }) }
+      : {}
+    const plugins = snapshot.entries.map((entry) =>
+      entry.descriptor.id === plugin.id ? plugin : entry.descriptor
+    )
+    if (!current) plugins.push(plugin)
+    await reconcile(plugins, patch, plugin.id)
+  })
+}
+
+export function removePlugin(id: string) {
+  return enqueue(async () => {
+    const tasks = byId(snapshot.tasks)
+    delete tasks[id]
+    await reconcile(
+      snapshot.entries.flatMap(({ descriptor }) =>
+        descriptor.id === id ? [] : [descriptor]
+      ),
+      { tasks },
+      id
+    )
+  })
+}
+
+export function runPluginAction<T>(
+  id: string,
+  action: ActionKind,
+  run: () => Promise<T>
+) {
+  return runPluginActions([{ id, action }], run)
+}
+
+export async function runPluginActions<T>(
+  actions: { id: string; action: ActionKind }[],
+  run: () => Promise<T>
+) {
+  for (const { id, action } of actions) {
+    if (Object.hasOwn(snapshot.pendingByPluginId, id))
+      throw new Error("此插件已有操作正在进行。")
+    if (action !== "cancel" && taskLabel(snapshot.tasks[id]))
+      throw new Error("此插件已有安装或更新任务正在进行。")
+  }
+  update({
+    pendingByPluginId: byId({
+      ...snapshot.pendingByPluginId,
+      ...Object.fromEntries(actions.map(({ id, action }) => [id, action])),
+    }),
+  })
+  try {
+    return await run()
+  } catch (error) {
+    if (error instanceof RpcTransportError) invalidatePlugins()
+    throw error
+  } finally {
+    const pendingByPluginId = byId(snapshot.pendingByPluginId)
+    for (const { id } of actions) delete pendingByPluginId[id]
+    update({ pendingByPluginId })
+  }
+}
+
+export function configurePlugin(
+  input: RpcRequests["pluginConfigure"],
+  signal?: AbortSignal,
+  waitForWeb = true
+) {
+  return runPluginAction(input.id, "configure", async () => {
+    const plugin = await rpcCall("pluginConfigure", input, signal)
+    const applied = applyPlugin(plugin)
+    if (waitForWeb) await applied
+    else void applied.catch(() => {})
+    return plugin
+  })
+}
+
+export function defaultPluginPage(plugin: PluginDescriptor, pageId?: string) {
+  const remote = isRemoteWeb()
+  const pages = plugin.contributions.filter(
+    (page) =>
+      page.kind === "page" &&
+      !!page.host &&
+      (!remote || (page.host === "app" && page.remote))
+  )
+  return pageId
+    ? pages.find((page) => page.id === pageId)
+    : (pages.find((page) => page.default) ?? pages[0])
+}
+
+export async function resolvePluginAlias(
+  alias: string,
+  pluginId?: string,
+  signal?: AbortSignal
+) {
+  const entries = await readyPlugins(signal)
+  const matches = entries.flatMap(({ descriptor }) =>
+    descriptor.state !== "active" || (pluginId && descriptor.id !== pluginId)
+      ? []
+      : descriptor.contributions.flatMap((page) =>
+          page.kind === "page" &&
+          page.host &&
+          page.deepLinkAliases?.includes(alias)
+            ? [{ pluginId: descriptor.id, pageId: page.id, host: page.host }]
+            : []
+        )
+  )
+  return matches.length === 1 ? matches[0] : undefined
+}
+
+export function openWorkbenchPage(pluginId: string, pageId: string) {
+  return runPluginAction(pluginId, "openWorkbench", async () => {
+    const { url } = await rpcCall("pluginOpenWorkbenchPage", {
+      pluginId,
+      pageId,
+    })
+    await openLocalPluginUrl(url)
+  })
+}
+
+function recordTask(id: string, task: PluginPackageTask) {
+  update({ tasks: byId({ ...snapshot.tasks, [id]: task }) })
+}
+
+// Only the development browser uses HTTP without a notification channel.
+async function followBrowserTask(id: string) {
+  for (
+    let delay = 750;
+    taskLabel(snapshot.tasks[id]);
+    delay = Math.min(delay * 2, 8000)
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, delay))
+    if (lifetime.signal.aborted || !taskLabel(snapshot.tasks[id])) return
+    try {
+      const task = await rpcCall("pluginPackageStatus", { id }, lifetime.signal)
+      // A cancellation reply may have arrived while the status read was in flight.
+      if (
+        snapshot.tasks[id]?.phase !== "cancelling" ||
+        task.phase !== "running"
+      )
+        recordTask(id, task)
+      if (!taskLabel(task)) invalidatePlugins()
+    } catch {
+      // Retry only this active task; retain its last known phase.
+    }
+  }
+}
+
+export function packagePlugin(
+  id: string,
+  action: "install" | "update" | "remove" | "cancel"
+) {
+  return runPluginAction(id, action, async () => {
+    const task =
+      action === "cancel"
+        ? await rpcCall("pluginPackageCancel", { id })
+        : await rpcCall("pluginPackage", { id, action })
+    if (action === "remove") await removePlugin(id)
+    else if (!isTauri()) {
+      recordTask(id, task)
+      if (action !== "cancel" && taskLabel(task)) void followBrowserTask(id)
+      else if (!taskLabel(task)) invalidatePlugins()
+    }
+    return task
+  })
+}
+
+export function waitForPluginTask(id: string, initial: PluginPackageTask) {
+  if (!taskLabel(initial)) return Promise.resolve(initial)
+  return new Promise<PluginPackageTask>((resolve) => {
+    const check = () => {
+      const task = snapshot.tasks[id]
+      if (task && !taskLabel(task)) {
+        stop()
+        clearTimeout(timeout)
+        resolve(task)
+      }
+    }
+    const stop = subscribe(check)
+    const timeout = setTimeout(() => {
+      stop()
+      resolve({ ...initial, phase: "failed", error: "任务等待超时。" })
+    }, 15 * 60_000)
+    check()
+  })
+}
+
+export function changePluginView(
+  patch: Partial<
+    Pick<
+      State,
+      | "query"
+      | "statusFilter"
+      | "tab"
+      | "developerMode"
+      | "marketQuery"
+      | "marketCategory"
+    >
+  >
+) {
+  update(patch)
+}
+
+export function setPluginDraft(id: string, draft: ConfigurationDraft) {
+  update({ draftsByPluginId: { ...snapshot.draftsByPluginId, [id]: draft } })
+}
+
+export function navigatePlugin(route: PluginRoute, target?: NavigationTarget) {
+  update({ route, navigationTarget: target, tab: "installed" })
+}
+
+export function consumePluginTarget(target: NavigationTarget) {
+  if (snapshot.navigationTarget === target)
+    update({ navigationTarget: undefined })
+}
+
+export function guardPluginDraft(
+  proceed: DraftGuard["proceed"],
+  pluginId = snapshot.route !== "overview" && snapshot.route.kind === "config"
+    ? snapshot.route.pluginId
+    : "",
+  toggling = false
+) {
+  if (!draftChanged(snapshot.draftsByPluginId[pluginId])) {
+    void proceed()
+    return
+  }
+  update({ draftGuard: { pluginId, proceed, toggling } })
+}
+
+export function closePluginDraftGuard() {
+  update({ draftGuard: undefined })
+}
+
+if (import.meta.hot)
+  import.meta.hot.dispose(() => {
+    lifetime.abort()
+    unlisten?.()
+    stopRemote?.()
+    for (const entry of snapshot.entries) {
+      try {
+        entry.dispose?.()
+      } catch {
+        console.error("插件资源释放失败，请刷新页面。")
+      }
+    }
+    listeners.clear()
+  })

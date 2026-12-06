@@ -55,6 +55,7 @@ export interface PluginWebSDK {
     | "EmptyTitle"
     | "EmptyDescription"
     | "Input"
+    | "Textarea"
     | "Select"
     | "SelectContent"
     | "SelectItem"
@@ -137,6 +138,31 @@ export interface PluginWebSDK {
   }
   resource(path: string, signal?: AbortSignal): Promise<string>
   onEvent(event: string, listener: (payload: unknown) => void): () => void
+}
+
+/** Protocol v2 fields exposed on an installed plugin descriptor. */
+export type PluginRecord = {
+  id: string
+  schemaVersion?: 2
+  state: "disabled" | "loading" | "active" | "stopping" | "failed" | "incompatible"
+  incompatibleReason?: string
+  capabilityDenied?: string[]
+  ui?: { summary: string; icon?: string; category?: string; repository?: string }
+  capabilities?: { backend?: string[]; web?: string[]; interPluginCall?: string[] }
+  compatibility?: { webSdk: string; backend?: string }
+  dependencies?: string[]
+  contributions: Array<{
+    id: string
+    kind: "page" | "session-tab" | "delivery"
+    title: string
+    version: number
+    remote: boolean
+    host?: "workbench" | "app"
+    path?: string
+    default?: boolean
+    deepLinkAliases?: string[]
+    icon?: string
+  }>
 }
 
 export type PluginPageProps = {

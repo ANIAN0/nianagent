@@ -97,14 +97,13 @@ export const codeModules = [
   },
   {
     id: "plugins",
-    title: "插件与扩展",
-    task: "管理插件启停，装配网页贡献与 Pi 扩展",
+    title: "插件",
+    task: "管理插件启停，装配网页贡献与 Pi 插件",
     description:
       "核心管理插件发现、配置和公共容器；插件按 host、pi、web 入口提供具体能力。正式开发规范说明允许的入口与生命周期。",
     boundary: "运行适配与网页布局分开，规范与当前实现状态分别表达。",
     prefixes: [
       "src/features/plugins/",
-      "src/features/extensions/",
       "src/features/remote-access/",
       "backend/remote-access/",
       "backend/mcp-gateway",
@@ -114,8 +113,6 @@ export const codeModules = [
       "backend/workbench-settings.mjs",
       "backend/workbench-upgrade.mjs",
       "backend/activity-log",
-      "backend/extension",
-      "backend/extensions",
       "backend/native-overlay.mjs",
     ],
     entry: "src/features/plugins/plugin-settings.tsx",

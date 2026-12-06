@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { cp, lstat, mkdir, readFile, rename } from "node:fs/promises"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { replaceJson } from "./atomic-file.mjs"
 import { check } from "./plugin-primitives.mjs"
 
@@ -10,6 +10,23 @@ const transactionId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 const buildId = /^[A-Za-z0-9_-]{1,100}$/
 const phases = ["backing-up", "ready", "migrating", "validating", "restoring"]
 const folders = ["notes", "skills", "sessions"]
+
+// These paths belong to the pre-v2 on-disk stores and migration protocol.
+export function existingWorkbenchData(directory) {
+  const dataDirs = {
+    notes: resolve(directory, "notes-workbench"),
+    skills: resolve(directory, "skill-workbench"),
+    sessions: resolve(directory, "session-workbench"),
+  }
+  return {
+    dataDirs,
+    migrationEnvironment: {
+      MOON_NOTES_DATA_DIR: dataDirs.notes,
+      MOON_SKILLS_DATA_DIR: dataDirs.skills,
+      MOON_SESSIONS_DATA_DIR: dataDirs.sessions,
+    },
+  }
+}
 
 async function copyDirectory(source, target) {
   const info = await lstat(source).catch(absent)

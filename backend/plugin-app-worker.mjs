@@ -159,15 +159,12 @@ async function activate(options) {
           baseUrl: () => cachedBaseUrl,
           requestHeaders: () => cachedHeaders,
           resolvedBaseUrl: async () => (await refresh(true)).resolvedBaseUrl,
-          baseOperations: Object.fromEntries(
-            ["status", "reload", "save"].map((name) => [
-              name,
-              {
-                ...operationsSpec?.[name],
-                execute: (input) => grants.workbench[name](input),
-              },
-            ])
-          ),
+          baseOperations: {
+            status: {
+              ...operationsSpec?.status,
+              execute: (input) => grants.workbench.status(input),
+            },
+          },
           statusText: () => "共享工作台",
           quiesce: () => grants.workbench.quiesce(),
           resume: () => grants.workbench.resume(),
@@ -240,12 +237,15 @@ async function activate(options) {
       }
     : {}
   const module = await import(options.url)
+  const { host, desktop: _desktop, workbench: _workbench, ...groups } = grants
   application = await module.activate({
-    ...grants,
+    ...groups,
     ...desktopCapabilities,
     ...(workbenchFactory ? { workbench: workbenchFactory } : {}),
-    dispatch: grants.host?.dispatch,
-    secrets: { ...grants.secrets, mask: maskCredential },
+    ...(host && { dispatch: host.dispatch }),
+    ...(grants.secrets && {
+      secrets: { ...grants.secrets, mask: maskCredential },
+    }),
     configuration: options.configuration,
     generation: options.generation,
     directory: options.directory,

@@ -2,59 +2,111 @@ import { bounded, createPluginScope, settle } from "./plugin-scope.mjs"
 import { createPluginProcesses } from "./plugin-processes.mjs"
 import { createPluginTasks } from "./plugin-tasks.mjs"
 import { createPluginStorage } from "./plugin-storage.mjs"
+import { check } from "./plugin-primitives.mjs"
 
-const closeExecGrants = new Set(["desktop-control", "android-control"])
+export const capabilityPolicy = Object.freeze({
+  storage: ["backend", "standard"],
+  secrets: ["backend", "standard"],
+  processes: ["backend", "standard"],
+  "processes.closeExec": ["backend", "privileged"],
+  "projects.read": ["backend", "standard"],
+  "projects.write": ["backend", "privileged"],
+  "workspaces.pickDirectory": ["backend", "standard"],
+  materials: ["backend", "standard"],
+  "mcp.manage": ["backend", "privileged"],
+  "workbench.host": ["backend", "privileged"],
+  "diagnostics.write": ["backend", "standard"],
+  "desktop.translation": ["backend", "privileged"],
+  "desktop.screenPin": ["backend", "privileged"],
+  "desktop.petOverlay": ["backend", "privileged"],
+  "web.files": ["web", "standard"],
+  "web.runtimeSnapshot": ["web", "privileged"],
+})
+
+export function deniedPluginCapabilities(capabilities) {
+  const declared = new Set(capabilities?.backend)
+  return [
+    ...new Set(
+      ["backend", "web"].flatMap((layer) =>
+        (capabilities?.[layer] ?? []).filter(
+          (name) =>
+            !Object.hasOwn(capabilityPolicy, name) ||
+            capabilityPolicy[name][0] !== layer ||
+            (name === "processes.closeExec" && !declared.has("processes"))
+        )
+      )
+    ),
+  ]
+}
 
 export function createPluginRuntime(entry, common, privileged) {
   const lifecycle = createPluginScope()
   const { scope } = lifecycle
   const processes = createPluginProcesses(entry.id, scope)
   const tasks = createPluginTasks(entry.id, scope, processes, common.emit)
+  const declared = new Set(entry.manifest?.capabilities?.backend)
+  const has = (name) => declared.has(name)
+  const interPluginCall = new Set(entry.manifest?.capabilities?.interPluginCall)
+  const { directory, configuration, generation, emit } = common
+  const storage = createPluginStorage(directory)
   const capabilities = {
-    ...common,
+    directory,
+    configuration,
+    generation,
+    emit,
     scope,
-    processes: processes.processes,
     tasks: tasks.tasks,
-    ...createPluginStorage(common.directory),
-  }
-  if (entry.id === "project-manager") {
-    capabilities.projects = privileged.projects
-    capabilities.mcp = privileged.mcp
-  }
-  if (entry.manifest?.workbenchModule && privileged.workbench) {
-    capabilities.workbench = privileged.workbench
-    if (privileged.diagnostics)
-      capabilities.diagnostics = privileged.diagnostics
-  }
-  const desktop = entry.manifest?.desktopCapabilities
-  if (Array.isArray(desktop)) {
-    if (desktop.includes("translation") && privileged.setTranslationEnabled)
-      capabilities.setTranslationEnabled = privileged.setTranslationEnabled
-    if (desktop.includes("screenPin")) {
-      if (privileged.setScreenPinHotkeysEnabled)
-        capabilities.setScreenPinHotkeysEnabled =
-          privileged.setScreenPinHotkeysEnabled
-      if (privileged.onScreenPinHotkey)
-        capabilities.onScreenPinHotkey = privileged.onScreenPinHotkey
-    }
-    if (entry.id === "resource-monitor" && desktop.includes("petOverlay")) {
-      if (privileged.onOverlayAction)
-        capabilities.onOverlayAction = privileged.onOverlayAction
-      if (privileged.agentActivitySummary)
-        capabilities.agentActivitySummary = privileged.agentActivitySummary
-      if (privileged.onAgentRunFinished)
-        capabilities.onAgentRunFinished = privileged.onAgentRunFinished
-      if (privileged.onAgentActivityChange)
-        capabilities.onAgentActivityChange = privileged.onAgentActivityChange
-      if (privileged.overlayPanel)
-        capabilities.overlayPanel = privileged.overlayPanel
-      if (privileged.workbenchSessionUrl)
-        capabilities.workbenchSessionUrl = privileged.workbenchSessionUrl
-    }
+    ...(has("processes") && { processes: processes.processes }),
+    ...(has("storage") && { storage: storage.storage }),
+    ...(has("secrets") && { secrets: storage.secrets }),
+    ...(has("projects.read") || has("projects.write")
+      ? {
+          projects: {
+            ...(has("projects.read") && { list: privileged.projects.list }),
+            ...(has("projects.write") && {
+              register: privileged.projects.register,
+              unregister: privileged.projects.unregister,
+            }),
+          },
+        }
+      : {}),
+    ...(has("mcp.manage") && { mcp: privileged.mcp }),
+    ...(has("workspaces.pickDirectory") && {
+      workspaces: { pickDirectory: common.workspaces?.pickDirectory },
+    }),
+    ...(has("materials") && { materials: common.materials }),
+    ...(has("workbench.host") && { workbench: privileged.workbench }),
+    ...(has("diagnostics.write") && { diagnostics: privileged.diagnostics }),
+    ...(has("desktop.translation") && {
+      setTranslationEnabled: privileged.setTranslationEnabled,
+    }),
+    ...(has("desktop.screenPin") && {
+      setScreenPinHotkeysEnabled: privileged.setScreenPinHotkeysEnabled,
+      onScreenPinHotkey: privileged.onScreenPinHotkey,
+    }),
+    ...(has("desktop.petOverlay") && {
+      onOverlayAction: privileged.onOverlayAction,
+      agentActivitySummary: privileged.agentActivitySummary,
+      onAgentRunFinished: privileged.onAgentRunFinished,
+      onAgentActivityChange: privileged.onAgentActivityChange,
+      overlayPanel: privileged.overlayPanel,
+      workbenchSessionUrl: privileged.workbenchSessionUrl,
+    }),
+    ...(interPluginCall.size > 0 && {
+      dispatch(operation, input, signal) {
+        check(
+          operation === "pluginCall" && interPluginCall.has(input?.id),
+          "插件间调用目标未在清单中声明。"
+        )
+        return common.dispatch(operation, input, signal)
+      },
+    }),
   }
   let closing
   return {
     capabilities,
+    closeExec: has("processes.closeExec"),
+    launchWorker: processes.processes.supervise,
     processes,
     tasks,
     scope,
@@ -100,13 +152,7 @@ export function createPluginRuntime(entry, common, privileged) {
       closing = (async () => {
         const errors = []
         for (const [action, ms] of [
-          [
-            () =>
-              entry.sourceKind === "bundled" && closeExecGrants.has(entry.id)
-                ? processes.releasing(applicationClose)
-                : applicationClose(),
-            5100,
-          ],
+          [applicationClose, 5100],
           [() => lifecycle.run("dispose"), 1500],
           [
             () =>

@@ -1,51 +1,39 @@
-import { PublishedPluginDialog } from "./plugin-published-dialog"
-import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentType,
-  type ReactNode,
-} from "react"
+import { useEffect, useState } from "react"
 import {
   ArrowLeft,
-  ChevronRight,
-  FileText,
-  FolderOpen,
-  GitBranch,
   MoreHorizontal,
-  Network,
-  NotebookPen,
-  Puzzle,
-  ScrollText,
-  Search,
-  Smartphone,
-  Sparkles,
-  StickyNote,
-  Store,
-  Terminal,
-  X,
+  RefreshCw,
+  Settings,
+  Upload,
 } from "lucide-react"
-import { HoverHint } from "@/components/feedback/hover-hint"
 import type {
   PluginDescriptor,
   PluginPackageTask,
-  RpcRequests,
 } from "@/contracts/rpc.generated"
-import { RpcTransportError, rpcCall } from "@/lib/rpc/client"
+import { isRemoteWeb } from "@/lib/rpc/remote-transport"
+import { rpcCall } from "@/lib/rpc/client"
+import {
+  feedbackFromError,
+  type FeedbackDescription,
+} from "@/lib/operation-issue"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
-import { Badge } from "@/components/ui/badge"
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert"
-import { Field, FieldLabel, FieldDescription } from "@/components/ui/field"
+import { Field, FieldLabel } from "@/components/ui/field"
 import { Skeleton } from "@/components/ui/skeleton"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
@@ -53,7 +41,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import {
@@ -62,952 +49,1008 @@ import {
   EmptyTitle,
   EmptyDescription,
 } from "@/components/ui/empty"
-import { getPluginModule, usePluginRegistry } from "./plugin-web"
-import { pluginsChanged } from "./plugin-service"
+import { PageErrorBoundary } from "@/components/feedback/page-error-boundary"
+import { notifyToast } from "@/components/ui/notification-toast"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { pluginWebGeneration } from "./plugin-web"
+import { pluginConfigurationErrors } from "./plugin-config-form"
 import {
-  hasWorkbenchDependencyIssue,
-  PluginWorkbenchDependencyPanel,
-  PluginWorkbenchLinkDialog,
-  PluginWorkbenchRecoveryBanner,
-  useWorkbenchDependency,
-} from "./plugin-workbench-link"
-import {
-  PluginBuildDialog,
-  pluginBuildInput,
-  type PluginBuildManagement,
-} from "./plugin-build-controls"
-
+  applyPlugin,
+  changePluginView,
+  closePluginDraftGuard,
+  configurePlugin,
+  consumePluginTarget,
+  defaultPluginPage,
+  getPluginDescriptor,
+  getPluginModule,
+  guardPluginDraft,
+  navigatePlugin,
+  openWorkbenchPage,
+  packagePlugin,
+  refreshPlugins,
+  reportPluginRenderFailure,
+  setPluginDraft,
+  usePluginStore,
+  type ActionKind,
+  type PluginTab,
+  type StatusFilter,
+} from "./plugin-store"
+import { PluginDeveloper, uninstallPluginBuild } from "./plugin-developer"
 import { PluginDetail } from "./plugin-detail"
+import { PluginMarket } from "./plugin-market"
+import {
+  PluginEnableSwitch,
+  PluginIcon,
+  PluginOpenButton,
+  PluginSearch,
+  PluginStatusTag,
+  type PluginStatusTone,
+} from "./plugin-manager-ui"
 import {
   configurationReadable,
   draftChanged,
   pluginNormalizedStatus,
-  reconcileDrafts,
+  readConfigurationDraft,
   taskLabel,
-  TASK_ACTIVE_PHASES,
+  visiblePluginMessage,
   type ConfigurationDraft,
 } from "./plugin-settings-state"
 
-export type PluginManagementService = {
-  list: (signal?: AbortSignal) => Promise<PluginDescriptor[]>
-  configure: (input: RpcRequests["pluginConfigure"]) => Promise<unknown>
-  add: (source: string) => Promise<PluginDescriptor>
-  package: (
-    id: string,
-    action: "install" | "update" | "remove"
-  ) => Promise<PluginPackageTask>
-  packageStatus: (id: string) => Promise<PluginPackageTask>
-  packageCancel: (id: string) => Promise<PluginPackageTask>
-  recover: () => Promise<unknown>
-  builds?: PluginBuildManagement
-}
-const managementService: PluginManagementService = {
-  list: (signal) => rpcCall("pluginList", {}, signal),
-  configure: (input) => rpcCall("pluginConfigure", input),
-  add: (source) => rpcCall("pluginImport", { source }),
-  package: (id, action) => rpcCall("pluginPackage", { id, action }),
-  packageStatus: (id) => rpcCall("pluginPackageStatus", { id }),
-  packageCancel: (id) => rpcCall("pluginPackageCancel", { id }),
-  recover: () => rpcCall("pluginRecover", {}),
-  builds: {
-    repositories: (action, directory) =>
-      rpcCall("pluginDevelopmentRepositories", { action, directory }),
-    catalog: (directory) => rpcCall("pluginDevelopmentCatalog", { directory }),
-    pick: () => rpcCall("pluginPickBuildDirectory", {}),
-    change: (input) => rpcCall("pluginChangeBuild", input),
-    install: (directory) => rpcCall("pluginInstallBuild", { directory }),
-  },
-}
-/** 状态筛选与 descriptor.state/installed 的映射；与列表状态点共用语义。 */
-type StatusFilter = "all" | "enabled" | "issue" | "pending"
-const SYSTEM_PLUGIN_IDS = new Set<string>()
-const PLUGIN_ICONS: Record<string, ComponentType<{ className?: string }>> = {
-  "file-workbench": FileText,
-  filebrowser: FolderOpen,
-  keydex: Network,
-  "git-repos": GitBranch,
-  memos: StickyNote,
-  "notes-workbench": NotebookPen,
-  "example-note": NotebookPen,
-  opencli: Terminal,
-  "skill-workbench": Sparkles,
-  logs: ScrollText,
-  "mcp-service": Network,
-  "remote-access": Smartphone,
-}
-const pluginIconFor = (id: string) => PLUGIN_ICONS[id] ?? Puzzle
-const statusFilters: { id: StatusFilter; label: string }[] = [
-  { id: "all", label: "全部" },
-  { id: "enabled", label: "已启用" },
-  { id: "issue", label: "异常" },
-  { id: "pending", label: "待安装" },
-]
-const matchesStatus = (plugin: PluginDescriptor, filter: StatusFilter) =>
-  filter === "all" ||
-  (filter === "enabled" && plugin.enabled) ||
-  (filter === "issue" &&
-    (plugin.state === "failed" || plugin.integrityChanged)) ||
-  (filter === "pending" && !plugin.installed)
-const matchesQuery = (plugin: PluginDescriptor, query: string) => {
-  const text = query.trim().toLowerCase()
-  if (!text) return true
-  return (
-    plugin.name.toLowerCase().includes(text) ||
-    plugin.description.toLowerCase().includes(text) ||
-    plugin.tools.some((tool) => tool.name.toLowerCase().includes(text))
+function PluginWorkspacePage({
+  plugin,
+  pageId,
+  onBack,
+  onConfig,
+  onOpen,
+}: {
+  plugin: PluginDescriptor
+  pageId: string
+  onBack: () => void
+  onConfig: () => void
+  onOpen: (id: string) => void
+}) {
+  const pages = plugin.contributions.filter(
+    (page) =>
+      page.kind === "page" &&
+      page.host === "app" &&
+      (!isRemoteWeb() || page.remote)
   )
-}
-function renderBusinessPage(
-  plugin: PluginDescriptor,
-  pageId?: string,
-  openPlugin?: (pluginId: string) => void,
-  navigationTarget?: { id: string }
-) {
-  const module = getPluginModule(plugin)
-  const Page = module?.pages?.find(
-    (page) => !pageId || page.id === pageId
+  const page =
+    pages.find(({ id }) => id === pageId) ??
+    pages.find((page) => page.default) ??
+    pages[0]
+  const Page = getPluginModule(plugin)?.pages?.find(
+    ({ id }) => id === page?.id
   )?.component
-  return Page ? (
-    <div
-      data-moon-plugin-root={plugin.webPluginId || plugin.id}
-      className="contents"
+  const target = usePluginStore((state) => state.navigationTarget)
+  const navigation =
+    target?.pluginId === plugin.id && target.pageId === page?.id
+      ? target
+      : undefined
+  useEffect(() => {
+    if (navigation && Page) consumePluginTarget(navigation)
+  }, [navigation, Page])
+
+  return (
+    <section
+      className="flex min-h-0 w-full min-w-0 flex-1 flex-col"
+      aria-label="插件工作区"
     >
-      <Page
-        pluginId={plugin.id}
-        openPlugin={openPlugin}
-        navigationTarget={navigationTarget}
-      />
-    </div>
-  ) : (
-    <p role="status">插件页面尚未加载，请返回后重新读取。</p>
+      <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b bg-background px-4 max-md:pl-14">
+        <div className="flex min-w-0 items-center gap-2">
+          <Button variant="ghost" className="-ml-2 shrink-0" onClick={onBack}>
+            <ArrowLeft data-icon="inline-start" />
+            返回插件
+          </Button>
+          <span className="h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+          <span className="min-w-0 truncate text-sm font-medium text-foreground">
+            {plugin.name}
+          </span>
+        </div>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="shrink-0 text-muted-foreground hover:text-foreground"
+          aria-label="插件配置"
+          title="插件设置"
+          onClick={onConfig}
+        >
+          <Settings />
+        </Button>
+      </header>
+      <div
+        className="min-h-0 w-full min-w-0 flex-1 overflow-y-auto"
+        data-moon-plugin-root={plugin.webPluginId || plugin.id}
+      >
+        <div className="plugin-settings">
+          {pages.length > 1 && page && (
+            <Tabs
+              value={page.id}
+              onValueChange={(id) =>
+                navigatePlugin({
+                  kind: "workspace",
+                  pluginId: plugin.id,
+                  pageId: id,
+                })
+              }
+            >
+              <TabsList aria-label={`${plugin.name}页面`}>
+                {pages.map(({ id, title }) => (
+                  <TabsTrigger key={id} value={id}>
+                    {title}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+          )}
+          {Page && plugin.state === "active" ? (
+            <PageErrorBoundary
+              key={`${plugin.id}:${pluginWebGeneration(plugin)}:${page?.id}`}
+              onError={(error) => reportPluginRenderFailure(plugin, error)}
+            >
+              <Page
+                pluginId={plugin.id}
+                openPlugin={onOpen}
+                navigationTarget={navigation}
+              />
+            </PageErrorBoundary>
+          ) : (
+            <div className="flex flex-1 items-center justify-center p-6">
+              <Empty>
+                <EmptyHeader>
+                  <EmptyTitle>
+                    {plugin.state === "active"
+                      ? "插件页面暂时无法显示"
+                      : "插件当前未启用"}
+                  </EmptyTitle>
+                </EmptyHeader>
+                {plugin.state === "active" ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void refreshPlugins().catch(() => {})}
+                  >
+                    重新读取
+                  </Button>
+                ) : (
+                  <Button variant="outline" size="sm" onClick={onConfig}>
+                    前往插件设置
+                  </Button>
+                )}
+              </Empty>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
   )
 }
 
-export function PluginWorkbench({
-  service = managementService,
-  renderPage = renderBusinessPage,
-  active = false,
-  onReturn,
-  targetPage,
-}: {
-  service?: PluginManagementService
-  renderPage?: (
-    plugin: PluginDescriptor,
-    pageId?: string,
-    openPlugin?: (pluginId: string) => void,
-    navigationTarget?: { id: string }
-  ) => ReactNode
-  /** 宿主视图可见时为真：驱动状态轮询。 */
-  active?: boolean
-  /** 返回会话工作台；提供时在列表头部展示显式返回入口。 */
-  onReturn?: () => void
-  targetPage?: {
-    pluginId: string
-    pageId: string
-    navigationTarget?: { id: string }
-  }
-} = {}) {
-  const registry = usePluginRegistry(service === managementService)
-  const [plugins, setPlugins] = useState<PluginDescriptor[]>([])
-  const [query, setQuery] = useState("")
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
-  const [drafts, setDrafts] = useState<Record<string, ConfigurationDraft>>({})
-  const [selectedId, setSelectedId] = useState("")
-  const [handledTarget, setHandledTarget] = useState<typeof targetPage>()
-  if (targetPage && targetPage !== handledTarget) {
-    setHandledTarget(targetPage)
-    setSelectedId(targetPage.pluginId)
-  }
-  const [source, setSource] = useState("")
-  const [importOpen, setImportOpen] = useState(false)
-  const [publishedOpen, setPublishedOpen] = useState(false)
-  const [workbenchLinkOpen, setWorkbenchLinkOpen] = useState(false)
-  const [buildDialog, setBuildDialog] = useState<{
-    mode: "develop" | "install"
-    target?: PluginDescriptor
-  }>()
-  const [removeTarget, setRemoveTarget] = useState<PluginDescriptor | null>(
-    null
-  )
-  const scrollRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    scrollRef.current?.scrollTo({ top: 0 })
-  }, [selectedId])
-  const [tasks, setTasks] = useState<Record<string, PluginPackageTask>>({})
-  const [busy, setBusy] = useState(false)
-  const [loading, setLoading] = useState(true)
+async function savePluginConfiguration(
+  plugin: PluginDescriptor,
+  draft: ConfigurationDraft,
+  enabled = plugin.enabled
+) {
+  const saved = await configurePlugin({
+    id: plugin.id,
+    revision: plugin.revision,
+    enabled,
+    configuration: JSON.stringify(draft.configuration),
+  })
+  if (getPluginDescriptor(plugin.id)?.revision === saved.revision)
+    setPluginDraft(plugin.id, readConfigurationDraft(saved))
+}
+
+function PluginDraftGuard({ developerMode }: { developerMode: boolean }) {
+  const {
+    draftGuard: guard,
+    pluginsById,
+    draftsByPluginId,
+    pendingByPluginId,
+  } = usePluginStore((state) => state)
   const [error, setError] = useState("")
-  const [readError, setReadError] = useState("")
-  const reader = useRef<AbortController | null>(null)
-  // 经 ref 取服务：read 保持空依赖稳定，注入服务仅在隔离演示中替换。
-  const serviceRef = useRef(service)
-  useEffect(() => {
-    serviceRef.current = service
-  }, [service])
-  const read = useCallback(async () => {
-    reader.current?.abort()
-    const controller = new AbortController()
-    reader.current = controller
-    try {
-      const plugins = await serviceRef.current.list(controller.signal)
-      if (!controller.signal.aborted) {
-        setDrafts((previous) => reconcileDrafts(plugins, previous))
-        setPlugins(plugins)
-        setReadError("")
-      }
-    } catch (error) {
-      if (!controller.signal.aborted)
-        setReadError(
-          error instanceof Error
-            ? `插件状态读取失败：${error.message} 请重新读取。`
-            : "插件状态读取失败，请重新读取。"
-        )
-    } finally {
-      if (!controller.signal.aborted) setLoading(false)
-    }
-    // serviceRef 由编译器推断为依赖；ref 身份稳定，不引发重读。
-  }, [serviceRef])
-  useEffect(() => {
-    const reload = () => {
-      void read()
-    }
-    reload()
-    window.addEventListener("moon:plugins-changed", reload)
-    return () => {
-      reader.current?.abort()
-      window.removeEventListener("moon:plugins-changed", reload)
-    }
-  }, [read])
-  // 工作台可见时的轻量轮询：后台状态跳变（启用失败、安装收尾）无需手动刷新。
-  useEffect(() => {
-    if (!active) return
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void read()
-    }, 2000)
-    return () => window.clearInterval(timer)
-  }, [active, read])
-  // 进行中的包任务单独轮询状态；终态即刷新列表与注册表。
-  const pendingTaskIds = useMemo(
-    () =>
-      Object.entries(tasks)
-        .filter(([, task]) => TASK_ACTIVE_PHASES.includes(task.phase))
-        .map(([id]) => id)
-        .sort()
-        .join(","),
-    [tasks]
-  )
-  useEffect(() => {
-    if (!active || !pendingTaskIds) return
-    const ids = pendingTaskIds.split(",")
-    const timer = window.setInterval(() => {
-      if (document.hidden) return
-      for (const id of ids)
-        serviceRef.current
-          .packageStatus(id)
-          .then((task) => {
-            setTasks((previous) =>
-              previous[id]?.phase === task.phase
-                ? previous
-                : { ...previous, [id]: task }
-            )
-            if (!TASK_ACTIVE_PHASES.includes(task.phase)) pluginsChanged()
-          })
-          .catch(() => {
-            /* 下一轮再查；读取失败不中断其余任务。 */
-          })
-    }, 2000)
-    return () => window.clearInterval(timer)
-  }, [active, pendingTaskIds])
-  const run = async (action: () => Promise<unknown>) => {
-    setBusy(true)
+  if (!guard) return null
+  const plugin = pluginsById[guard.pluginId]
+  const draft = draftsByPluginId[guard.pluginId]
+  const pending = !!pendingByPluginId[guard.pluginId]
+  const saveAllowed =
+    plugin &&
+    draft &&
+    !draft.conflict &&
+    !pluginConfigurationErrors(
+      draft.schema,
+      draft.configuration,
+      draft.jsonText
+    ).length
+  const close = () => {
     setError("")
-    setReadError("")
+    closePluginDraftGuard()
+  }
+  const proceed = async (decision: "save" | "keep" | "discard") => {
+    setError("")
     try {
-      try {
-        await action()
-      } catch (error) {
-        setError(
-          error instanceof RpcTransportError
-            ? `${error.message}已重新读取插件状态，请核对该插件的开关与配置。`
-            : error instanceof Error
-              ? error.message
-              : "插件操作未能确认，请重新读取状态。"
+      if (decision === "discard" && plugin && configurationReadable(plugin))
+        setPluginDraft(plugin.id, readConfigurationDraft(plugin))
+      if (decision === "save") {
+        if (!saveAllowed) return
+        if (guard.toggling) await guard.proceed(draft)
+        else {
+          await savePluginConfiguration(plugin, draft)
+          await guard.proceed()
+        }
+      } else await guard.proceed()
+      close()
+    } catch (failure) {
+      setError(
+        visiblePluginMessage(
+          feedbackFromError(failure, "未能保存插件配置。").message,
+          developerMode
         )
+      )
+    }
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !pending) close()
+      }}
+    >
+      <DialogContent showCloseButton={!pending}>
+        <DialogHeader>
+          <DialogTitle>插件配置有未保存的修改</DialogTitle>
+          <DialogDescription>
+            {guard.toggling
+              ? "保存或放弃当前草稿后再切换插件状态。"
+              : "离开前可保存配置，也可以保留草稿以便稍后继续编辑。"}
+          </DialogDescription>
+        </DialogHeader>
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        <DialogFooter className="flex-wrap gap-2">
+          <Button variant="ghost" disabled={pending} onClick={close}>
+            取消
+          </Button>
+          <Button
+            variant="outline"
+            disabled={pending}
+            onClick={() => void proceed("discard")}
+          >
+            放弃草稿
+          </Button>
+          {!guard.toggling && (
+            <Button
+              variant="outline"
+              disabled={pending}
+              onClick={() => void proceed("keep")}
+            >
+              保留草稿并离开
+            </Button>
+          )}
+          <Button
+            disabled={pending || !saveAllowed}
+            onClick={() => void proceed("save")}
+          >
+            保存并继续
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+const filters = new Map<StatusFilter, string>([
+  ["all", "全部"],
+  ["enabled", "已启用"],
+  ["issue", "异常"],
+  ["pending", "不兼容或待更新"],
+])
+
+function resolveRowStatus(
+  plugin: PluginDescriptor,
+  task: PluginPackageTask | undefined,
+  updateAvailable: boolean,
+  developerMode: boolean
+): { tone: PluginStatusTone; label: string; title?: string } | undefined {
+  const status = pluginNormalizedStatus(plugin, task)
+  if (status.tone === "destructive")
+    return { tone: "destructive", label: status.label }
+  if (status.tone === "warning")
+    return {
+      tone: "warning",
+      label: status.label,
+      title:
+        plugin.state === "incompatible"
+          ? "版本不兼容，请更新或重新安装"
+          : undefined,
+    }
+  if (status.tone === "pending") return { tone: "pending", label: status.label }
+  if (plugin.integrityChanged) return { tone: "warning", label: "来源变更" }
+  if (updateAvailable) return { tone: "update", label: "可更新" }
+  if (developerMode && plugin.development && !plugin.safeMode)
+    return { tone: "dev", label: "开发覆盖" }
+  return undefined
+}
+
+function PluginInstalledRow({
+  plugin,
+  pending,
+  task,
+  updateAvailable,
+  developerMode,
+  onOpen,
+  onConfig,
+  onToggle,
+}: {
+  plugin: PluginDescriptor
+  pending?: ActionKind
+  task?: PluginPackageTask
+  updateAvailable: boolean
+  developerMode: boolean
+  onOpen: () => void
+  onConfig: () => void
+  onToggle: (enabled: boolean) => void
+}) {
+  const page =
+    plugin.enabled && plugin.state === "active"
+      ? defaultPluginPage(plugin)
+      : undefined
+  const badge = resolveRowStatus(plugin, task, updateAvailable, developerMode)
+  const summary = plugin.ui?.summary || plugin.description
+
+  return (
+    <article
+      className="group flex cursor-pointer items-center justify-between gap-4 px-4 py-3 transition-colors hover:bg-muted/40"
+      aria-label={plugin.name}
+      onClick={onConfig}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <PluginIcon icon={plugin.ui?.icon} plugin={plugin} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <h2 className="truncate text-sm leading-5 font-medium text-foreground">
+              {plugin.name}
+            </h2>
+            {badge && (
+              <PluginStatusTag
+                tone={badge.tone}
+                label={badge.label}
+                title={badge.title}
+              />
+            )}
+          </div>
+          {summary && (
+            <p
+              className="mt-0.5 line-clamp-1 text-xs leading-5 text-muted-foreground"
+              title={summary}
+            >
+              {summary}
+            </p>
+          )}
+        </div>
+      </div>
+
+      <div
+        className="flex shrink-0 items-center gap-2"
+        onClick={(event) => event.stopPropagation()}
+      >
+        {page && (
+          <PluginOpenButton
+            variant="outline"
+            external={page.host === "workbench"}
+            pending={pending === "openWorkbench"}
+            disabled={!!pending || !!taskLabel(task)}
+            onClick={onOpen}
+          />
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="text-muted-foreground hover:text-foreground"
+          aria-label={`设置 ${plugin.name}`}
+          title="插件设置"
+          onClick={onConfig}
+        >
+          <Settings />
+        </Button>
+        <span className="mx-0.5 h-4 w-px bg-border/70" aria-hidden="true" />
+        <PluginEnableSwitch
+          plugin={plugin}
+          pending={pending}
+          task={task}
+          onToggle={onToggle}
+        />
+      </div>
+    </article>
+  )
+}
+
+function RemovePluginDialog({
+  plugin,
+  developerMode,
+  onClose,
+}: {
+  plugin: PluginDescriptor
+  developerMode: boolean
+  onClose: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<FeedbackDescription>()
+  const uninstall = async () => {
+    setBusy(true)
+    setError(undefined)
+    try {
+      if (plugin.removableBuild) await uninstallPluginBuild(plugin)
+      else {
+        const task = await packagePlugin(plugin.id, "remove")
+        if (task.phase !== "done")
+          throw new Error(task.error || "卸载未完成，请重试。")
       }
-      // 事件监听会重读列表并刷新前端注册表；这里再读一次收敛竞态。
-      await read()
-      pluginsChanged()
+      onClose()
+    } catch (failure) {
+      setError(feedbackFromError(failure, "卸载未完成，请重试。"))
     } finally {
       setBusy(false)
     }
   }
-  const updatable = useMemo(
-    () =>
-      plugins.filter(
-        (plugin) =>
-          ["npm", "git"].includes(plugin.sourceKind) && plugin.installed
-      ),
-    [plugins]
+  const label = plugin.installed ? "卸载" : "移除"
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose()
+      }}
+    >
+      <DialogContent showCloseButton={!busy} aria-busy={busy}>
+        <DialogHeader>
+          <DialogTitle>
+            {label} {plugin.name}
+          </DialogTitle>
+          <DialogDescription>
+            {plugin.removableBuild
+              ? "将停用插件并移除安装版本，保留插件配置和业务数据。"
+              : plugin.sourceKind === "local"
+                ? "将从列表移除此来源，原文件会保留。"
+                : "将移除此来源及已安装的插件包。"}
+          </DialogDescription>
+        </DialogHeader>
+        {error && (
+          <Alert
+            className="border-destructive/30 text-destructive"
+            data-code={error.code}
+          >
+            <AlertTitle>{label}失败</AlertTitle>
+            <AlertDescription className="break-words">
+              {visiblePluginMessage(error.message, developerMode)}
+            </AlertDescription>
+          </Alert>
+        )}
+        <DialogFooter>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>
+            取消
+          </Button>
+          <Button
+            variant="destructive"
+            disabled={busy}
+            onClick={() => void uninstall()}
+          >
+            {busy ? `正在${label}…` : label}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
-  const trackTask = (id: string, task: PluginPackageTask) =>
-    setTasks((previous) => ({ ...previous, [id]: task }))
-  // 等待单个包任务落定（供批量更新串行推进）；封顶 15 分钟防悬挂。
-  const awaitTask = async (id: string, initial: PluginPackageTask) => {
-    trackTask(id, initial)
-    let task = initial
-    for (let round = 0; TASK_ACTIVE_PHASES.includes(task.phase); round++) {
-      if (round >= 600)
-        return { ...task, phase: "failed" as const, error: "任务等待超时。" }
-      await new Promise((resolve) => setTimeout(resolve, 1500))
-      task = await service.packageStatus(id)
-      trackTask(id, task)
+}
+
+function ImportPluginDialog({
+  developerMode,
+  onClose,
+}: {
+  developerMode: boolean
+  onClose: () => void
+}) {
+  const [source, setSource] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const submit = async () => {
+    const value = source.trim()
+    if (!developerMode && !/^(?:npm:|git[:+@]|https?:\/\/)/i.test(value)) {
+      setError("请输入 npm 包或 Git 仓库地址。")
+      return
     }
-    return task
+    setBusy(true)
+    setError("")
+    try {
+      const plugin = await rpcCall("pluginImport", { source: value })
+      await applyPlugin(plugin)
+      if (plugin.sourceKind !== "local")
+        await packagePlugin(plugin.id, "install")
+      onClose()
+    } catch (failure) {
+      setError(
+        visiblePluginMessage(feedbackFromError(failure).message, developerMode)
+      )
+    } finally {
+      setBusy(false)
+    }
   }
-  const runPackage = (id: string, action: "install" | "update" | "remove") =>
-    void run(async () => {
-      trackTask(id, await service.package(id, action))
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose()
+      }}
+    >
+      <DialogContent showCloseButton={!busy}>
+        <DialogHeader>
+          <DialogTitle>导入外部插件</DialogTitle>
+          <DialogDescription>
+            添加 npm 包或 Git 仓库
+            {developerMode ? "，也可输入本地绝对路径" : ""}。
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="grid gap-4"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void submit()
+          }}
+        >
+          <Field>
+            <FieldLabel htmlFor="plugin-import-source">插件来源</FieldLabel>
+            <Input
+              id="plugin-import-source"
+              variant="compact"
+              placeholder={
+                developerMode
+                  ? "npm:... / https://... 或本地绝对路径"
+                  : "npm:... 或 https://..."
+              }
+              value={source}
+              onChange={(event) => setSource(event.target.value)}
+              disabled={busy}
+            />
+          </Field>
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy}
+              onClick={onClose}
+            >
+              取消
+            </Button>
+            <Button type="submit" disabled={busy || !source.trim()}>
+              {busy ? "正在导入…" : "添加来源"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function PluginWorkbench({ active }: { active: boolean }) {
+  const {
+    entries,
+    pluginsById,
+    webModules,
+    pendingByPluginId,
+    tasks,
+    ready,
+    route,
+    tab,
+    query,
+    statusFilter,
+    developerMode,
+    readError,
+    configCorrupted,
+    lifecycleError,
+    marketCatalog,
+    draftsByPluginId,
+    draftGuard,
+  } = usePluginStore((state) => state)
+  const local = !isRemoteWeb()
+  const development = local && developerMode
+  const currentTab =
+    (!local && tab !== "installed") || (tab === "developer" && !development)
+      ? "installed"
+      : tab
+  const plugins = entries.map(({ descriptor }) => descriptor)
+  const selected =
+    route === "overview" ? undefined : pluginsById[route.pluginId]
+  const [removeTarget, setRemoveTarget] = useState<PluginDescriptor>()
+  const [importOpen, setImportOpen] = useState(false)
+  const [recovering, setRecovering] = useState(false)
+  const guard = active && draftGuard && (
+    <PluginDraftGuard developerMode={development} />
+  )
+
+  const apply = async (operation: () => Promise<unknown>) => {
+    try {
+      await operation()
+    } catch (failure) {
+      const feedback = feedbackFromError(failure)
+      const message = visiblePluginMessage(feedback.message, development)
+      notifyToast("插件操作未完成", { tone: "error", actions: message })
+      if (feedback.recovery === "reload") void refreshPlugins()
+    }
+  }
+  const toggle = (plugin: PluginDescriptor, enabled: boolean) => {
+    const change = async (draft?: ConfigurationDraft) => {
+      const current = getPluginDescriptor(plugin.id) ?? plugin
+      if (draft) await savePluginConfiguration(current, draft, enabled)
+      else
+        await configurePlugin({
+          id: current.id,
+          revision: current.revision,
+          enabled,
+          configuration: current.configuration,
+        })
+    }
+    if (draftChanged(draftsByPluginId[plugin.id]))
+      guardPluginDraft(change, plugin.id, true)
+    else void apply(change)
+  }
+  const showOverview = (next: PluginTab = "installed") =>
+    guardPluginDraft(() => {
+      navigatePlugin("overview")
+      if (next !== "installed") changePluginView({ tab: next })
     })
-  const cancelTask = (id: string) =>
-    void run(async () => {
-      trackTask(id, await service.packageCancel(id))
+  const showConfig = (id: string) =>
+    guardPluginDraft(() => {
+      navigatePlugin({ kind: "config", pluginId: id })
     })
-  const checkAllUpdates = () =>
-    void run(async () => {
-      // 逐个串行更新并等落定；单项失败收集汇总，不阻塞其余来源。
-      const failures: string[] = []
-      for (const target of updatable) {
-        try {
-          const settled = await awaitTask(
-            target.id,
-            await service.package(target.id, "update")
-          )
-          if (settled.phase !== "done")
-            failures.push(`${target.name}：${settled.error || "更新未完成"}`)
-        } catch (error) {
-          failures.push(
-            `${target.name}：${error instanceof Error ? error.message : "更新未完成"}`
-          )
-        }
-      }
-      if (failures.length)
-        throw new Error(`部分插件未能更新。${failures.join("；")}`)
-    })
-  const configure = (
-    plugin: PluginDescriptor,
-    enabled: boolean,
-    configuration: string
-  ) =>
-    void run(() =>
-      service.configure({
-        id: plugin.id,
-        revision: plugin.revision,
-        enabled,
-        configuration,
+  const openPlugin = (plugin: PluginDescriptor) => {
+    const page = defaultPluginPage(plugin)
+    if (!page || !plugin.enabled || plugin.state !== "active") return
+    const open = () => {
+      if (page.host === "workbench")
+        return apply(() => openWorkbenchPage(plugin.id, page.id))
+      navigatePlugin({
+        kind: "workspace",
+        pluginId: plugin.id,
+        pageId: page.id,
       })
+    }
+    if (page.host === "workbench") void open()
+    else guardPluginDraft(open)
+  }
+  const refresh = () => void apply(refreshPlugins)
+
+  if (selected && route !== "overview" && route.kind === "workspace") {
+    return (
+      <>
+        <PluginWorkspacePage
+          plugin={selected}
+          pageId={route.pageId}
+          onBack={() => showOverview()}
+          onConfig={() => showConfig(selected.id)}
+          onOpen={(id) => {
+            const plugin = getPluginDescriptor(id)
+            if (plugin && defaultPluginPage(plugin)) openPlugin(plugin)
+            else if (plugin) showConfig(id)
+          }}
+        />
+        {guard}
+      </>
     )
+  }
+
+  if (selected) {
+    const web = webModules[selected.id]
+    return (
+      <div
+        key={`config:${selected.id}`}
+        className="min-h-0 flex-1 overflow-y-auto"
+      >
+        <div className="plugin-settings">
+          <PluginDetail
+            plugin={selected}
+            pending={pendingByPluginId[selected.id]}
+            draft={draftsByPluginId[selected.id]}
+            task={tasks[selected.id]}
+            readError={readError || lifecycleError}
+            webError={web?.error || web?.runtimeError}
+            developerMode={development}
+            local={local}
+            onBack={() => showOverview()}
+            onOpen={() => openPlugin(selected)}
+            onDraft={(draft) => setPluginDraft(selected.id, draft)}
+            onSave={(draft) =>
+              void apply(() => savePluginConfiguration(selected, draft))
+            }
+            onToggle={(enabled) => toggle(selected, enabled)}
+            onPackage={(action) =>
+              void apply(() => packagePlugin(selected.id, action))
+            }
+            onRemove={() => setRemoveTarget(selected)}
+            onMarket={() => showOverview("market")}
+            onRefresh={refresh}
+          />
+          {active && removeTarget && (
+            <RemovePluginDialog
+              key={removeTarget.id}
+              plugin={removeTarget}
+              developerMode={development}
+              onClose={() => setRemoveTarget(undefined)}
+            />
+          )}
+          {guard}
+        </div>
+      </div>
+    )
+  }
+
+  const available = new Set(
+    marketCatalog?.items
+      .filter(({ update, compatible }) => update && compatible)
+      .map(({ id }) => id)
+  )
+  const hasUpdate = (plugin: PluginDescriptor) =>
+    !!plugin.candidateBuildId || available.has(plugin.stableId ?? plugin.id)
+  const text = query.trim().toLowerCase()
+  const filtered = Boolean(text || statusFilter !== "all")
   const visible = plugins.filter(
-    (item) => matchesStatus(item, statusFilter) && matchesQuery(item, query)
-  )
-  const selected = selectedId
-    ? plugins.find((plugin) => plugin.id === selectedId)
-    : undefined
-  const workbenchDependency = useWorkbenchDependency(
-    active && Boolean(service.builds) && !selected
-  )
-  const hasEnabledWorkbenchPlugin = plugins.some(
-    (plugin) => plugin.workbenchModule && plugin.enabled
-  )
-  const showWorkbenchIssue = hasWorkbenchDependencyIssue(
-    workbenchDependency,
-    hasEnabledWorkbenchPlugin
+    (plugin) =>
+      (statusFilter === "all" ||
+        (statusFilter === "enabled" && plugin.enabled) ||
+        (statusFilter === "issue" &&
+          (plugin.state === "failed" ||
+            plugin.integrityChanged ||
+            plugin.capabilityDenied?.length)) ||
+        (statusFilter === "pending" &&
+          (plugin.state === "incompatible" || hasUpdate(plugin)))) &&
+      [
+        plugin.name,
+        plugin.ui?.summary || plugin.description,
+        plugin.id,
+        ...plugin.tools.map(({ name }) => name),
+      ].some((value) => value.toLowerCase().includes(text))
   )
 
   return (
-    <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+    <div key="overview" className="min-h-0 flex-1 overflow-y-auto">
       <div className="plugin-settings">
-        {!selected && (
-          <>
-            <header className="plugin-settings-header">
-              <div className="flex items-center gap-1.5">
-                {onReturn && (
-                  <HoverHint content="返回工作台" label="返回工作台">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      className="-ml-1.5"
-                      aria-label="返回工作台"
-                      onClick={onReturn}
-                    >
-                      <ArrowLeft className="size-4" />
-                    </Button>
-                  </HoverHint>
-                )}
-                <h1 className="leading-none">插件</h1>
-              </div>
-              <div className="flex items-center gap-2">
-                {service.builds && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => setPublishedOpen(true)}
-                  >
-                    <Store data-icon="inline-start" className="size-3.5" />
-                    插件市场
-                  </Button>
-                )}
+        <Tabs
+          value={currentTab}
+          className="gap-5"
+          onValueChange={(value) =>
+            changePluginView({ tab: value as PluginTab })
+          }
+        >
+          <header className="flex flex-wrap items-center justify-between gap-4">
+            <h1 className="text-xl leading-7 font-semibold text-foreground">
+              插件
+            </h1>
+            {local && (
+              <div className="flex items-center gap-3">
+                <label className="flex h-8 cursor-pointer items-center gap-2 text-xs text-muted-foreground select-none hover:text-foreground">
+                  <Switch
+                    checked={development}
+                    onCheckedChange={(enabled) =>
+                      changePluginView({
+                        developerMode: enabled,
+                        tab:
+                          !enabled && tab === "developer" ? "installed" : tab,
+                      })
+                    }
+                  />
+                  开发者模式
+                </label>
                 <DropdownMenu>
                   <DropdownMenuTrigger
                     render={
                       <Button
-                        type="button"
-                        variant="outline"
-                        size="icon-sm"
+                        variant="ghost"
+                        size="icon"
+                        className="text-muted-foreground hover:text-foreground"
                         aria-label="更多插件操作"
-                        disabled={busy}
                       >
-                        <MoreHorizontal className="size-4" />
+                        <MoreHorizontal />
                       </Button>
                     }
                   />
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem
-                      onClick={() => {
-                        setError("")
-                        setImportOpen(true)
-                      }}
-                    >
+                    <DropdownMenuItem onClick={() => setImportOpen(true)}>
+                      <Upload className="size-4" />
                       导入外部插件…
                     </DropdownMenuItem>
-                    {updatable.length > 0 && (
-                      <DropdownMenuItem onClick={checkAllUpdates}>
-                        检查全部更新
-                      </DropdownMenuItem>
-                    )}
-                    {service.builds && (
-                      <>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          onClick={() => setBuildDialog({ mode: "install" })}
-                        >
-                          安装本机产物…
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => setBuildDialog({ mode: "develop" })}
-                        >
-                          关联本地开发目录…
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => setWorkbenchLinkOpen(true)}
-                        >
-                          连接本地工作台服务…
-                        </DropdownMenuItem>
-                      </>
-                    )}
+                    <DropdownMenuItem onClick={refresh}>
+                      <RefreshCw className="size-4" />
+                      刷新插件列表
+                    </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
-                <Dialog
-                  open={importOpen}
-                  onOpenChange={(open) => {
-                    if (open) setError("")
-                    setImportOpen(open)
-                  }}
-                >
-                  <DialogContent>
-                    <DialogHeader>
-                      <DialogTitle>导入外部插件</DialogTitle>
-                      <DialogDescription>
-                        添加本地来源、npm 包或 Git 来源。
-                      </DialogDescription>
-                    </DialogHeader>
-                    <Field>
-                      <FieldLabel htmlFor="pi-plugin-source">
-                        插件来源
-                      </FieldLabel>
-                      <Input
-                        id="pi-plugin-source"
-                        value={source}
-                        onChange={(event) => setSource(event.target.value)}
-                        placeholder="绝对路径、npm:包名或 Git 来源"
-                        disabled={busy}
-                      />
-                      <FieldDescription>
-                        本地目录保存后即可使用；npm / Git
-                        来源登记后自动开始安装。
-                      </FieldDescription>
-                    </Field>
-                    {error && <p role="alert">{error}</p>}
-                    <Button
-                      disabled={busy || !source.trim()}
-                      onClick={() =>
-                        void run(async () => {
-                          const added = await service.add(source.trim())
-                          setSource("")
-                          setImportOpen(false)
-                          // 单步导入：npm/git 来源登记后立即启动安装任务。
-                          if (added.sourceKind !== "local")
-                            trackTask(
-                              added.id,
-                              await service.package(added.id, "install")
-                            )
-                        })
-                      }
-                    >
-                      添加来源
-                    </Button>
-                  </DialogContent>
-                </Dialog>
               </div>
-            </header>
-            {service.builds && (
-              <>
-                <PluginWorkbenchRecoveryBanner />
-                {showWorkbenchIssue && (
-                  <PluginWorkbenchDependencyPanel
-                    dependency={workbenchDependency}
-                    disabled={busy}
-                  />
-                )}
-              </>
             )}
-            <div className="plugin-toolbar">
-              <div className="plugin-search">
-                <Search className="plugin-search-icon" aria-hidden="true" />
-                <Input
-                  aria-label="搜索插件"
-                  className="h-8 pr-8 text-xs"
-                  placeholder="搜索插件名称、用途或工具"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                />
-                {query && (
-                  <ButtonPrimitive
-                    type="button"
-                    aria-label="清除搜索"
-                    className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-                    onClick={() => setQuery("")}
-                  >
-                    <X className="size-3.5" />
-                  </ButtonPrimitive>
-                )}
-              </div>
-              <div
-                className="plugin-filter h-8"
-                role="group"
-                aria-label="按状态筛选"
-              >
-                {statusFilters.map((item) => {
-                  const showCount = item.id === "issue" || item.id === "pending"
-                  const count = showCount
-                    ? plugins.filter((plugin) => matchesStatus(plugin, item.id))
-                        .length
-                    : 0
-                  return (
-                    <Button
-                      key={item.id}
-                      variant="ghost"
-                      size="sm"
-                      className="h-full gap-1 px-2.5 text-xs font-normal"
-                      aria-pressed={statusFilter === item.id}
-                      data-active={statusFilter === item.id}
-                      onClick={() => setStatusFilter(item.id)}
-                    >
-                      <span>{item.label}</span>
-                      {count > 0 && (
-                        <span
-                          className={
-                            item.id === "issue"
-                              ? "text-xs font-medium text-destructive tabular-nums"
-                              : "text-xs text-muted-foreground tabular-nums"
-                          }
-                        >
-                          {count}
-                        </span>
-                      )}
-                    </Button>
-                  )
-                })}
-              </div>
-            </div>
-          </>
-        )}
-        {error && !importOpen && !selected && <p role="alert">{error}</p>}
-        {registry.error && <p role="alert">{registry.error}</p>}
-        {readError && (
-          <Alert>
-            <AlertTitle>插件状态尚未确认</AlertTitle>
-            <AlertDescription>
-              <p>{readError} 当前显示可能不是最新状态。</p>
-              <div className="mt-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="text-xs"
-                  disabled={busy}
-                  onClick={() => void run(read)}
-                >
-                  重新读取
-                </Button>
-              </div>
-            </AlertDescription>
-          </Alert>
-        )}
-        {plugins.length > 0 &&
-          plugins.every((item) => item.state === "failed") &&
-          plugins.every((item) => item.integrityChanged !== undefined) && (
-            <Alert>
+          </header>
+          <TabsList aria-label="插件管理">
+            <TabsTrigger value="installed">已安装</TabsTrigger>
+            {local && <TabsTrigger value="market">插件市场</TabsTrigger>}
+            {development && <TabsTrigger value="developer">开发者</TabsTrigger>}
+          </TabsList>
+          {local && configCorrupted && (
+            <Alert className="border-destructive/30 text-destructive">
               <AlertTitle>插件配置无法读取</AlertTitle>
-              <AlertDescription>
-                <p>{plugins[0]?.error}</p>
-                <p>
-                  可备份损坏文件并重置插件配置：内置插件回到默认状态，已导入来源需要重新添加。
-                </p>
-                <div className="flex flex-wrap gap-2">
+              <AlertDescription className="grid gap-3">
+                <span>
+                  可备份损坏文件并重置插件配置，已导入来源需要重新添加。
+                </span>
+                <div>
                   <Button
                     variant="outline"
-                    disabled={busy}
-                    onClick={() => void run(() => service.recover())}
+                    size="sm"
+                    disabled={recovering}
+                    onClick={() =>
+                      void apply(async () => {
+                        setRecovering(true)
+                        try {
+                          await rpcCall("pluginRecover", {})
+                          await refreshPlugins()
+                        } finally {
+                          setRecovering(false)
+                        }
+                      })
+                    }
                   >
-                    备份并重置
+                    {recovering ? "正在恢复…" : "备份并重置"}
                   </Button>
                 </div>
               </AlertDescription>
             </Alert>
           )}
-        {loading && plugins.length === 0 ? (
-          <div className="flex flex-col gap-3" aria-label="正在读取插件">
-            <Skeleton className="h-18 w-full rounded-xl" />
-            <Skeleton className="h-18 w-full rounded-xl" />
-            <Skeleton className="h-18 w-full rounded-xl" />
-          </div>
-        ) : selected ? (
-          <div className="flex flex-col gap-5">
-            {error && (
+          <TabsContent value="installed" className="grid gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <PluginSearch
+                label="搜索已安装插件"
+                value={query}
+                onChange={(query) => changePluginView({ query })}
+              />
+              <Select
+                value={statusFilter}
+                onValueChange={(value) =>
+                  value &&
+                  changePluginView({ statusFilter: value as StatusFilter })
+                }
+              >
+                <SelectTrigger aria-label="按插件状态筛选" className="w-36">
+                  <SelectValue>{filters.get(statusFilter)}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {[...filters].map(([id, label]) => (
+                    <SelectItem key={id} value={id}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {(readError || lifecycleError) && (
               <Alert>
-                <AlertTitle>操作未完成</AlertTitle>
-                <AlertDescription>{error}</AlertDescription>
+                <AlertTitle>插件状态尚未确认</AlertTitle>
+                <AlertDescription className="grid gap-3">
+                  <span>
+                    {visiblePluginMessage(
+                      readError || lifecycleError,
+                      development
+                    )}
+                  </span>
+                  <div>
+                    <Button variant="outline" size="sm" onClick={refresh}>
+                      重新读取
+                    </Button>
+                  </div>
+                </AlertDescription>
               </Alert>
             )}
-            <PluginDetail
-              key={selected.id}
-              targetPage={
-                selected.id === targetPage?.pluginId ? targetPage : undefined
-              }
-              plugin={selected}
-              busy={busy}
-              draft={drafts[selected.id]}
-              task={tasks[selected.id]}
-              onBack={() => setSelectedId("")}
-              onDraft={(draft) =>
-                setDrafts((previous) => ({ ...previous, [selected.id]: draft }))
-              }
-              onConfigure={configure}
-              onPackage={runPackage}
-              onCancelTask={cancelTask}
-              onRemoveRequest={setRemoveTarget}
-              onAttachBuild={
-                service.builds &&
-                (() => setBuildDialog({ mode: "develop", target: selected }))
-              }
-              onChangeBuild={
-                service.builds &&
-                ((action) =>
-                  void run(() =>
-                    service.builds!.change(pluginBuildInput(selected, action))
-                  ))
-              }
-              webError={(() => {
-                const entry = registry.entries.find(
-                  (item) => item.descriptor.id === selected.id
-                )
-                return entry?.error || entry?.runtimeError
-              })()}
-              renderPage={(plugin, pageId) =>
-                renderPage(
-                  plugin,
-                  pageId,
-                  (id) => setSelectedId(id),
-                  plugin.id === targetPage?.pluginId &&
-                    pageId === targetPage.pageId
-                    ? targetPage.navigationTarget
-                    : undefined
-                )
-              }
-            />
-          </div>
-        ) : visible.length > 0 ? (
-          <nav
-            className="plugin-catalog flex flex-col gap-5"
-            aria-label="插件列表"
-          >
-            {(() => {
-              const workspacePlugins = visible.filter(
-                (item) => !SYSTEM_PLUGIN_IDS.has(item.id)
-              )
-              const systemPlugins = visible.filter((item) =>
-                SYSTEM_PLUGIN_IDS.has(item.id)
-              )
-              const showMarketplacePrompt =
-                service.builds &&
-                statusFilter === "all" &&
-                !query.trim() &&
-                workspacePlugins.length === 0
-              const groups = [
-                { title: "工作台与扩展", items: workspacePlugins },
-                { title: "系统能力与诊断", items: systemPlugins },
-              ].filter((group) => group.items.length > 0)
-              const showGroupHeaders =
-                groups.length > 1 || showMarketplacePrompt
-              return (
-                <>
-                  {showMarketplacePrompt && (
-                    <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-border bg-card/60 px-4 py-4">
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium text-foreground">
-                          尚未安装扩展插件
-                        </p>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          可从官方插件市场按需安装笔记、Skill、文件工作台等扩展。
-                        </p>
-                      </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => setPublishedOpen(true)}
-                      >
-                        <Store data-icon="inline-start" className="size-3.5" />
-                        浏览插件市场
-                      </Button>
-                    </section>
+            {!ready && !readError && !plugins.length ? (
+              <div
+                className="divide-y rounded-xl border bg-card"
+                aria-label="正在读取插件"
+              >
+                {[0, 1, 2].map((id) => (
+                  <div key={id} className="flex items-center gap-3 px-4 py-3">
+                    <Skeleton className="size-9 shrink-0 rounded-lg" />
+                    <div className="grid flex-1 gap-1.5">
+                      <Skeleton className="h-4 w-32" />
+                      <Skeleton className="h-3.5 w-60 max-w-full" />
+                    </div>
+                    <Skeleton className="h-7 w-16 shrink-0 rounded-md" />
+                  </div>
+                ))}
+              </div>
+            ) : visible.length ? (
+              <section
+                aria-label="插件列表"
+                className="divide-y rounded-xl border bg-card"
+              >
+                {visible.map((plugin) => (
+                  <PluginInstalledRow
+                    key={plugin.id}
+                    plugin={plugin}
+                    pending={pendingByPluginId[plugin.id]}
+                    task={tasks[plugin.id]}
+                    updateAvailable={hasUpdate(plugin)}
+                    developerMode={development}
+                    onOpen={() => openPlugin(plugin)}
+                    onConfig={() => showConfig(plugin.id)}
+                    onToggle={(enabled) => toggle(plugin, enabled)}
+                  />
+                ))}
+              </section>
+            ) : (
+              !readError && (
+                <Empty className="rounded-xl border border-dashed py-12">
+                  <EmptyHeader>
+                    <EmptyTitle>
+                      {plugins.length ? "没有匹配的插件" : "还没有插件"}
+                    </EmptyTitle>
+                    {plugins.length > 0 && (
+                      <EmptyDescription>
+                        可调整搜索词或状态筛选。
+                      </EmptyDescription>
+                    )}
+                  </EmptyHeader>
+                  {plugins.length > 0 && filtered && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        changePluginView({ query: "", statusFilter: "all" })
+                      }
+                    >
+                      清空筛选
+                    </Button>
                   )}
-                  {groups.map((group) => (
-                    <section key={group.title} className="flex flex-col gap-2">
-                      {showGroupHeaders && (
-                        <h2 className="px-1 text-xs font-medium text-muted-foreground">
-                          {group.title}
-                        </h2>
-                      )}
-                      <div
-                        role="list"
-                        className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
-                      >
-                        {group.items.map((plugin) => {
-                          const Icon = pluginIconFor(plugin.id)
-                          const status = pluginNormalizedStatus(
-                            plugin,
-                            tasks[plugin.id]
-                          )
-                          const hasIssue = status.tone === "destructive"
-                          const showInlineStatus =
-                            status.tone !== "active" && status.tone !== "muted"
-                          return (
-                            <div
-                              key={plugin.id}
-                              role="listitem"
-                              className="group flex items-center gap-3 px-4 py-3 transition-colors hover:bg-accent/35"
-                            >
-                              <ButtonPrimitive
-                                type="button"
-                                className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                onClick={() => setSelectedId(plugin.id)}
-                              >
-                                <span
-                                  className={
-                                    hasIssue
-                                      ? "flex size-8 shrink-0 items-center justify-center rounded-lg border border-destructive/30 bg-destructive/5 text-destructive"
-                                      : "flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/40 text-muted-foreground transition-colors group-hover:text-foreground"
-                                  }
-                                  aria-hidden="true"
-                                >
-                                  <Icon className="size-4" />
-                                </span>
-                                <span className="min-w-0 flex-1">
-                                  <span className="flex items-center gap-2">
-                                    <span className="truncate text-sm font-medium text-foreground">
-                                      {plugin.name}
-                                    </span>
-                                    {showInlineStatus && (
-                                      <span
-                                        className={
-                                          hasIssue
-                                            ? "inline-flex shrink-0 items-center gap-1.5 text-xs text-destructive"
-                                            : "inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
-                                        }
-                                      >
-                                        <span
-                                          className="plugin-status-dot"
-                                          data-tone={status.tone}
-                                          aria-hidden="true"
-                                        />
-                                        {status.label}
-                                      </span>
-                                    )}
-                                    {plugin.development && (
-                                      <Badge
-                                        variant="secondary"
-                                        className="h-5 px-1.5 text-xs font-normal"
-                                      >
-                                        开发
-                                      </Badge>
-                                    )}
-                                    {draftChanged(drafts[plugin.id]) && (
-                                      <Badge
-                                        variant="outline"
-                                        className="h-5 px-1.5 text-xs font-normal"
-                                      >
-                                        未保存
-                                      </Badge>
-                                    )}
-                                    {plugin.integrityChanged && !hasIssue && (
-                                      <Badge
-                                        variant="outline"
-                                        className="h-5 px-1.5 text-xs font-normal text-amber-600"
-                                      >
-                                        来源变更
-                                      </Badge>
-                                    )}
-                                  </span>
-                                  {plugin.description && (
-                                    <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                                      {plugin.description}
-                                    </span>
-                                  )}
-                                </span>
-                              </ButtonPrimitive>
-                              <div className="flex shrink-0 items-center gap-2.5">
-                                <Switch
-                                  aria-label={`启用${plugin.name}`}
-                                  checked={plugin.enabled}
-                                  disabled={
-                                    busy ||
-                                    taskLabel(tasks[plugin.id]) !== "" ||
-                                    (!plugin.enabled &&
-                                      (!plugin.installed ||
-                                        !configurationReadable(plugin)))
-                                  }
-                                  onCheckedChange={(enabled) =>
-                                    configure(
-                                      plugin,
-                                      enabled,
-                                      plugin.configuration
-                                    )
-                                  }
-                                />
-                                <ChevronRight
-                                  className="size-4 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 group-hover:text-muted-foreground"
-                                  aria-hidden="true"
-                                />
-                              </div>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    </section>
-                  ))}
-                </>
+                  {local && !plugins.length && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => changePluginView({ tab: "market" })}
+                    >
+                      浏览插件市场
+                    </Button>
+                  )}
+                </Empty>
               )
-            })()}
-          </nav>
-        ) : (
-          <Empty>
-            <EmptyHeader>
-              <EmptyTitle>
-                {loading
-                  ? "正在读取插件…"
-                  : readError
-                    ? "暂时无法读取插件"
-                    : plugins.length
-                      ? "没有匹配的插件"
-                      : "还没有插件"}
-              </EmptyTitle>
-              {!loading && !readError && (
-                <EmptyDescription>
-                  {plugins.length
-                    ? "可调整搜索词或状态筛选。"
-                    : "导入插件后可在这里管理。"}
-                </EmptyDescription>
-              )}
-            </EmptyHeader>
-          </Empty>
-        )}
-        <Dialog
-          open={!!removeTarget}
-          onOpenChange={(open) => {
-            if (!open) setRemoveTarget(null)
-          }}
-        >
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>
-                {removeTarget?.removableBuild ? "卸载" : "移除"}
-                {removeTarget?.name}
-              </DialogTitle>
-              <DialogDescription>
-                {removeTarget?.removableBuild
-                  ? "将停用插件、解除开发关联并移除已安装构建。保留配置、业务数据和开发源码；随应用提供的版本仍可使用。"
-                  : removeTarget?.sourceKind === "local"
-                    ? "本地来源仅解除引用，源目录文件不受影响。"
-                    : "将卸载已安装的插件包并解除引用，此操作不可撤销。"}
-              </DialogDescription>
-            </DialogHeader>
-            {error && <p role="alert">{error}</p>}
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button
-                variant="ghost"
-                disabled={busy}
-                onClick={() => setRemoveTarget(null)}
-              >
-                取消
-              </Button>
-              <Button
-                variant="destructive"
-                disabled={busy || !removeTarget}
-                onClick={() => {
-                  const target = removeTarget
-                  setRemoveTarget(null)
-                  if (!target) return
-                  if (target.removableBuild && service.builds) {
-                    const builds = service.builds
-                    void run(() =>
-                      builds.change(pluginBuildInput(target, "uninstall"))
-                    )
-                  } else void run(() => service.package(target.id, "remove"))
-                }}
-              >
-                {removeTarget?.removableBuild ? "卸载" : "移除"}
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
-        {publishedOpen && (
-          <PublishedPluginDialog
-            onClose={() => setPublishedOpen(false)}
-            onApplied={pluginsChanged}
+            )}
+          </TabsContent>
+          {local && (
+            <TabsContent value="market">
+              {currentTab === "market" && <PluginMarket />}
+            </TabsContent>
+          )}
+          {development && (
+            <TabsContent value="developer">
+              <PluginDeveloper plugins={plugins} />
+            </TabsContent>
+          )}
+        </Tabs>
+        {active && local && importOpen && (
+          <ImportPluginDialog
+            developerMode={development}
+            onClose={() => setImportOpen(false)}
           />
         )}
-        {service.builds && (
-          <PluginWorkbenchLinkDialog
-            open={workbenchLinkOpen}
-            onOpenChange={setWorkbenchLinkOpen}
-            dataRoot={workbenchDependency.status?.dataRoot}
+        {active && removeTarget && (
+          <RemovePluginDialog
+            key={removeTarget.id}
+            plugin={removeTarget}
+            developerMode={development}
+            onClose={() => setRemoveTarget(undefined)}
           />
         )}
-        {buildDialog && service.builds && (
-          <PluginBuildDialog
-            {...buildDialog}
-            plugins={plugins}
-            service={service.builds}
-            onClose={() => setBuildDialog(undefined)}
-            onApplied={(plugin) => {
-              setBuildDialog(undefined)
-              setSelectedId(plugin.id)
-              pluginsChanged()
-            }}
-          />
-        )}
+        {guard}
       </div>
     </div>
   )

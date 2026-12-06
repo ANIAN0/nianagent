@@ -336,17 +336,7 @@ export async function activate(host) {
           "list",
         ].includes(packet.operation) ||
         (packet.operation === "pluginCall" &&
-          packet.input?.id === "file-workbench" &&
-          [
-            "info",
-            "text",
-            "bytes",
-            "tree",
-            "state",
-            "git",
-            "gitDiff",
-            "view",
-          ].includes(packet.input?.operation))
+          host.cancelPluginCallOnDisconnect?.(packet.input))
       controllers.set(packet.id, controller)
       try {
         if (!safeOperations.has(packet.operation))
@@ -729,6 +719,7 @@ export function createRemoteAccessService(dataDir, ports) {
         ...storage,
         scope: scopeOwner.scope,
         accepting: () => !closed && !paused,
+        cancelPluginCallOnDisconnect: ports.cancelPluginCallOnDisconnect,
         dispatch: ports.dispatch,
         dataRoot: () => dataDir,
         materials: ports.materials,

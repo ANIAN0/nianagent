@@ -3,6 +3,7 @@ export const transportRecoveryByOperation = {
   pluginRuntimeSnapshot: "reload",
   pluginResource: "reload",
   pluginList: "reload",
+  pluginOpenWorkbenchPage: "retry",
   pluginConfigure: "check",
   pluginCall: "none",
   pluginPublishedSources: "check",
@@ -17,6 +18,7 @@ export const transportRecoveryByOperation = {
   pluginCliStatus: "reload",
   pluginOpenStatic: "reload",
   pluginWorkbenchRecovery: "check",
+  pluginWorkbenchService: "check",
   pluginWorkbenchDependency: "reload",
   pluginWorkbenchDevelopment: "check",
   pluginImport: "check",
@@ -88,8 +90,6 @@ export const transportRecoveryByOperation = {
   mcpSave: "check",
   mcpRemove: "check",
   mcpTest: "reload",
-  extensionList: "reload",
-  extensionConfigure: "check",
   writeReceiptRead: "reload",
   conversationPermissionRead: "reload",
   conversationPermissionSet: "check",
@@ -126,7 +126,6 @@ export const transportRecoveryByOperation = {
   remoteAccessUploadDiscard: "check",
 } as const
 export const receiptOperationNames = [
-  "extensionConfigure",
   "mcpSave",
   "mcpRemove",
   "save",
@@ -398,6 +397,22 @@ export type RemoteAccessDeviceList = {
     online: boolean
   }[]
 }
+export type PluginDelivery = {
+  /** 所属真实工具调用位置，跟随会话分支恢复 */
+  originId?: string
+  /** 交付所属插件；卸载后仍保留身份 */
+  pluginId?: string
+  /** 交付插件名称 */
+  source?: string
+  /** 保存的可读交付摘要 */
+  summary?: string
+  /** 声明中的稳定结果种类；按kind/version选择展示，不按工具或插件名称分支 */
+  kind: string
+  /** 结果协议版本；不支持的版本仍呈现原始文本 */
+  version: number
+  /** 插件显式提交的JSON展示数据，最多64KiB；不含宿主对象或函数 */
+  payload: string
+}
 export type RuntimeProcessSummary = {
   /** 受信清单声明的稳定标识 */
   id: string
@@ -530,6 +545,16 @@ export type PluginContribution = {
   version: number
   /**  */
   remote: boolean
+  /** 页面宿主 */
+  host?: "workbench" | "app"
+  /** 共享工作台的本机路径 */
+  path?: string
+  /**  */
+  default?: boolean
+  /**  */
+  deepLinkAliases?: string[]
+  /** 图标 */
+  icon?: string
 }
 export type PluginDescriptor = {
   /** 受信清单声明的稳定标识 */
@@ -542,10 +567,56 @@ export type PluginDescriptor = {
   description: string
   /** 代码版本 */
   version: string
+  /**  */
+  schemaVersion?: 2
+  /**  */
+  ui?: {
+    /** 简介 */
+    summary: string
+    /** 清单图标 */
+    icon?: string
+    /** 分类 */
+    category?: string
+    /** 仓库链接 */
+    repository?: string
+  }
+  /**  */
+  capabilities?: {
+    /**  */
+    backend?: string[]
+    /**  */
+    web?: string[]
+    /**  */
+    interPluginCall?: string[]
+  }
+  /**  */
+  compatibility?: {
+    /** Web SDK 版本范围 */
+    webSdk: string
+    /** 后台版本范围 */
+    backend?: string
+  }
+  /**  */
+  dependencies?: string[]
+  /** 不兼容原因 */
+  incompatibleReason?: string
+  /**  */
+  capabilityDenied?: string[]
+  /**  */
+  buildIssue?: {
+    /** 构建诊断代码 */
+    code: string
+    /** 摘要 */
+    summary: string
+    /** 恢复方式 */
+    recovery: string
+    /** 详情 */
+    details?: string
+  }
   /** 真实来源路径或包来源 */
   source: string
   /** 来源类型 */
-  sourceKind: "bundled" | "local" | "npm" | "git" | "legacy"
+  sourceKind: "local" | "npm" | "git"
   /**  */
   installed: boolean
   /**  */
@@ -558,6 +629,8 @@ export type PluginDescriptor = {
   webGeneration?: number
   /** 依赖共享工作台的模块 */
   workbenchModule?: string
+  /**  */
+  workbenchService?: boolean
   /** 当前选择的本地开发目录 */
   development?: string
   /** 可切回的本地开发目录 */
@@ -585,7 +658,13 @@ export type PluginDescriptor = {
   /** 实际数据目录 */
   dataDirectory?: string
   /** 应用激活状态 */
-  state: "disabled" | "loading" | "active" | "stopping" | "failed"
+  state:
+    | "disabled"
+    | "loading"
+    | "active"
+    | "stopping"
+    | "failed"
+    | "incompatible"
   /** 插件业务连接状态 */
   businessState: string
   /** 受控失败及恢复原因 */
@@ -693,65 +772,11 @@ export type PluginResponse = {
   /**  */
   generation: number
 }
-export type ExtensionPresentation = {
-  /** 所属真实工具调用位置，跟随会话分支恢复 */
-  originId?: string
-  /** 交付所属插件；卸载后仍保留身份 */
-  pluginId?: string
-  /** 交付插件名称 */
-  source?: string
-  /** 保存的可读交付摘要 */
-  summary?: string
-  /** 声明中的稳定结果种类；按kind/version选择展示，不按工具或插件名称分支 */
-  kind: string
-  /** 结果协议版本；不支持的版本仍呈现原始文本 */
-  version: number
-  /** 插件显式提交的JSON展示数据，最多64KiB；不含宿主对象或函数 */
-  payload: string
-}
-export type ExtensionResultKind = {
-  /** 稳定展示种类 */
-  kind: string
-  /**  */
-  version: number
-  /** 权威结果JSON Schema，来自模块声明 */
-  schema: string
-}
-export type ExtensionDescriptor = {
-  /** 稳定模块身份，与名称/安装目录显示文字无关 */
-  id: string
-  /** 模块名称 */
-  name: string
-  /** 能力及适用场景 */
-  description: string
-  /** Moon公开扩展契约版本 */
-  apiVersion: 1
-  /** 模块代码版本 */
-  version: string
-  /** 配置CAS版本；未保存时为0 */
-  revision: number
-  /** 下一次空闲加载启停，当前已接受运行保持快照 */
-  enabled: boolean
-  /** 已保存JSON配置；默认配置同样经过声明schema核对 */
-  configuration: string
-  /** 模块权威JSON Schema，title/description/default用于设置字段展示 */
-  configurationSchema: string
-  /**  */
-  tools: SessionTool[]
-  /**  */
-  resultKinds: ExtensionResultKind[]
-  /** 声明能否加载；不会把测试成功当持续连接 */
-  state: "ready" | "failed"
-  /**  */
-  issue?: OperationIssue
-  /** 持有此模块工具快照的正式会话数，资源按首次执行创建；不含只读目录 */
-  activeSessions: number
-}
 export type WriteReceipt = {
   /** 客户端冻结的原写入身份；同标识不重复执行，结果未知只读原回执 */
   operationRequestId: string
   /** 原操作名 */
-  operation: "save" | "remove" | "mcpSave" | "mcpRemove" | "extensionConfigure"
+  operation: "save" | "remove" | "mcpSave" | "mcpRemove"
   /** 原目标稳定标识；缺少回执时为空，不能猜测已提交 */
   targetId: string
   /** committed 与业务数据同原子文件提交；rejected 未提交；unknown 不得盲重试 */
@@ -1028,7 +1053,7 @@ export type ConversationRequestReceipt = {
   sessionId: string
   /** 稳定的业务会话/请求标识 */
   clientRequestId: string
-  /** 仅原请求的结论；accepted由正式Pi输入或已存队列证明，handled由明确保存的扩展处理回执证明；started缺权威证据始终unknown，不重发 */
+  /** 仅原请求的结论；accepted由正式Pi输入或已存队列证明，handled由明确保存的插件处理回执证明；started缺权威证据始终unknown，不重发 */
   state: "accepted" | "handled" | "rejected" | "unknown"
   /**  */
   issue?: OperationIssue
@@ -1108,7 +1133,7 @@ export type ConversationChatTool = {
   /**  */
   artifact?: ConversationFileArtifact
   /**  */
-  presentation?: ExtensionPresentation
+  presentation?: PluginDelivery
 }
 export type ConversationRuntime = {
   /** 本次回复的实时执行阶段；只在 running 返回，不代表任务验收结果 */
@@ -1238,9 +1263,9 @@ export type ConversationSnapshot = {
   epoch: string
   /** 最后提交启动的客户端请求标识；不是接受证明，未启动会话为空 */
   clientRequestId: string
-  /** 仅在 Pi 持久化方法成功返回后确认本次用户消息（或继续指令）已接受；消息事件本身不代表保存成功。false不推断拒绝，须核对原回执；handled表示扩展领取输入，仍不伪造user保存。相同标识不重复执行。 */
+  /** 仅在 Pi 持久化方法成功返回后确认本次用户消息（或继续指令）已接受；消息事件本身不代表保存成功。false不推断拒绝，须核对原回执；handled表示插件领取输入，仍不伪造user保存。相同标识不重复执行。 */
   inputAccepted: boolean
-  /** handled表示Pi公开入口确认扩展已处理本次输入；没有本次user接受证据，不能声称执行成功或重复提交 */
+  /** handled表示Pi公开入口确认插件已处理本次输入；没有本次user接受证据，不能声称执行成功或重复提交 */
   inputDisposition?: "handled"
   /** 本次或最后一次运行标识 */
   runId: string
@@ -1289,7 +1314,7 @@ export type ConversationSnapshot = {
   extensionNotifications?: {
     /** 稳定的业务会话/请求标识 */
     id: string
-    /** 扩展提示 */
+    /** 插件交互提示 */
     message: string
     /** 提示等级 */
     severity: "info" | "warning" | "error"
@@ -1370,9 +1395,9 @@ export type ConversationMetadata = {
   epoch: string
   /** 最后提交启动的客户端请求标识；不是接受证明，未启动会话为空 */
   clientRequestId: string
-  /** 仅在 Pi 持久化方法成功返回后确认本次用户消息（或继续指令）已接受；消息事件本身不代表保存成功。false不推断拒绝，须核对原回执；handled表示扩展领取输入，仍不伪造user保存。相同标识不重复执行。 */
+  /** 仅在 Pi 持久化方法成功返回后确认本次用户消息（或继续指令）已接受；消息事件本身不代表保存成功。false不推断拒绝，须核对原回执；handled表示插件领取输入，仍不伪造user保存。相同标识不重复执行。 */
   inputAccepted: boolean
-  /** handled表示Pi公开入口确认扩展已处理本次输入；没有本次user接受证据，不能声称执行成功或重复提交 */
+  /** handled表示Pi公开入口确认插件已处理本次输入；没有本次user接受证据，不能声称执行成功或重复提交 */
   inputDisposition?: "handled"
   /** 本次或最后一次运行标识 */
   runId: string
@@ -1419,7 +1444,7 @@ export type ConversationMetadata = {
   extensionNotifications?: {
     /** 稳定的业务会话/请求标识 */
     id: string
-    /** 扩展提示 */
+    /** 插件交互提示 */
     message: string
     /** 提示等级 */
     severity: "info" | "warning" | "error"
@@ -1529,7 +1554,7 @@ export type ConversationApprovalDetails = {
 export type ConversationApproval = {
   /** 稳定标识 */
   id: string
-  /** 所属运行，扩展空闲命令为空 */
+  /** 所属运行，插件空闲命令为空 */
   runId: string
   /** 请求类型 */
   kind: "tool" | "confirm" | "select" | "input"
@@ -2198,6 +2223,12 @@ export type RpcRequests = {
     webGeneration?: number
   }
   pluginList: Record<string, never>
+  pluginOpenWorkbenchPage: {
+    /** 受信清单声明的稳定标识 */
+    pluginId: string
+    /** 受信清单声明的稳定标识 */
+    pageId: string
+  }
   pluginConfigure: {
     /** 受信清单声明的稳定标识 */
     id: string
@@ -2313,6 +2344,14 @@ export type RpcRequests = {
     /** 受信清单声明的稳定标识 */
     transactionId?: string
   }
+  pluginWorkbenchService: {
+    /** 共享工作台服务操作 */
+    action: "status" | "reload" | "save"
+    /**  */
+    port?: number
+    /**  */
+    revision?: number
+  }
   pluginWorkbenchDependency: Record<string, never>
   pluginWorkbenchDevelopment: {
     /** 连接或断开开发者自启的 Next 服务 */
@@ -2343,27 +2382,9 @@ export type RpcRequests = {
     id: string
   }
   pluginRecover: Record<string, never>
-  extensionList: Record<string, never>
-  extensionConfigure: {
-    /** 已发现模块稳定ID */
-    id: string
-    /**  */
-    revision: number
-    /**  */
-    enabled: boolean
-    /** JSON对象，按模块configurationSchema验证 */
-    configuration: string
-    /** 客户端冻结的原写入身份；同标识不重复执行，结果未知只读原回执 */
-    operationRequestId?: string
-  }
   writeReceiptRead: {
     /** 原操作名 */
-    operation:
-      | "save"
-      | "remove"
-      | "mcpSave"
-      | "mcpRemove"
-      | "extensionConfigure"
+    operation: "save" | "remove" | "mcpSave" | "mcpRemove"
     /** 客户端冻结的原写入身份；同标识不重复执行，结果未知只读原回执 */
     operationRequestId: string
   }
@@ -2995,7 +3016,16 @@ export type RpcResults = {
   telemetryReportPerf: FrontendPerfReportResult
   pluginRuntimeSnapshot: PluginRuntimeSnapshot
   pluginResource: PluginResource
-  pluginList: PluginDescriptor[]
+  pluginList: {
+    /**  */
+    plugins: PluginDescriptor[]
+    /**  */
+    configCorrupted: boolean
+  }
+  pluginOpenWorkbenchPage: {
+    /** 工作台本机页面的一次性链接 */
+    url: string
+  }
   pluginConfigure: PluginDescriptor
   pluginCall: PluginResponse
   pluginPublishedSources: string[]
@@ -3012,6 +3042,12 @@ export type RpcResults = {
       description: string
       /** 候选版本 */
       version: string
+      /** 发布清单分类 */
+      category?: string
+      /** 发布清单图标 */
+      icon?: string
+      /** 发布清单仓库链接 */
+      repository?: string
       /**  */
       dependencies: string[]
       /** 已装制品 */
@@ -3047,6 +3083,22 @@ export type RpcResults = {
   pluginCliStatus: PluginCliReceipt
   pluginOpenStatic: PluginStaticLocation
   pluginWorkbenchRecovery: WorkbenchRecoveryState
+  pluginWorkbenchService: {
+    /**  */
+    running?: boolean
+    /**  */
+    port?: number
+    /**  */
+    revision?: number
+    /** 运行诊断 */
+    issue?: string
+    /** 日志诊断 */
+    logIssue?: string
+    /** 工作台链接 */
+    url?: string
+    /**  */
+    version?: number
+  }
   pluginWorkbenchDependency: WorkbenchDependency
   pluginWorkbenchDevelopment: RuntimeSharedServiceSummary[]
   pluginImport: PluginDescriptor
@@ -3054,8 +3106,6 @@ export type RpcResults = {
   pluginPackageStatus: PluginPackageTask
   pluginPackageCancel: PluginPackageTask
   pluginRecover: PluginDescriptor[]
-  extensionList: ExtensionDescriptor[]
-  extensionConfigure: ExtensionDescriptor
   writeReceiptRead: WriteReceipt
   conversationQueueItemRead: ConversationQueueItemReceipt | null
   conversationQueueEdit: ConversationSnapshot

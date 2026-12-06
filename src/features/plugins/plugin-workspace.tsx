@@ -12,18 +12,19 @@ import {
 } from "react"
 import type {
   ConversationSnapshot,
-  ExtensionPresentation,
+  PluginDelivery,
   MaterialReference,
+  PluginDescriptor,
   RpcRequests,
 } from "@/contracts/rpc.generated"
 import type { PluginContext, PluginWebModule } from "./plugin-api"
+import { pluginWebGeneration, type PluginWebEntry } from "./plugin-web"
 import {
-  refreshPluginRegistry,
-  usePluginRegistry,
+  refreshPlugins,
   reportPluginLifecycleFailure,
   reportPluginRenderFailure,
-  pluginWebGeneration,
-} from "./plugin-web"
+  usePluginStore,
+} from "./plugin-store"
 import { callPlugin, subscribePluginEvent } from "./plugin-service"
 import { isRemoteWeb } from "@/lib/rpc/remote-transport"
 import { rpcCall } from "@/lib/rpc/client"
@@ -45,7 +46,17 @@ import {
 } from "./plugin-sidebar-state"
 import "./plugins.css"
 
-export type PluginSessionRegistry = ReturnType<typeof usePluginRegistry>
+export type PluginSessionRegistry = {
+  entries: PluginWebEntry[]
+  error: string
+  ready?: boolean
+}
+type SessionContextFactory = (
+  id: string,
+  signal: AbortSignal,
+  tabId?: string,
+  resource?: string
+) => PluginContext
 type SessionProps = {
   sessionId: string
   cwd: string
@@ -56,7 +67,8 @@ type SessionProps = {
   children: ReactNode
 }
 const SessionContext = createContext<null | {
-  context: (id: string, tabId?: string, resource?: string) => PluginContext
+  context: SessionContextFactory
+  signals: ReadonlyMap<string, AbortSignal>
   modules: PluginSessionRegistry["entries"]
 }>(null)
 export function usePluginSession() {
@@ -65,11 +77,10 @@ export function usePluginSession() {
 
 // Subscription owns the controller, including StrictMode's release/reconnect.
 // Rendering only reads its snapshot and never revives an already aborted signal.
-function createPluginLifetime(identity: unknown) {
+function createPluginLifetime() {
   let controller: AbortController | undefined
   const listeners = new Set<() => void>()
   return {
-    identity,
     getSnapshot: () => controller?.signal ?? null,
     subscribe: (listener: () => void) => {
       listeners.add(listener)
@@ -87,8 +98,8 @@ function createPluginLifetime(identity: unknown) {
     },
   }
 }
-function usePluginLifetime(identity: unknown) {
-  const owner = useMemo(() => createPluginLifetime(identity), [identity])
+function usePluginLifetime() {
+  const [owner] = useState(createPluginLifetime)
   return useSyncExternalStore(owner.subscribe, owner.getSnapshot, () => null)
 }
 const inactiveSignal = AbortSignal.abort()
@@ -136,6 +147,7 @@ function PluginTabUnavailable({
 
 function PluginSessionTab({
   getContext,
+  pluginSignal,
   pluginId,
   tabId,
   resource,
@@ -143,11 +155,8 @@ function PluginSessionTab({
   payload,
   visible,
 }: {
-  getContext: (
-    pluginId: string,
-    tabId?: string,
-    resource?: string
-  ) => PluginContext
+  getContext: SessionContextFactory
+  pluginSignal: AbortSignal
   pluginId: string
   tabId: string
   resource?: string
@@ -155,55 +164,118 @@ function PluginSessionTab({
   payload: unknown
   visible: boolean
 }) {
-  const lifetime = usePluginLifetime(null)
-  const context = useMemo(
-    () => getContext(pluginId, tabId, resource),
-    [getContext, pluginId, tabId, resource]
-  )
+  const lifetime = usePluginLifetime()
   const signal = useMemo(
-    () => AbortSignal.any([context.signal, lifetime ?? inactiveSignal]),
-    [context.signal, lifetime]
+    () => AbortSignal.any([pluginSignal, lifetime ?? inactiveSignal]),
+    [pluginSignal, lifetime]
   )
-  const scoped = useMemo<PluginContext>(
-    () => ({
-      ...context,
-      signal,
-      openTab: (id, value) => {
-        if (!signal.aborted) context.openTab(id, value)
-      },
-      closeTab: (id, resource) => {
-        if (!signal.aborted) context.closeTab(id, resource)
-      },
-      reference: (value) => {
-        if (!signal.aborted) context.reference(value)
-      },
-      call: (operation, input, requestedSignal) =>
-        context.call(
-          operation,
-          input,
-          requestedSignal ? AbortSignal.any([signal, requestedSignal]) : signal
-        ),
-      onEvent: (event, listener) => {
-        if (signal.aborted) return () => {}
-        const off = subscribePluginEvent(context.pluginId, event, listener)
-        signal.addEventListener("abort", off, { once: true })
-        return () => {
-          signal.removeEventListener("abort", off)
-          off()
-        }
-      },
-    }),
-    [context, signal]
+  const context = useMemo(
+    () => getContext(pluginId, signal, tabId, resource),
+    [getContext, pluginId, signal, tabId, resource]
   )
-  if (!lifetime) return null
+  if (!lifetime || signal.aborted) return null
   return (
-    <Content {...scoped} active={context.active && visible} payload={payload} />
+    <Content
+      {...context}
+      active={context.active && visible}
+      payload={payload}
+    />
   )
+}
+
+type SessionConnection = {
+  generation: number
+  webGeneration: number
+  module?: PluginWebModule
+  controller: AbortController
+  dispose?: () => void
+}
+
+function createSessionConnections() {
+  const connections = new Map<string, SessionConnection>()
+  const listeners = new Set<() => void>()
+  let signals: ReadonlyMap<string, AbortSignal> = new Map()
+  const release = (id: string, connection: SessionConnection) => {
+    connections.delete(id)
+    connection.controller.abort()
+    try {
+      connection.dispose?.()
+    } catch {
+      reportPluginLifecycleFailure(id, "释放")
+    }
+  }
+  const publish = () => {
+    signals = new Map(
+      Array.from(connections, ([id, connection]) => [
+        id,
+        connection.controller.signal,
+      ])
+    )
+    listeners.forEach((listener) => listener())
+  }
+  return {
+    getSnapshot: () => signals,
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    reconcile(entries: PluginWebEntry[], context: SessionContextFactory) {
+      const wanted = new Map(
+        entries
+          .filter(({ descriptor }) => descriptor.state === "active")
+          .map((entry) => [entry.descriptor.id, entry])
+      )
+      let changed = false
+      for (const [id, connection] of connections) {
+        const entry = wanted.get(id)
+        if (
+          entry &&
+          entry.descriptor.generation === connection.generation &&
+          pluginWebGeneration(entry.descriptor) === connection.webGeneration &&
+          entry.module === connection.module
+        )
+          continue
+        release(id, connection)
+        changed = true
+      }
+      for (const [id, { descriptor, module }] of wanted) {
+        if (connections.has(id)) continue
+        const controller = new AbortController()
+        const connection: SessionConnection = {
+          controller,
+          generation: descriptor.generation,
+          webGeneration: pluginWebGeneration(descriptor),
+          module,
+        }
+        connections.set(id, connection)
+        changed = true
+        try {
+          connection.dispose =
+            module?.connectSession?.(context(id, controller.signal)) ||
+            undefined
+        } catch {
+          reportPluginLifecycleFailure(id, "连接")
+        }
+      }
+      if (changed) publish()
+    },
+    dispose() {
+      if (!connections.size) return
+      for (const [id, connection] of [...connections].reverse())
+        release(id, connection)
+      publish()
+    },
+  }
 }
 
 /** Only the host owns the conversation container; plugins provide tab bodies. */
 export function PluginSessionHost(props: SessionProps) {
-  const registry = usePluginRegistry()
+  const entries = usePluginStore((state) => state.entries)
+  const ready = usePluginStore((state) => state.ready)
+  const error = usePluginStore(
+    (state) => state.lifecycleError || state.readError
+  )
+  const registry = { entries, ready, error }
   return (
     <PluginSessionWorkspace
       key={props.sessionId}
@@ -224,7 +296,7 @@ export function PluginSessionWorkspace({
   children,
   registry,
   call = callPlugin,
-  reload = refreshPluginRegistry,
+  reload = refreshPlugins,
   reply = (request) => rpcCall("conversationApprovalReply", request),
 }: SessionProps & {
   registry: PluginSessionRegistry
@@ -250,23 +322,21 @@ export function PluginSessionWorkspace({
   const current = useRef(layout)
   const material = useRef(onMaterial)
   const snapshotRef = useRef(snapshot)
+  const registryRef = useRef(registry.entries)
   useLayoutEffect(() => {
     current.current = layout
     material.current = onMaterial
     snapshotRef.current = snapshot
-  }, [layout, onMaterial, snapshot])
-  const identity = useMemo(
-    () => ({ sessionId, active, entries: registry.entries }),
-    [sessionId, active, registry.entries]
+    registryRef.current = registry.entries
+  }, [layout, onMaterial, snapshot, registry.entries])
+  const [connections] = useState(createSessionConnections)
+  const signals = useSyncExternalStore(
+    connections.subscribe,
+    connections.getSnapshot
   )
-  const lifetime = usePluginLifetime(identity)
   const update = useCallback(
-    (fn: (previous: PluginSidebarLayout) => PluginSidebarLayout) => {
-      setLayout((previous) => {
-        const next = fn(previous)
-        return next
-      })
-    },
+    (fn: (previous: PluginSidebarLayout) => PluginSidebarLayout) =>
+      setLayout(fn),
     []
   )
   useEffect(() => {
@@ -288,176 +358,128 @@ export function PluginSessionWorkspace({
       cancelled = true
     }
   }, [sessionId, layout, layoutReadError])
-  const context = useMemo(
-    () =>
-      (pluginId: string, tabId?: string, resource?: string): PluginContext => {
-        const lifetimeSignal = lifetime ?? inactiveSignal
-        const descriptor = registry.entries.find(
-          (entry) => entry.descriptor.id === pluginId
-        )?.descriptor
-        const enabled = () =>
-          active &&
-          !lifetimeSignal.aborted &&
-          registry.entries.some(
-            (entry) =>
-              entry.descriptor.id === pluginId &&
-              entry.descriptor.state === "active"
-          )
-        return {
-          pluginId,
-          sessionId,
-          cwd,
-          resource,
-          active,
-          signal: lifetimeSignal,
-          openTab: (id, payload) => {
-            const entry = registry.entries.find(
-              (item) => item.descriptor.id === pluginId
+  const context = useCallback<SessionContextFactory>(
+    (pluginId, lifetimeSignal, tabId, resource) => {
+      const currentEntry = () =>
+        registryRef.current.find((entry) => entry.descriptor.id === pluginId)
+      const enabled = () =>
+        !lifetimeSignal.aborted && currentEntry()?.descriptor.state === "active"
+      return {
+        pluginId,
+        sessionId,
+        cwd,
+        resource,
+        active,
+        signal: lifetimeSignal,
+        openTab: (id, payload) => {
+          const entry = currentEntry()
+          const hasInteraction =
+            snapshotRef.current?.approvals?.some(
+              (request) =>
+                request.kind !== "tool" &&
+                (request.pluginId || "pi") === pluginId
+            ) ||
+            snapshotRef.current?.pluginUi?.some(
+              (ui) => ui.pluginId === pluginId && ui.lines.length
             )
-            const hasInteraction =
-              snapshotRef.current?.approvals?.some(
-                (request) =>
-                  request.kind !== "tool" &&
-                  (request.pluginId || "pi") === pluginId
-              ) ||
-              snapshotRef.current?.pluginUi?.some(
-                (ui) => ui.pluginId === pluginId && ui.lines.length
-              )
-            const registered =
-              id === "pi-interaction"
-                ? hasInteraction
-                : entry?.module?.tabs?.some((tab) => tab.id === id) &&
-                  entry.descriptor.contributions.some(
-                    (item) =>
-                      item.kind === "session-tab" &&
-                      item.id === id &&
-                      (!isRemoteWeb() || item.remote)
-                  )
-            if (!enabled() || !registered) return
-            const definition = entry?.module?.tabs?.find((tab) => tab.id === id)
-            const resource = definition?.resourceKey?.(payload)
-            if (
-              definition?.resourceKey &&
-              (typeof resource !== "string" || !resource)
-            )
-              return
-            const title =
-              resource && definition?.title
-                ? definition.title(resource)
-                : entry?.descriptor.contributions.find(
-                    (item) => item.kind === "session-tab" && item.id === id
-                  )?.title
-            update((previous) =>
-              openSidebarTab(previous, {
-                pluginId,
-                id,
-                resource,
-                title: typeof title === "string" ? title : id,
-                payload,
-              })
-            )
-          },
-          closeTab: (id, requestedResource) => {
-            if (!enabled()) return
-            const selected = current.current.tabs.find(
-              (tab) =>
-                tab.pluginId === pluginId &&
-                tabKey(tab) === current.current.selected
-            )
-            const targetId = id || tabId || selected?.id
-            if (!targetId) return
-            const targetResource =
-              requestedResource ??
-              (targetId === tabId
-                ? resource
-                : targetId === selected?.id
-                  ? selected.resource
-                  : undefined)
-            const candidates = current.current.tabs.filter(
-              (tab) =>
-                tab.pluginId === pluginId &&
-                tab.id === targetId &&
-                (targetResource === undefined ||
-                  tab.resource === targetResource)
-            )
-            if (candidates.length === 1)
-              update((previous) =>
-                closeSidebarTab(previous, tabKey(candidates[0]))
-              )
-          },
-          reference: (value) => {
-            if (enabled()) material.current(value)
-          },
-          call: <T,>(operation: string, input: object, signal?: AbortSignal) =>
-            descriptor
-              ? call<T>(
-                  pluginId,
-                  operation,
-                  input,
-                  sessionId,
-                  signal
-                    ? AbortSignal.any([signal, lifetimeSignal])
-                    : lifetimeSignal,
-                  descriptor.generation,
-                  descriptor.webGeneration
+          const registered =
+            id === "pi-interaction"
+              ? hasInteraction
+              : entry?.module?.tabs?.some((tab) => tab.id === id) &&
+                entry.descriptor.contributions.some(
+                  (item) =>
+                    item.kind === "session-tab" &&
+                    item.id === id &&
+                    (!isRemoteWeb() || item.remote)
                 )
-              : Promise.reject(new Error("插件身份尚未确认，请重新加载。")),
-          onEvent: (event, listener) => {
-            if (!enabled()) return () => {}
-            const off = subscribePluginEvent(pluginId, event, listener)
-            lifetimeSignal.addEventListener("abort", off, { once: true })
-            return () => {
-              lifetimeSignal.removeEventListener("abort", off)
-              off()
-            }
-          },
-        }
-      },
-    [sessionId, cwd, active, lifetime, registry.entries, update, call]
+          if (!enabled() || !registered) return
+          const definition = entry?.module?.tabs?.find((tab) => tab.id === id)
+          const resource = definition?.resourceKey?.(payload)
+          if (
+            definition?.resourceKey &&
+            (typeof resource !== "string" || !resource)
+          )
+            return
+          const title =
+            resource && definition?.title
+              ? definition.title(resource)
+              : entry?.descriptor.contributions.find(
+                  (item) => item.kind === "session-tab" && item.id === id
+                )?.title
+          update((previous) =>
+            openSidebarTab(previous, {
+              pluginId,
+              id,
+              resource,
+              title: typeof title === "string" ? title : id,
+              payload,
+            })
+          )
+        },
+        closeTab: (id, requestedResource) => {
+          if (!enabled()) return
+          const selected = current.current.tabs.find(
+            (tab) =>
+              tab.pluginId === pluginId &&
+              tabKey(tab) === current.current.selected
+          )
+          const targetId = id || tabId || selected?.id
+          if (!targetId) return
+          const targetResource =
+            requestedResource ??
+            (targetId === tabId
+              ? resource
+              : targetId === selected?.id
+                ? selected.resource
+                : undefined)
+          const candidates = current.current.tabs.filter(
+            (tab) =>
+              tab.pluginId === pluginId &&
+              tab.id === targetId &&
+              (targetResource === undefined || tab.resource === targetResource)
+          )
+          if (candidates.length === 1)
+            update((previous) =>
+              closeSidebarTab(previous, tabKey(candidates[0]))
+            )
+        },
+        reference: (value) => {
+          if (enabled()) material.current(value)
+        },
+        call: <T,>(operation: string, input: object, signal?: AbortSignal) => {
+          const descriptor: PluginDescriptor | undefined =
+            currentEntry()?.descriptor
+          return descriptor && !lifetimeSignal.aborted
+            ? call<T>(
+                pluginId,
+                operation,
+                input,
+                sessionId,
+                signal
+                  ? AbortSignal.any([signal, lifetimeSignal])
+                  : lifetimeSignal,
+                descriptor.generation,
+                descriptor.webGeneration
+              )
+            : Promise.reject(new Error("插件会话已结束，请重新打开。"))
+        },
+        onEvent: (event, listener) => {
+          if (!enabled()) return () => {}
+          const off = subscribePluginEvent(pluginId, event, listener)
+          lifetimeSignal.addEventListener("abort", off, { once: true })
+          return () => {
+            lifetimeSignal.removeEventListener("abort", off)
+            off()
+          }
+        },
+      }
+    },
+    [sessionId, cwd, active, update, call]
   )
-  const sessionConnections = useRef(
-    new Map<string, { module: PluginWebModule; dispose?: () => void }>()
-  )
-  useEffect(() => {
-    const connections = sessionConnections.current
-    return () => {
-      for (const [id, connection] of [...connections].reverse()) {
-        try {
-          connection.dispose?.()
-        } catch {
-          reportPluginLifecycleFailure(id, "释放")
-        }
-      }
-      connections.clear()
-    }
-  }, [lifetime])
-  useEffect(() => {
-    const connections = sessionConnections.current
-    const wanted = new Map<string, PluginWebModule>()
-    if (active && lifetime && !lifetime.aborted) {
-      for (const { descriptor, module } of registry.entries)
-        if (descriptor.state === "active" && module?.connectSession)
-          wanted.set(descriptor.id, module)
-    }
-    for (const [id, connection] of connections) {
-      if (wanted.get(id) === connection.module) continue
-      connections.delete(id)
-      try {
-        connection.dispose?.()
-      } catch {
-        reportPluginLifecycleFailure(id, "释放")
-      }
-    }
-    for (const [id, module] of wanted) {
-      if (connections.has(id)) continue
-      try {
-        const dispose = module.connectSession?.(context(id))
-        connections.set(id, { module, dispose: dispose || undefined })
-      } catch {
-        reportPluginLifecycleFailure(id, "连接")
-      }
-    }
-  }, [context, active, lifetime, registry.entries])
+  useLayoutEffect(() => () => connections.dispose(), [connections, context])
+  useLayoutEffect(() => {
+    connections.reconcile(active ? registry.entries : [], context)
+  }, [active, connections, context, registry.entries])
   const requests =
     snapshot?.approvals?.filter((request) => request.kind !== "tool") || []
   const entries: PluginSidebarEntry[] = registry.entries
@@ -503,6 +525,9 @@ export function PluginSessionWorkspace({
                   >
                     <PluginSessionTab
                       getContext={context}
+                      pluginSignal={
+                        signals.get(entry.descriptor.id) ?? inactiveSignal
+                      }
                       pluginId={entry.descriptor.id}
                       tabId={contribution.id}
                       resource={openedTab.resource}
@@ -549,9 +574,9 @@ export function PluginSessionWorkspace({
     entries.push({
       pluginId,
       id: "pi-interaction",
-      title: `${entry?.descriptor.name || "Pi 扩展"} · 交互`,
+      title: entry ? `${entry.descriptor.name} · 交互` : "插件交互",
       icon: MessageSquare,
-      owner: entry?.descriptor.name || "Pi 扩展",
+      owner: entry?.descriptor.name || "插件",
       pending: pending.length,
       render: () => (
         <div className="plugin-interaction">
@@ -583,38 +608,49 @@ export function PluginSessionWorkspace({
       ),
     })
   }
-  const membership = entries
-    .map(({ pluginId, id }) => tabKey({ pluginId, id }))
-    .join("\n")
-  const [knownMembership, setKnownMembership] = useState<string | null>(null)
-  if (registry.entries.length && membership !== knownMembership) {
-    setKnownMembership(membership)
-    const keys = new Set(membership.split("\n"))
-    setLayout((previous) => {
-      const tabs = previous.tabs.filter((tab) =>
-        keys.has(tabKey({ pluginId: tab.pluginId, id: tab.id }))
-      )
-      if (tabs.length === previous.tabs.length) return previous
-      const selected =
-        previous.selected === GUIDE ||
-        tabs.some((tab) => tabKey(tab) === previous.selected)
-          ? previous.selected
-          : tabs.length
-            ? tabKey(tabs.at(-1)!)
-            : previous.guide
-              ? GUIDE
-              : ""
-      return {
-        ...previous,
-        tabs,
-        selected,
-        expanded: previous.expanded && !!selected,
-      }
+  const membership = JSON.stringify(
+    entries.map(({ pluginId, id }) => tabKey({ pluginId, id })).sort()
+  )
+  const registryReady = registry.ready ?? registry.entries.length > 0
+  const hasSnapshot = snapshot !== undefined
+  useEffect(() => {
+    if (!registryReady) return
+    const keys = new Set<string>(JSON.parse(membership))
+    // Session snapshots arrive after the initial registry; keep pending interaction tabs until then.
+    let cancelled = false
+    queueMicrotask(() => {
+      if (cancelled) return
+      update((previous) => {
+        const tabs = previous.tabs.filter(
+          (tab) =>
+            keys.has(tabKey({ pluginId: tab.pluginId, id: tab.id })) ||
+            (!hasSnapshot && tab.id === "pi-interaction")
+        )
+        if (tabs.length === previous.tabs.length) return previous
+        const selected =
+          previous.selected === GUIDE ||
+          tabs.some((tab) => tabKey(tab) === previous.selected)
+            ? previous.selected
+            : tabs.length
+              ? tabKey(tabs.at(-1)!)
+              : previous.guide
+                ? GUIDE
+                : ""
+        return {
+          ...previous,
+          tabs,
+          selected,
+          expanded: previous.expanded && !!selected,
+        }
+      })
     })
-  }
+    return () => {
+      cancelled = true
+    }
+  }, [membership, registryReady, hasSnapshot, update])
   const value = useMemo(
-    () => ({ context, modules: registry.entries }),
-    [context, registry.entries]
+    () => ({ context, signals, modules: registry.entries }),
+    [context, signals, registry.entries]
   )
   if (layoutReadError)
     return (
@@ -749,8 +785,8 @@ export function PluginDelivery({
   delivery,
   records = [delivery],
 }: {
-  delivery: ExtensionPresentation
-  records?: ExtensionPresentation[]
+  delivery: PluginDelivery
+  records?: PluginDelivery[]
 }) {
   const host = usePluginSession()
   const entry = host?.modules.find(
@@ -786,10 +822,12 @@ export function PluginDelivery({
             reportPluginRenderFailure(entry.descriptor, error)
           }
         >
-          <Component
+          <PluginDeliveryContent
+            Content={Component}
             delivery={delivery}
-            deliveries={records}
-            context={host.context(delivery.pluginId)}
+            records={records}
+            getContext={host.context}
+            signal={host.signals.get(delivery.pluginId) ?? inactiveSignal}
           />
         </DeliveryBoundary>
       ) : (
@@ -798,6 +836,26 @@ export function PluginDelivery({
     </div>
   )
 }
+function PluginDeliveryContent({
+  Content,
+  delivery,
+  records,
+  getContext,
+  signal,
+}: {
+  Content: NonNullable<PluginWebModule["deliveries"]>[number]["component"]
+  delivery: PluginDelivery
+  records: PluginDelivery[]
+  getContext: SessionContextFactory
+  signal: AbortSignal
+}) {
+  const context = useMemo(
+    () => getContext(delivery.pluginId!, signal),
+    [getContext, delivery.pluginId, signal]
+  )
+  return <Content delivery={delivery} deliveries={records} context={context} />
+}
+
 import { Component as ReactComponent } from "react"
 class DeliveryBoundary extends ReactComponent<
   { children: ReactNode; fallback: string; onError?: (error: Error) => void },
@@ -822,12 +880,8 @@ class DeliveryBoundary extends ReactComponent<
   }
 }
 
-export function PluginDeliveryList({
-  records,
-}: {
-  records: ExtensionPresentation[]
-}) {
-  const groups = new Map<string, ExtensionPresentation[]>()
+export function PluginDeliveryList({ records }: { records: PluginDelivery[] }) {
+  const groups = new Map<string, PluginDelivery[]>()
   for (const record of records) {
     const key = `${record.pluginId || "legacy"}:${record.kind}:${record.version}`
     const group = groups.get(key) || []

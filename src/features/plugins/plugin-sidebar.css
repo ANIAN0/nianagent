@@ -1,5 +1,4 @@
 .plugin-session-host {
-  position: relative;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -29,9 +28,8 @@
   background: var(--primary);
 }
 .plugin-session-pane {
-  position: absolute;
-  inset: 0 0 0 auto;
-  width: var(--plugin-pane-width);
+  height: 100%;
+  width: 100%;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -43,9 +41,6 @@
 .plugin-session-pane[hidden],
 .plugin-pane-body[hidden] {
   display: none;
-}
-[data-sidebar-presentation="fullscreen"] > .plugin-session-pane {
-  width: 100%;
 }
 .plugin-pane-tabs {
   flex: 1;

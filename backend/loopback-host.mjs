@@ -2,8 +2,8 @@
 // 内置插件本机回环托管的公共构件：子进程监管与 JSON 响应。
 // Host/Origin 校验由各插件执行（MCP 使用官方 SDK 校验器），此处只沉淀双方重复的实现。
 import { spawn } from "node:child_process"
-import { randomBytes, randomUUID } from "node:crypto"
-import { access, readFile } from "node:fs/promises"
+import { createHash, randomBytes, randomUUID } from "node:crypto"
+import { access, mkdir, readFile, unlink, writeFile } from "node:fs/promises"
 import {
   createPluginProcesses,
   portIsFree,
@@ -13,6 +13,7 @@ import { createPluginScope } from "./plugin-scope.mjs"
 import {
   acceptsWorkbenchData,
   createWorkbenchUpgradeStore,
+  existingWorkbenchData,
   validateUpgradeIntent,
 } from "./workbench-upgrade.mjs"
 import { check } from "./plugin-primitives.mjs"
@@ -21,11 +22,11 @@ import { fileURLToPath } from "node:url"
 import { replaceJson } from "./atomic-file.mjs"
 import { redactSensitive } from "./redact.mjs"
 import {
-  workbenchDirectories,
   workbenchSettingsFile,
   readWorkbenchSettings,
 } from "./workbench-settings.mjs"
 import { activeReleaseFile, readWorkbenchRelease } from "./workbench-paths.mjs"
+import { startWorkbenchRpc } from "./workbench-rpc.mjs"
 
 export const sendJson = (res, status, value) => {
   res.writeHead(status, {
@@ -49,9 +50,10 @@ const exists = async (path) => {
 const pause = (ms) =>
   new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
 
-export function createWorkbenchSupervisor(plugins, logs) {
-  const dataDirs = workbenchDirectories(resolve(plugins))
+export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
+  const { dataDirs, migrationEnvironment } = existingWorkbenchData(plugins)
   const settingsFile = workbenchSettingsFile(plugins)
+  const invitations = join(plugins, "workbench-invitations")
   const label = "共享工作台"
   const packaged = process.env.MOON_DESKTOP_PACKAGED === "1"
   let pluginRelease = null
@@ -136,9 +138,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
       timeoutMs: 300000,
       maxStdoutBytes: 1024 * 1024,
       env: {
-        MOON_NOTES_DATA_DIR: dataDirs.notes,
-        MOON_SKILLS_DATA_DIR: dataDirs.skills,
-        MOON_SESSIONS_DATA_DIR: dataDirs.sessions,
+        ...migrationEnvironment,
         MOON_WORKBENCH_MIGRATION_FROM: String(intent.beforeVersion),
         MOON_WORKBENCH_MIGRATION_TO: String(intent.targetVersion),
       },
@@ -165,6 +165,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
   }
 
   let child = null
+  let childRpc = null
   let external = false
   let running = false
   let issue = ""
@@ -196,10 +197,25 @@ export function createWorkbenchSupervisor(plugins, logs) {
 
   const currentPort = () => development?.port ?? settings.port
   const baseUrl = () => `http://127.0.0.1:${currentPort()}`
-  const browserUrl = (path) => {
+  const invitationUrl = async (path) => {
     const url = new URL(path, baseUrl())
     const token = development?.token || linkToken
-    if (token) url.searchParams.set("moonWorkbenchSession", token)
+    check(url.origin === baseUrl() && token, "工作台实例未启用本机浏览器鉴权。")
+    const invitation = randomBytes(24).toString("base64url")
+    const file = join(invitations, invitation)
+    const ttl = 120_000
+    await mkdir(invitations, { recursive: true, mode: 0o700 })
+    await writeFile(
+      file,
+      JSON.stringify({
+        path: url.pathname,
+        expires: Date.now() + ttl,
+        instance: createHash("sha256").update(token).digest("hex"),
+      }),
+      { flag: "wx", mode: 0o600 }
+    )
+    setTimeout(() => void unlink(file).catch(() => {}), ttl).unref()
+    url.searchParams.set("moonWorkbenchSession", invitation)
     return url
   }
   const resolvedBaseUrl = async () => {
@@ -224,7 +240,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
     const port = currentPort()
     const pid = await probeInstance(port)
     if (!pid) throw new Error("当前数据实例的工作台未就绪。")
-    const url = browserUrl(path)
+    const url = await invitationUrl(path)
     url.searchParams.set("workbenchPid", String(pid))
     return url.href
   }
@@ -254,7 +270,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
           body.modules?.includes(token.description)
         ) &&
         (!pluginRelease || body.protocol === pluginRelease.protocol) &&
-        (![...activeModules].some((token) => token.description === "skills") ||
+        (!body.projectDataRoot ||
           (body.skillManagementVersion === 1 &&
             typeof body.projectDataRoot === "string" &&
             relative(body.projectDataRoot, resolve(plugins, "..")) === "")) &&
@@ -293,22 +309,35 @@ export function createWorkbenchSupervisor(plugins, logs) {
       throw Object.assign(new Error(`缺少工作台制品入口：${standaloneEntry}`), {
         category: "config_error",
       })
-    const sessionsEnabled = [...activeModules].some(
-      (token) => token.description === "sessions"
-    )
+    const rpc = await startWorkbenchRpc(callPlugin)
+    try {
+      const proc = await launchChild(
+        port,
+        standaloneEntry,
+        release.buildId,
+        rpc
+      )
+      childRpc = rpc
+      return proc
+    } catch (error) {
+      rpc.close()
+      throw error
+    }
+  }
+
+  const launchChild = async (port, standaloneEntry, buildId, rpc) => {
+    linkToken ||= randomBytes(24).toString("base64url")
     const env = {
       ...process.env,
-      MOON_WORKBENCH_BUILD_ID: release?.buildId,
+      ...rpc.env,
+      MOON_WORKBENCH_BUILD_ID: buildId,
       MOON_WORKBENCH_PLUGIN_CONFIG: join(plugins, "configuration.json"),
       MOON_WORKBENCH_LINK_TOKEN: linkToken || undefined,
       PORT: String(port),
       HOSTNAME: "127.0.0.1",
-      MOON_NOTES_DATA_DIR: dataDirs.notes,
+      MOON_DATA_DIR: resolve(plugins, ".."),
       MOON_PROJECT_DATA_DIR: resolve(plugins, ".."),
-      MOON_SKILLS_DATA_DIR: dataDirs.skills,
-      MOON_SESSIONS_DATA_DIR: dataDirs.sessions,
       MOON_CONVERSATIONS_DIR: join(resolve(plugins, ".."), "conversations"),
-      MOON_SESSIONS_MODULE_ENABLED: sessionsEnabled ? "1" : "0",
       MOON_WORKBENCH_PORT: String(port),
     }
 
@@ -355,9 +384,12 @@ export function createWorkbenchSupervisor(plugins, logs) {
     })
     proc.stdout?.resume()
     proc.on("exit", (code) => {
+      rpc.close()
+      if (childRpc === rpc) childRpc = null
       if (child === proc) {
         child = null
         running = false
+        attempted = false
         if (!closed && code !== 0 && code !== null) {
           category = "exited"
           issue = `独立工作台进程已退出（code=${code}）`
@@ -397,6 +429,8 @@ export function createWorkbenchSupervisor(plugins, logs) {
 
   const stopChild = async () => {
     const current = child
+    childRpc?.close()
+    childRpc = null
     await killTree(current)
     if (child === current) child = null
     external = false
@@ -476,6 +510,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
         return !closed
       } catch (error) {
         rememberIssue(error)
+        attempted = false
         await event("start_failed", issue)
         return false
       }
@@ -485,9 +520,9 @@ export function createWorkbenchSupervisor(plugins, logs) {
     return connecting
   }
 
-  const statusValue = (kind, healthy) => ({
+  const statusValue = async (kind, healthy) => ({
     running: healthy,
-    url: browserUrl(`/${kind}`).href,
+    url: healthy && kind ? (await invitationUrl(`/${kind}`)).href : "",
     port: currentPort(),
     revision: settings.revision,
     issue:
@@ -517,7 +552,7 @@ export function createWorkbenchSupervisor(plugins, logs) {
   function forModule(kind, operationsSpec) {
     let paused = false
     const moduleToken = Symbol(kind)
-    activeModules.add(moduleToken)
+    if (kind) activeModules.add(moduleToken)
     const operation = (name, action) => ({
       ...operationsSpec[name],
       async execute(input, _context, signal) {
@@ -527,9 +562,11 @@ export function createWorkbenchSupervisor(plugins, logs) {
     })
 
     const baseOperations = {
-      status: operation("status", async () =>
-        statusValue(kind, await ensureRunning())
-      ),
+      status: operation("status", async () => {
+        if (kind) return statusValue(kind, await ensureRunning())
+        await loadSettings()
+        return statusValue(kind, running && (await probeHealth()))
+      }),
       reload: operation("reload", () =>
         change(async () => {
           attempted = true
@@ -891,6 +928,25 @@ export function createWorkbenchSupervisor(plugins, logs) {
     forModule,
     resolvedBaseUrl,
     verifiedSessionUrl,
+    async openPage(path) {
+      if (!(await ensureRunning()))
+        throw new Error(issue || "共享工作台未就绪，请检查服务状态。")
+      // Next normalizes loopback names in redirects. Start with the same
+      // origin so the browser sends the session cookie on the redirected GET.
+      const url = new URL(await verifiedSessionUrl(path))
+      url.hostname = "localhost"
+      return { url: url.href }
+    },
+    /** @param {{ port?: number, revision?: number }} input */
+    async serviceControl(action, input, signal) {
+      const service = forModule(undefined, {})
+      const result = await service.baseOperations[action].execute(
+        input,
+        undefined,
+        signal
+      )
+      return result.value
+    },
     runtimeSnapshot() {
       if (!activeModules.size && !running && !issue && !recovery) return []
       const errorCategory = issue

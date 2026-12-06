@@ -1,5 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { createProcessApplication } from "./plugin-app-process.mjs"
 import { createPluginRuntime } from "./plugin-capabilities.mjs"
 
@@ -51,7 +54,7 @@ async function setup(t) {
   const build = {
     id: "stdio-test",
     root: process.cwd(),
-    manifest: { operations },
+    manifest: { operations, capabilities: { backend: ["processes"] } },
   }
   const events = new Map()
   const runtime = createPluginRuntime(
@@ -116,3 +119,62 @@ test(
     )
   }
 )
+
+test("worker can execute a cleanup command only when it declares processes.closeExec", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "moon-plugin-close-"))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const source = `
+    import { writeFile } from "node:fs/promises";
+    import { join } from "node:path";
+    export function activate(host) {
+      return { operations: {}, async close() {
+        let result
+        try {
+          const output = await host.processes.exec({ binary: process.execPath, args: ["-p", "42"] });
+          result = output.stdout.trim();
+        } catch {
+          result = "denied";
+        }
+        await writeFile(join(host.directory, host.configuration.result), result);
+      }};
+    }
+  `
+  for (const granted of [true, false]) {
+    const result = granted ? "granted" : "denied"
+    const build = {
+      id: "cleanup-fixture",
+      root: directory,
+      manifest: {
+        operations: {},
+        capabilities: {
+          backend: granted
+            ? ["processes", "processes.closeExec"]
+            : ["processes"],
+        },
+      },
+    }
+    const runtime = createPluginRuntime(
+      build,
+      {
+        directory,
+        configuration: { result },
+        generation: 1,
+        emit() {},
+      },
+      {}
+    )
+    const app = createProcessApplication(build, runtime, {
+      url: `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`,
+      timeout: 5000,
+    })
+    try {
+      await app.warm()
+    } finally {
+      await runtime.close(() => app.close())
+    }
+    assert.equal(
+      await readFile(join(directory, result), "utf8"),
+      granted ? "42" : "denied"
+    )
+  }
+})

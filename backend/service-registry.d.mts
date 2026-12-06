@@ -8,11 +8,10 @@ export type ServiceRoot =
   | "workspaces"
   | "materials"
   | "mcp"
-  | "extensions"
   | "writeReceipt"
   | "writeReceipts"
   | "plugins"
-export type ReadyDependency = "models" | "extensions" | "conversations"
+export type ReadyDependency = "models" | "conversations"
 export const serviceRegistry: Record<
   ServiceRoot,
   { ready: ReadyDependency[]; source: string; storage: string }

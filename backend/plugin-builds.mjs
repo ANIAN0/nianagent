@@ -15,6 +15,13 @@ import { replaceJson } from "./atomic-file.mjs"
 import { operationError } from "./operation-issue.mjs"
 import { check, identifier } from "./plugin-primitives.mjs"
 
+import {
+  assertPluginPair,
+  pluginContributionRecords,
+  unsupportedPluginSchema,
+  validatePluginManifest,
+} from "./plugin-contract.mjs"
+
 export const buildIdentifier = /^[a-zA-Z0-9_-]{1,100}$/
 export const readyFile = ".moon-ready.json"
 export const diagnosticFile = ".moon-build-error.json"
@@ -85,7 +92,7 @@ export async function developmentPackages(source) {
     for (const path of paths) {
       const directory =
         path === "." ? root : await inside(root, path, "directory")
-      const { metadata, moon } = await packageMetadata(directory)
+      const { metadata, moon } = await packageMetadata(directory, true)
       check(
         !ids.has(moon.id) && !directories.has(directory),
         "插件仓库重复登记了子包。"
@@ -95,20 +102,21 @@ export async function developmentPackages(source) {
       const name = metadata.displayName || metadata.name || moon.id
       const frontend = backend && result.find((item) => item.id === moon.id)
       if (frontend) {
-        frontend.webDirectory = frontend.directory
+        if (frontend.hasWeb) frontend.webDirectory = frontend.directory
         frontend.directory = directory
-        frontend.workbenchModule = moon.workbenchModule
+        frontend.workbenchModule = workbenchModuleFor(moon)
       } else {
         result.push({
           id: moon.id,
           name,
           directory,
-          workbenchModule: moon.workbenchModule,
+          workbenchModule: workbenchModuleFor(moon),
+          hasWeb: Boolean(moon.web),
         })
       }
     }
   }
-  return result
+  return result.map(({ hasWeb: _hasWeb, ...item }) => item)
 }
 
 export async function readDevelopmentBuild(record, restore = false) {
@@ -141,6 +149,10 @@ export async function readDevelopmentBuild(record, restore = false) {
   if (webResult.status === "rejected") throw webResult.reason
   const app = appResult.value
   const web = webResult.value
+  if (app.incompatibleReason) return app
+  if (web.incompatibleReason)
+    return { ...app, incompatibleReason: web.incompatibleReason }
+  assertPluginPair(web, app)
   check(
     app.id === web.id &&
       web.manifest.frontendOnly === true &&
@@ -161,9 +173,31 @@ export async function readDevelopmentBuild(record, restore = false) {
       ...app.manifest,
       webEntry: web.manifest.webEntry,
       webStyle: web.manifest.webStyle,
-      contributions: web.manifest.contributions ?? app.manifest.contributions,
+      ui: web.manifest.ui,
+      capabilities: {
+        ...app.manifest.capabilities,
+        web: web.manifest.capabilities?.web,
+      },
+      contributionRecords: mergePluginContributions(app.manifest, web.manifest),
     },
   }
+}
+
+export function workbenchModuleFor(moon) {
+  const pages = moon.contributions?.pages?.filter(
+    (page) => page.host === "workbench"
+  )
+  return (pages?.find((page) => page.default) ?? pages?.[0])?.path.split("/")[1]
+}
+
+export function mergePluginContributions(backend, frontend) {
+  const records = new Map()
+  for (const item of [
+    ...(backend?.contributionRecords ?? []),
+    ...(frontend?.contributionRecords ?? []),
+  ])
+    records.set(`${item.kind}:${item.id}`, item)
+  return [...records.values()]
 }
 
 function supportsApi(range) {
@@ -195,15 +229,16 @@ function supportsApi(range) {
   )
 }
 
-async function packageMetadata(directory) {
+async function packageMetadata(directory, allowIncompatible = false) {
   const metadata = await json(join(directory, "package.json"))
   const moon = metadata?.moon
   check(
-    moon?.apiVersion === 1 &&
-      typeof moon.id === "string" &&
-      identifier.test(moon.id),
-    "插件须声明稳定 ID 及 Moon API 1。"
+    typeof moon?.id === "string" && identifier.test(moon.id),
+    "插件须声明稳定 ID。"
   )
+  if (allowIncompatible && moon.schemaVersion !== 2) return { metadata, moon }
+  validatePluginManifest(moon, metadata)
+  check(moon.apiVersion === 1, "插件入口须声明 Moon API 1。")
   check(supportsApi(moon.hostRange), "插件声明的宿主 API 范围不兼容。")
   if (moon.webSdkMinor !== undefined)
     check(
@@ -221,11 +256,11 @@ async function packageMetadata(directory) {
       (moon.app && moon.appRuntime === "on-demand-process"),
     "插件后台运行方式无效。"
   )
-  if (moon.workbenchModule !== undefined) {
+  if (workbenchModuleFor(moon) !== undefined) {
     check(
-      typeof moon.workbenchModule === "string" &&
-        identifier.test(moon.workbenchModule) &&
-        moon.workbenchModule !== "api",
+      typeof workbenchModuleFor(moon) === "string" &&
+        identifier.test(workbenchModuleFor(moon)) &&
+        workbenchModuleFor(moon) !== "api",
       "工作台模块需要有效的页面路径标识。"
     )
   }
@@ -319,20 +354,11 @@ async function packageMetadata(directory) {
         moon.desktopActivation === "host" &&
           !moon.appStartup &&
           moon.appRuntime === "on-demand-process" &&
-          Array.isArray(moon.desktopCapabilities) &&
-          moon.desktopCapabilities.some((cap) =>
-            ["translation", "screenPin"].includes(cap)
+          Array.isArray(moon.capabilities?.backend) &&
+          moon.capabilities.backend.some((cap) =>
+            ["desktop.translation", "desktop.screenPin"].includes(cap)
           ),
         "宿主桌面开关要求按需进程和已声明的桌面能力。"
-      )
-    }
-    if (moon.desktopCapabilities !== undefined) {
-      check(
-        Array.isArray(moon.desktopCapabilities) &&
-          moon.desktopCapabilities.every((item) =>
-            ["translation", "screenPin", "petOverlay"].includes(item)
-          ),
-        "桌面能力声明无效。"
       )
     }
   }
@@ -355,8 +381,47 @@ export async function readPluginBuild(
   { development = false, pinned } = {}
 ) {
   const root = await realpath(directory)
-  const marker = pinned ?? (await json(join(root, readyFile), true))
-  const { metadata, moon } = await packageMetadata(root)
+  const { metadata, moon } = await packageMetadata(root, true)
+  if (moon.schemaVersion !== 2) {
+    const marker =
+      pinned ?? (await json(join(root, readyFile), true).catch(() => undefined))
+    const buildId = marker?.buildId ?? moon.buildId
+    return {
+      id: moon.id,
+      root,
+      buildId:
+        typeof buildId === "string" && buildIdentifier.test(buildId)
+          ? buildId
+          : "incompatible-" +
+            createHash("sha256").update(JSON.stringify(metadata)).digest("hex"),
+      changedEntries: [],
+      incompatibleReason: unsupportedPluginSchema,
+      manifest: {
+        name: moon.name || metadata.displayName || metadata.name || moon.id,
+        version: metadata.version || "未提供",
+        description:
+          typeof metadata.description === "string" ? metadata.description : "",
+        entries: {},
+      },
+    }
+  }
+  const manifestOnly =
+    moon.frontendOnly === true &&
+    !moon.web &&
+    moon.contributions?.pages?.length > 0 &&
+    moon.contributions.pages.every((page) => page.host === "workbench")
+  const marker = manifestOnly
+    ? undefined
+    : (pinned ?? (await json(join(root, readyFile), true)))
+  if (development && manifestOnly)
+    return {
+      id: moon.id,
+      root,
+      manifest: {
+        ...moon,
+        contributionRecords: pluginContributionRecords(moon),
+      },
+    }
   if (development && !marker) {
     const instructions = [
       ["build:web", "前端"],
@@ -393,7 +458,11 @@ export async function readPluginBuild(
   const cli = await readCliEntries(root, moon.cli)
   if (moon.frontendOnly === true)
     check(
-      web && !app && !pi && !moon.services && !Object.keys(cli).length,
+      (web || manifestOnly) &&
+        !app &&
+        !pi &&
+        !moon.services &&
+        !Object.keys(cli).length,
       "前端制品只可声明 Web 及其样式。"
     )
   let staticRoot
@@ -456,7 +525,14 @@ export async function readPluginBuild(
     pi && inside(marker?.pi ? buildRoot : root, pi),
   ])
   check(
-    web || app || pi || Object.keys(cli).length || staticRoot || standalone,
+    web ||
+      app ||
+      pi ||
+      Object.keys(cli).length ||
+      staticRoot ||
+      standalone ||
+      manifestOnly ||
+      moon.contributions?.pages?.some((page) => page.host === "workbench"),
     "插件包没有可执行入口。"
   )
   const relativeToRoot = (path) => relative(root, path)
@@ -476,7 +552,9 @@ export async function readPluginBuild(
     standalone,
     manifest: {
       ...moon,
-      ...(moon.workbenchModule && !app && moon.configurationSchema === undefined
+      contributionRecords: pluginContributionRecords(moon),
+      workbenchModule: workbenchModuleFor(moon),
+      ...(moon.configurationSchema === undefined
         ? {
             configurationSchema: {
               type: "object",
@@ -485,9 +563,7 @@ export async function readPluginBuild(
             },
           }
         : {}),
-      name: metadata.displayName || metadata.name || moon.id,
-      description: metadata.description || "Moon 插件",
-      version: metadata.version,
+      description: moon.ui.summary,
       entries: {
         ...(app
           ? { app: marker?.app ? relativeToRoot(resolve(buildRoot, app)) : app }

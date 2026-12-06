@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks"
 import { spawn } from "node:child_process"
 import spawnCommand from "cross-spawn"
 import { randomUUID } from "node:crypto"
@@ -176,11 +175,10 @@ function collector(limit, tail, overflow) {
 export function createPluginProcesses(pluginId, scope) {
   const records = new Map()
   const recentCrashes = new Map()
-  const releaseContext = new AsyncLocalStorage()
   function start(spec, kind, internal) {
-    const release = kind === "exec" && releaseContext.getStore()
-    if (release) release.throwIfAborted()
-    else if (!internal || scope.isClosed()) scope.guard()
+    const duringClose = internal === "close"
+    if (duringClose ? scope.phase !== "closing" : !internal || scope.isClosed())
+      scope.guard()
     const long = kind === "supervised"
     const managed = Boolean(
       (spec.requireManaged || (spec.managed ?? long)) &&
@@ -235,7 +233,7 @@ export function createPluginProcesses(pluginId, scope) {
     const controller = new AbortController()
     const signal = AbortSignal.any([
       controller.signal,
-      release || scope.signal,
+      ...(duringClose ? [] : [scope.signal]),
       ...(spec.signal ? [spec.signal] : []),
     ])
     const abort = () => controller.abort(new Error("插件进程已取消。"))
@@ -523,21 +521,12 @@ export function createPluginProcesses(pluginId, scope) {
       message
     )
   return {
-    async releasing(fn) {
-      const controller = new AbortController()
-      try {
-        return await releaseContext.run(controller.signal, () =>
-          bounded(Promise.resolve().then(fn), 5000)
-        )
-      } finally {
-        controller.abort()
-      }
-    },
     processes: {
       exec: (spec) => exec(spec),
       supervise: (spec) => supervise(spec),
     },
     execForTask: (spec) => exec(spec, spec.onQuiesce === "keep"),
+    execForClose: (spec) => exec(spec, "close"),
     summary: () => [
       ...[...records.values()].map((r) => r.summary()),
       ...recentCrashes.values(),

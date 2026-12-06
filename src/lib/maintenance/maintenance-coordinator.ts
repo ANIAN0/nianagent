@@ -48,7 +48,6 @@ const maintenanceAllowed = new Set<ModelOperation>([
   "materialPreview",
   "materialRestore",
   "mcpList",
-  "extensionList",
   "pluginList",
   "pluginResource",
   "writeReceiptRead",

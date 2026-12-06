@@ -1,5 +1,4 @@
 import { rpcCall } from "@/lib/rpc/client"
-import { isTauri } from "@tauri-apps/api/core"
 export async function callPlugin<T>(
   id: string,
   operation: string,
@@ -29,41 +28,51 @@ export type PluginHostEvent = {
   event: string
   payload?: unknown
 }
-export const pluginsChanged = () =>
-  window.dispatchEvent(new Event("moon:plugins-changed"))
+export function isPluginEvent(value: unknown): value is PluginHostEvent {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    "type" in value &&
+    value.type === "plugin-event"
+  )
+}
+
+const subscriptions = new Map<string, Set<(payload: unknown) => void>>()
+
+export function publishPluginEvent({
+  pluginId,
+  event,
+  payload,
+}: PluginHostEvent) {
+  for (const listener of subscriptions.get(JSON.stringify([pluginId, event])) ??
+    [])
+    listener(payload)
+}
+
 export function subscribePluginEvent(
   pluginId: string,
   event: string,
   listener: (payload: unknown) => void
 ) {
-  const handler = (raw: Event) => {
-    const detail = (raw as CustomEvent<PluginHostEvent>).detail
-    if (
-      detail &&
-      detail.type === "plugin-event" &&
-      detail.pluginId === pluginId &&
-      detail.event === event
-    )
-      listener(detail.payload)
+  const key = JSON.stringify([pluginId, event])
+  const listeners = subscriptions.get(key) ?? new Set()
+  subscriptions.set(key, listeners)
+  const subscribed = (payload: unknown) => listener(payload)
+  listeners.add(subscribed)
+  return () => {
+    listeners.delete(subscribed)
+    if (!listeners.size && subscriptions.get(key) === listeners)
+      subscriptions.delete(key)
   }
-  window.addEventListener("moon:plugin-event", handler)
-  return () => window.removeEventListener("moon:plugin-event", handler)
 }
-// 桌面端后端通知（插件包任务收尾与插件实时事件）即时转发；远程/Web 由各自轮询兜底。
-if (isTauri())
-  void import("@tauri-apps/api/event").then(({ listen }) =>
-    listen<unknown>("moon://plugins-state", (message) => {
-      const payload = message.payload
-      if (
-        payload &&
-        typeof payload === "object" &&
-        (payload as PluginHostEvent).type === "plugin-event"
-      ) {
-        window.dispatchEvent(
-          new CustomEvent("moon:plugin-event", { detail: payload })
-        )
-        return
-      }
-      pluginsChanged()
-    })
-  )
+
+const invalidationListeners = new Set<() => void>()
+
+export function invalidateRemotePluginState() {
+  invalidationListeners.forEach((listener) => listener())
+}
+
+export function subscribeRemotePluginState(listener: () => void) {
+  invalidationListeners.add(listener)
+  return () => invalidationListeners.delete(listener)
+}

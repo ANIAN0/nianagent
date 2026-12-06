@@ -2,26 +2,20 @@ import * as React from "react"
 import * as ReactDOM from "react-dom"
 import * as JSXRuntime from "react/jsx-runtime"
 import * as JSXDevRuntime from "react/jsx-dev-runtime"
-import { useEffect, useSyncExternalStore } from "react"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { notifyToast } from "@/components/ui/notification-toast"
 import { rpcCall } from "@/lib/rpc/client"
 import { feedbackFromError } from "@/lib/operation-issue"
-import { isRemoteWeb, subscribeRemoteReady } from "@/lib/rpc/remote-transport"
+import { isRemoteWeb } from "@/lib/rpc/remote-transport"
 import type { PluginDescriptor } from "@/contracts/rpc.generated"
-import {
-  callPlugin,
-  pluginsChanged,
-  subscribePluginEvent,
-} from "./plugin-service"
+import { callPlugin, subscribePluginEvent } from "./plugin-service"
 import type { PluginWebModule, PluginWebFactory } from "./plugin-api"
 import { pluginWebUi } from "./plugin-web-ui"
 import { pluginWebHostExtras } from "./plugin-web-host"
 import { inlinePluginSourceMap } from "./plugin-source-map"
 export type { PluginWebModule } from "./plugin-api"
 
-const listeners = new Set<() => void>()
-type Entry = {
+export type PluginWebEntry = {
   descriptor: PluginDescriptor
   module?: PluginWebModule
   error?: string
@@ -30,41 +24,20 @@ type Entry = {
   dispose?: () => void
   updateGeneration?: (generation: number) => void
 }
-let entries: Entry[] = []
-let registryError = ""
-let revision = 0
-let refreshing: Promise<void> | undefined
-let again = false
-const notify = () => {
-  revision++
-  listeners.forEach((listener) => listener())
+type PluginWebState = {
+  read: (id: string) => PluginDescriptor | undefined
+  configure: (
+    input: Parameters<typeof rpcCall<"pluginConfigure">>[1],
+    signal: AbortSignal
+  ) => Promise<PluginDescriptor>
+  subscribe: (id: string, listener: () => void) => () => void
+  refresh: () => void
 }
-export function reportPluginLifecycleFailure(
-  pluginId: string,
-  phase: "连接" | "释放"
-) {
-  registryError = `插件 ${pluginId} 的会话${phase}失败，请重新加载插件；其他插件保持各自状态。`
-  notify()
-}
-export const pluginWebGeneration = (p: PluginDescriptor) =>
-  p.webGeneration ?? p.generation
-const key = (p: PluginDescriptor) =>
-  `${p.id}:${pluginWebGeneration(p)}:${p.state}`
-export function reportPluginRenderFailure(
-  descriptor: PluginDescriptor,
-  error: Error
-) {
-  if (!descriptor.development) return
-  const current = entries.find(
-    (entry) => key(entry.descriptor) === key(descriptor)
-  )
-  if (!current) return
-  const original = error.stack || error.message
-  const stack = current.mapStack?.(original) ?? original
-  if (current.runtimeError === stack) return
-  current.runtimeError = stack
-  notify()
-}
+export const pluginWebGeneration = (plugin: PluginDescriptor) =>
+  plugin.webGeneration ?? plugin.generation
+export const pluginWebKey = (plugin: PluginDescriptor) =>
+  JSON.stringify([plugin.id, pluginWebGeneration(plugin), plugin.state])
+
 export function validateWebModule(
   descriptor: PluginDescriptor,
   module: PluginWebModule
@@ -144,13 +117,16 @@ async function installPluginStyle(
   return () => style.remove()
 }
 
-async function load(descriptor: PluginDescriptor): Promise<Entry> {
+export async function loadPluginWeb(
+  descriptor: PluginDescriptor,
+  state: PluginWebState
+): Promise<PluginWebEntry> {
   const urls: string[] = []
   const lifetime = new AbortController()
   let module: PluginWebModule | undefined
   let portalContainer: HTMLElement | undefined
   let removeStyle: (() => void) | undefined
-  let mapStack: Entry["mapStack"]
+  let mapStack: PluginWebEntry["mapStack"]
   let generation = descriptor.generation
   const updateGeneration = (next: number) => {
     generation = Math.max(generation, next)
@@ -221,6 +197,8 @@ async function load(descriptor: PluginDescriptor): Promise<Entry> {
         revision,
         configuration,
       })
+      let savedConfiguration: PluginDescriptor | undefined
+      let refreshAfterConfigure = false
       module = await imported.default({
         apiVersion: 1,
         pluginId: descriptor.id,
@@ -228,17 +206,25 @@ async function load(descriptor: PluginDescriptor): Promise<Entry> {
         portalContainer: portal,
         ui: pluginWebUi,
         host: {
-          ...pluginWebHostExtras(descriptor.id, combineSignal),
+          ...pluginWebHostExtras(
+            descriptor.stableId ?? descriptor.id,
+            descriptor.capabilities?.web ?? [],
+            combineSignal
+          ),
           isRemote: isRemoteWeb(),
           isDesktop: isTauri(),
           async readConfiguration(signal) {
-            const list = await rpcCall("pluginList", {}, combineSignal(signal))
-            const plugin = list.find(({ id }) => id === descriptor.id)
-            return plugin && configurationOf(plugin)
+            combineSignal(signal).throwIfAborted()
+            const current = state.read(descriptor.id) ?? descriptor
+            return configurationOf(
+              savedConfiguration &&
+                savedConfiguration.revision > current.revision
+                ? savedConfiguration
+                : current
+            )
           },
           async configure(next, signal) {
-            const result = await rpcCall(
-              "pluginConfigure",
+            const result = await state.configure(
               {
                 ...next,
                 id: descriptor.id,
@@ -249,37 +235,27 @@ async function load(descriptor: PluginDescriptor): Promise<Entry> {
             )
             if (pluginWebGeneration(result) === pluginWebGeneration(descriptor))
               updateGeneration(result.generation)
+            savedConfiguration = result
+            refreshAfterConfigure = true
             return configurationOf(result)
           },
           onConfigurationChange: (listener) =>
-            scopedSubscription(() => {
-              window.addEventListener("moon:plugins-changed", listener)
-              return () =>
-                window.removeEventListener("moon:plugins-changed", listener)
-            }),
-          async openLocalUrl(value) {
-            const url = new URL(value)
-            if (
-              isRemoteWeb() ||
-              url.protocol !== "http:" ||
-              !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) ||
-              url.username ||
-              url.password
-            )
-              throw new Error("当前客户端仅能打开本机回环工作台。")
-            if (isTauri()) await invoke("open_local_url", { url: url.href })
-            else window.open(url.href, "_blank", "noopener,noreferrer")
-          },
+            scopedSubscription(() => state.subscribe(descriptor.id, listener)),
+          openLocalUrl: openLocalPluginUrl,
           notify: notifyToast,
-          refresh: pluginsChanged,
+          refresh() {
+            if (!refreshAfterConfigure) state.refresh()
+            refreshAfterConfigure = false
+          },
         },
         call: <T>(
           operation: string,
           input: object,
           sessionId?: string,
           signal?: AbortSignal
-        ) =>
-          callPlugin<T>(
+        ) => {
+          refreshAfterConfigure = false
+          return callPlugin<T>(
             descriptor.id,
             operation,
             input,
@@ -287,7 +263,8 @@ async function load(descriptor: PluginDescriptor): Promise<Entry> {
             combineSignal(signal),
             generation,
             pluginWebGeneration(descriptor)
-          ),
+          )
+        },
         resource,
         onEvent: (event, listener) =>
           scopedSubscription(() =>
@@ -347,109 +324,16 @@ async function load(descriptor: PluginDescriptor): Promise<Entry> {
     }
   }
 }
-export function refreshPluginRegistry() {
-  if (refreshing) {
-    again = true
-    return refreshing
-  }
-  refreshing = (async () => {
-    try {
-      const descriptors = await rpcCall("pluginList", {})
-      const previous = new Map(entries.map((e) => [key(e.descriptor), e]))
-      const next: Entry[] = []
-      for (const descriptor of descriptors) {
-        const old = previous.get(key(descriptor))
-        if (old) {
-          old.updateGeneration?.(descriptor.generation)
-          next.push(
-            old.descriptor === descriptor ||
-              JSON.stringify(old.descriptor) === JSON.stringify(descriptor)
-              ? old
-              : { ...old, descriptor }
-          )
-          previous.delete(key(descriptor))
-        } else
-          next.push(
-            descriptor.state === "active" &&
-              (!isRemoteWeb() ||
-                descriptor.contributions.some((item) => item.remote))
-              ? await load(descriptor)
-              : { descriptor }
-          )
-      }
-      const cleanupFailures: string[] = []
-      previous.forEach((e) => {
-        try {
-          e.dispose?.()
-        } catch {
-          cleanupFailures.push(e.descriptor.id)
-        }
-      })
-      const updated =
-        entries.length !== next.length ||
-        next.some((entry, index) => entry !== entries[index])
-      if (updated) entries = next
-      const previousError = registryError
-      registryError = cleanupFailures.length
-        ? `插件卸载未完成：${cleanupFailures.join("、")}。请重新启动 moon。`
-        : ""
-      if (updated || previousError !== registryError) notify()
-    } catch (error) {
-      registryError = feedbackFromError(
-        error,
-        "插件目录未能更新，请重新读取。"
-      ).message
-      notify()
-      throw error
-    } finally {
-      refreshing = undefined
-      if (again) {
-        again = false
-        void refreshPluginRegistry().catch(() => {})
-      }
-    }
-  })()
-  return refreshing
-}
-const changed = () => {
-  void refreshPluginRegistry().catch(() => {})
-}
-if (typeof window !== "undefined")
-  window.addEventListener("moon:plugins-changed", changed)
-const reconnect = isRemoteWeb() ? subscribeRemoteReady(changed) : undefined
-if (import.meta.hot)
-  import.meta.hot.dispose(() => {
-    window.removeEventListener("moon:plugins-changed", changed)
-    reconnect?.()
-    entries.forEach((entry) => {
-      try {
-        entry.dispose?.()
-      } catch {
-        console.error("moon 开发页面热重载：插件资源释放失败，请刷新页面。")
-      }
-    })
-    listeners.clear()
-  })
-export function usePluginRegistry(enabled = true) {
-  useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-    () => revision
+export async function openLocalPluginUrl(value: string) {
+  const url = new URL(value)
+  if (
+    isRemoteWeb() ||
+    url.protocol !== "http:" ||
+    !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) ||
+    url.username ||
+    url.password
   )
-  useEffect(() => {
-    // The registry records errors for every refresh owner, including background events.
-    if (enabled) void refreshPluginRegistry().catch(() => {})
-  }, [enabled])
-  return {
-    entries,
-    error: registryError,
-  }
-}
-export function getPluginModule(plugin: PluginDescriptor) {
-  const identity = key(plugin)
-  return entries.find((entry) => key(entry.descriptor) === identity)?.module
+    throw new Error("当前客户端仅能打开本机回环工作台。")
+  if (isTauri()) await invoke("open_local_url", { url: url.href })
+  else window.open(url.href, "_blank", "noopener,noreferrer")
 }

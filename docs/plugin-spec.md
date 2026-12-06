@@ -28,9 +28,9 @@ Moon 是本地 agent 应用。插件运行扩展主要沿用 Pi；Moon 核心掌
 | 文件浏览、预览、交付展示、Git 差异、浏览器操作等 | 插件                       |
 | 工具、事件、命令、模型提供方、MCP 等运行扩展     | 插件通过 Pi 支持的契约注册 |
 
-Pi 提供运行扩展能力，但不规定 Moon 的网页导航或布局。核心可在内部按模块组织，不因此把所有核心职责开放为第三方可替换区域。
+Pi 提供插件运行能力，但不规定 Moon 的网页导航或布局。核心可在内部按模块组织，不因此把所有核心职责开放为第三方可替换区域。
 
-**参考事实：** [Pi 1.3.0 扩展文档](https://github.com/earendil-works/pi/blob/v1.3.0/packages/coding-agent/docs/extensions.md)列出了工具、事件、命令、会话数据及提供方等扩展能力。
+**参考事实：** [Pi 1.3.0 扩展文档](https://github.com/earendil-works/pi/blob/v1.3.0/packages/coding-agent/docs/extensions.md)列出了工具、事件、命令、会话数据及提供方等插件能力。
 
 ## 允许的前端入口
 
@@ -187,13 +187,13 @@ app 入口可以在本机回环地址托管独立工作台页面（mcp-service �
 
 只有作者明确声明 `shareable: true`、插件当前启用且用户在 MCP 服务页选择共享，工具才可列出和调用。宿主在调用时再次检查授权和代次，严格校验参数及结果，持有原插件 lease，并传递取消信号；插件应等待后端工作实际结束后再结算取消或关闭。工具不得依赖某场 Moon 聊天的审批或专用 UI；客户端负责自己的逐次审批。工具描述及 annotations 必须如实说明写入影响。
 
-MCP 服务是可启停的内置插件，使用官方服务端 SDK 2.3.1 和 Node 适配 2.1.1：统一 `/mcp` 地址，仅监听 `127.0.0.1` 固定可配置端口，校验 Host、Origin 与独立 bearer token。现代协议由 SDK handler 处理；2025 协议沿 SDK 原生 Streamable HTTP 协议会话处理初始化、取消和工具清单变更通知。协议连接仅服务 MCP，不映射 Moon 聊天或浏览器 session。客户端未刷新工具目录时重新连接；缓存旧名称的调用仍会重新授权。
+MCP 服务是核心内置功能（在设置中的“入站 MCP 服务”启用与管理），使用官方服务端 SDK 2.3.1 和 Node 适配 2.1.1：统一 `/mcp` 地址，仅监听 `127.0.0.1` 固定可配置端口，校验 Host、Origin 与独立 bearer token。现代协议由 SDK handler 处理；2025 协议沿 SDK 原生 Streamable HTTP 协议会话处理初始化、取消和工具清单变更通知。协议连接仅服务 MCP，不映射 Moon 聊天或浏览器 session。客户端未刷新工具目录时重新连接；缓存旧名称的调用仍会重新授权。
 
 `OpenCLI` 首版共享 `opencli__run`，参数为 `arguments` 原生 argv 数组，按 OpenCLI 2.0 接口执行。外部浏览器调用使用 `browser <command> --session <name>` 和原生 `--tab`；Moon 要求已安装程序提供 `--session` 和 `--profile`，不提供旧版位置参数兼容。Moon 不注入或覆盖外部 session，不增加 context_id 或任务会话 API，不因 MCP 断连或插件停用关闭外部已有页面。Moon 内部 Pi 工具继续自动注入其原生 `--session`；只有这些 Moon 创建的 session 进入自身清理清单。两条入口共用执行与截图转换，仅从 `{ ok: true, data: "…" }` 读取截图 base64，保存路径回执仍作为文本返回，图片保留原有大小上限。profile 遵从插件配置，全局管理仍在详情。
 
-日志写入属于宿主共享调用和 MCP 接入边界，独立日志插件只负责查询。记录开始、成功、失败、拒绝、取消、耗时及服务事件；默认只记录字段名/类型/长度，插件可提供明确安全的有界摘要。截断不是通用脱敏保证；不得记录 token、密码、图片 base64、type 文本、eval 脚本、完整 URL、页面正文或原始 stderr。原始业务错误可返回授权调用者，但日志只保存安全类别说明。客户端名为自报、不是认证身份；缺少或格式不允许时显示“未提供”。日志在应用数据 `logs/` 保留30天，最多10000条和8MiB先到为准；落盘故障在服务及日志页明确显示，退出等待必要写入，不覆盖原工具错误。
+日志写入属于宿主共享调用和 MCP 接入边界，设置中的“日志”页提供诊断与工具活动查询。记录开始、成功、失败、拒绝、取消、耗时及服务事件；默认只记录字段名/类型/长度，插件可提供明确安全的有界摘要。截断不是通用脱敏保证；不得记录 token、密码、图片 base64、type 文本、eval 脚本、完整 URL、页面正文或原始 stderr。原始业务错误可返回授权调用者，但日志只保存安全类别说明。客户端名为自报、不是认证身份；缺少或格式不允许时显示“未提供”。日志在应用数据 `logs/` 保留14天，最多10000条和8MiB先到为准；落盘故障在服务及日志页明确显示，退出等待必要写入，不覆盖原工具错误。
 
-MCP 服务及日志独立页面只能从各自插件详情打开。
+MCP 服务、远程访问及日志页面属于核心设置，在应用设置中打开。
 
 ## 接口与实现状态
 
@@ -206,21 +206,21 @@ MCP 服务及日志独立页面只能从各自插件详情打开。
 | 宿主容器           | `src/features/plugins/plugin-workspace.tsx`：会话右栏与轮次交付容器；仅宿主接收会话 children。 |
 | RPC 与资源         | `backend/plugin-contract.mjs`：管理、业务操作和 `pluginResource` 资源读取。                    |
 | 运行加载与注册汇总 | `backend/plugin-host.mjs`：原生 Pi 接入、插件归属、影响信息和代次。                            |
-| 独立安装示例       | `backend/plugins/example-note`：包清单、按需后台、稳定 Pi 工具和独立前端。                     |
+| 独立安装示例       | `nianagent-plugins/plugins/example-note`：包清单、按需后台、稳定 Pi 工具和独立前端。          |
 
 ### 开发来源与发布产物
 
-在 `package.json` 的 `moon` 字段声明稳定 `id`、`apiVersion: 1`，以及需要的 `app`、`pi`、`web`、`configurationSchema`、`defaultConfiguration`、`effects` 和 `contributions`。文件路径相对于包根。`hostRange` 可声明 API 版本约束，如 `^1` 或 `>=1 <2`。原生 `moon.pi` 接收 `{ configuration, application, context, scope }`。纯 Pi 扩展继续通过现有导入入口登记。
+在 `package.json` 的 `moon` 字段声明稳定 `id`、`apiVersion: 1`，以及需要的 `app`、`pi`、`web`、`configurationSchema`、`defaultConfiguration`、`effects` 和 `contributions`。文件路径相对于包根。`hostRange` 可声明 API 版本约束，如 `^1` 或 `>=1 <2`。原生 `moon.pi` 接收 `{ configuration, application, context, scope }`。纯 Pi 插件继续通过现有导入入口登记。
 
-在插件页选择「关联开发目录」。单包目录直接包含 `package.json`，多包仓库使用 `moon.plugins.json`，其 `packages` 和 `backends` 分别列出插件包与独立后台的相对目录。同一稳定 ID 的前后端呈现为一个选项，须先完成两端的本地构建。登记一次仓库后可多选插件；重新打开关联窗口即可从已登记仓库刷新目录。单端开发可以直接关联子包目录。可为关联填入独立数据目录。解除关联后，保留插件 ID 并恢复原发布来源。可用 `moon.exe --plugin-safe-mode` 或 `MOON_PLUGIN_SAFE_MODE=1` 跳过开发覆盖，再在详情解除关联。
+在插件页选择「关联开发目录」。单包目录直接包含 `package.json`，多包仓库使用 `moon.plugins.json`，其 `packages` 和 `backends` 分别列出插件包与独立后台的相对目录。同一稳定 ID 的前后端呈现为一个选项，须先完成两端的本地构建。登记一次仓库后可多选插件；重新打开关联窗口即可从已登记仓库刷新目录。单端开发可以直接关联子包目录。可为关联填入独立数据目录。解除关联后，保留插件 ID 并恢复原发布来源。可用 `app.exe --plugin-safe-mode` 或 `MOON_PLUGIN_SAFE_MODE=1` 跳过开发覆盖，再在详情解除关联。
 
 在「插件 → 发布仓库」关联官方 GitHub 仓库后，刷新目录可查看已装、生效与候选构建。勾选插件并应用更新；需要同步更新共享工作台时，页面会列出受影响插件。开发覆盖期间安装的版本保留为发布基线。插件详情可在本地开发版与已安装版本之间切换；切回安装版会记住开发目录，下次可直接切回。解除关联会忘记该目录。卸载安装版会停用插件、解除开发关联、清除安装指针并回收受管构建，保留业务数据、用户配置和开发源码。随包版本可继续使用。卸载共享工作台前须先移除依赖它的插件。
 
 在官方插件市场勾选笔记、Skill 或会话工作台时，市场会一并勾选需要安装或更新的共享服务。关联这三个插件的开发目录时，Moon 可继续使用已安装的正式工作台服务。缺少服务时，可以从关联弹窗或插件详情安装正式服务，也可以连接本机开发服务后继续关联。
 
-`@moon/plugin-sdk/vite` 导出的 `moonPluginWeb({ id, entry, application? })` 生成独立 ESM、作用域 CSS 和开发 SourceMap。React、JSX runtime 与 React DOM 在浏览器中复用宿主实例。Portal 使用 `sdk.portalContainer`，样式通过主题变量继承宿主主题。构建将产物写入 `.moon-builds/<buildId>/`，成功后原子更新 `.moon-ready.json`。编译失败写 `.moon-build-error.json`，原成功标记仍可用。短记录样例由[官方插件仓库](https://github.com/ANIAN0/nianagent-plugins)构建和发布。在插件仓库执行 `pnpm install --frozen-lockfile` 和 `pnpm --filter moon-example-note dev:web`。核心维护 [official-plugin-releases.json](../official-plugin-releases.json) 作为随包版本锁。按插件 ID 拉取 Web 和服务制品使用 `node scripts/fetch-official-plugin.mjs <插件 ID> <目标绝对目录>`，后台制品在命令末尾追加 `backend`。Windows 发行工作流可以直接读取公开的 GitHub Release。使用私有插件仓库时，可配置 `MOON_OFFICIAL_PLUGINS_READ_TOKEN`，权限限于该仓库的 Contents 读取。本地有完整制品时，可将 `MOON_OFFICIAL_PLUGIN_CACHE` 指向相应绝对目录，继续按版本锁核对坐标和包内入口。
+`@moon/plugin-sdk/vite` 导出的 `moonPluginWeb({ id, entry, application? })` 生成独立 ESM、作用域 CSS 和开发 SourceMap。React、JSX runtime 与 React DOM 在浏览器中复用宿主实例。Portal 使用 `sdk.portalContainer`，样式通过主题变量继承宿主主题。构建将产物写入 `.moon-builds/<buildId>/`，成功后原子更新 `.moon-ready.json`。编译失败写 `.moon-build-error.json`，原成功标记仍可用。短记录样例由[官方插件仓库](https://github.com/ANIAN0/nianagent-plugins)构建和发布。在插件仓库执行 `pnpm install --frozen-lockfile` 和 `pnpm --filter moon-example-note dev:web`。使用私有插件仓库时，可配置 `MOON_OFFICIAL_PLUGINS_READ_TOKEN`，权限限于该仓库的 Contents 读取。本地有完整制品时，可将 `MOON_OFFICIAL_PLUGIN_CACHE` 指向相应绝对目录。
 
-`moon.frontendOnly` 前端包复用当前后台，发布前端和后台分别保存当前与上一构建。声明 `moon.webSdkMinor` 可表达所需的 Web SDK 次版本。日志、MCP 服务和远程访问的独立 Web 制品由核心同仓装配，可执行 `node scripts/bundled-plugin-web.mjs <插件 ID> --watch`，然后关联对应的 `backend/plugins/<插件 ID>/web-app` 目录。
+`moon.frontendOnly` 前端包复用当前后台，发布前端和后台分别保存当前与上一构建。声明 `moon.webSdkMinor` 可表达所需的 Web SDK 次版本。
 
 发布目录包含 `package.json`、依赖与资源，构建 ID 由 `moon.buildId` 或 `.moon-ready.json` 声明。可在插件页安装，也可将整个目录复制到数据根下的 `plugin-packages/.inbox/<投递ID>/`，完整复制后添加同级 `<投递ID>.ready.json`。宿主按投递 ID 记录结果，将构建登记到 `releases` 并保留上一版本。相同构建 ID 需要沿用原产物，发布新产物时使用新 ID。
 
@@ -246,6 +246,4 @@ MCP 服务及日志独立页面只能从各自插件详情打开。
 
 OpenCLI 不提供手动绑定、解绑或目标状态栏。它接入网站命令和通用浏览器操作，按会话提供命名会话，浏览器环境在插件详情配置。
 
-旧 API 1 短记录示例已迁入统一插件目录，保留原工具名和既有配置；旧扩展目录不再作为新插件接入方式。历史交付读取原保存数据，不加载旧组件或重新执行业务。旧版预览请求及普通自定义工具结果继续通过核心工具记录阅读，不推断成新的明确交付。
-
-正式契约变化时同步更新本节；产品界面规则留在 DESIGN.md，README 与 AGENTS.md 只维护入口与阅读要求。
+正式契约变化时同步更新本节；README 与 AGENTS.md 只维护入口与阅读要求。

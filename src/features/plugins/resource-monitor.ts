@@ -3,9 +3,11 @@ import {
   subscribePluginEvent,
 } from "@/features/plugins/plugin-service"
 import {
-  callResourceMonitor,
-  currentResourceMonitor,
-} from "@/lib/rpc/resource-monitor"
+  findPluginByCapability,
+  subscribePluginByCapability,
+} from "./plugin-store"
+
+const PET_OVERLAY_CAPABILITY = "desktop.petOverlay"
 
 function sampleFrameRate(signal: AbortSignal) {
   if (document.hidden || signal.aborted) return Promise.resolve(-1)
@@ -75,7 +77,17 @@ async function migrateLegacyPreferences() {
   if (stored.dockMode === "edge" || stored.dockMode === "free")
     position.dockMode = stored.dockMode
 
-  await callResourceMonitor("prefsMigrate", { ...prefs, position })
+  const plugin = findPluginByCapability(PET_OVERLAY_CAPABILITY)
+  if (plugin?.state !== "active") return
+  await callPlugin(
+    plugin.id,
+    "prefsMigrate",
+    { ...prefs, position },
+    undefined,
+    undefined,
+    plugin.generation,
+    plugin.webGeneration
+  )
   if (window.localStorage.getItem(LEGACY_PREFS_KEY) === raw) {
     window.localStorage.removeItem(LEGACY_PREFS_KEY)
   }
@@ -94,66 +106,91 @@ export function observeMonitorRequests() {
         migration = undefined
       })
   }
-  const stopStatus = subscribePluginEvent(
-    "resource-monitor",
-    "overlay-status",
-    migrateLegacy
-  )
-  const stopSampling = subscribePluginEvent(
-    "resource-monitor",
-    "sample",
-    async (payload) => {
-      if (
-        !payload ||
-        typeof payload !== "object" ||
-        !("generation" in payload) ||
-        typeof payload.generation !== "number"
-      )
-        return
-      const perf = performance as Performance & {
-        memory?: { usedJSHeapSize: number }
-      }
+  let activePluginId: string | undefined
+  let stopPluginEvents: (() => void) | undefined
+
+  const bindPluginEvents = (pluginId: string | undefined) => {
+    if (pluginId === activePluginId) return
+    stopPluginEvents?.()
+    stopPluginEvents = undefined
+    activePluginId = pluginId
+    if (!pluginId) {
       cancelSample()
-      const controller = new AbortController()
-      sample = controller
-      const fps = await sampleFrameRate(controller.signal)
-      if (controller.signal.aborted) return
-      const plugin = await currentResourceMonitor(controller.signal).catch(
-        () => undefined
-      )
-      if (
-        !plugin ||
-        plugin.generation !== payload.generation ||
-        controller.signal.aborted
-      )
-        return
-      await callPlugin(
-        "resource-monitor",
-        "frontend",
-        {
-          fps,
-          heap: perf.memory?.usedJSHeapSize ?? -1,
-          resources: perf.getEntriesByType("resource").length,
-        },
-        undefined,
-        controller.signal,
-        plugin.generation,
-        plugin.webGeneration
-      ).catch(() => {})
+      return
     }
+    const stopStatus = subscribePluginEvent(
+      pluginId,
+      "overlay-status",
+      migrateLegacy
+    )
+    const stopSampling = subscribePluginEvent(
+      pluginId,
+      "sample",
+      async (payload) => {
+        if (
+          !payload ||
+          typeof payload !== "object" ||
+          !("generation" in payload) ||
+          typeof payload.generation !== "number"
+        )
+          return
+        const perf = performance as Performance & {
+          memory?: { usedJSHeapSize: number }
+        }
+        cancelSample()
+        const controller = new AbortController()
+        sample = controller
+        const fps = await sampleFrameRate(controller.signal)
+        if (controller.signal.aborted) return
+        const plugin = findPluginByCapability(PET_OVERLAY_CAPABILITY)
+        if (
+          plugin?.id !== pluginId ||
+          plugin.state !== "active" ||
+          plugin.generation !== payload.generation ||
+          controller.signal.aborted
+        )
+          return
+        await callPlugin(
+          plugin.id,
+          "frontend",
+          {
+            fps,
+            heap: perf.memory?.usedJSHeapSize ?? -1,
+            resources: perf.getEntriesByType("resource").length,
+          },
+          undefined,
+          controller.signal,
+          plugin.generation,
+          plugin.webGeneration
+        ).catch(() => {})
+      }
+    )
+    const stopCancel = subscribePluginEvent(
+      pluginId,
+      "sample-stop",
+      cancelSample
+    )
+    stopPluginEvents = () => {
+      stopStatus()
+      stopSampling()
+      stopCancel()
+    }
+  }
+
+  const syncOverlayPlugin = () => {
+    const plugin = findPluginByCapability(PET_OVERLAY_CAPABILITY)
+    bindPluginEvents(plugin?.id)
+    migrateLegacy()
+  }
+
+  const stopDescriptor = subscribePluginByCapability(
+    PET_OVERLAY_CAPABILITY,
+    syncOverlayPlugin
   )
-  const stopCancel = subscribePluginEvent(
-    "resource-monitor",
-    "sample-stop",
-    cancelSample
-  )
-  window.addEventListener("moon:plugins-changed", migrateLegacy)
-  migrateLegacy()
+  syncOverlayPlugin()
   return () => {
-    window.removeEventListener("moon:plugins-changed", migrateLegacy)
-    stopStatus()
-    stopSampling()
-    stopCancel()
+    stopDescriptor()
+    stopPluginEvents?.()
     cancelSample()
   }
 }

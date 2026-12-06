@@ -8,7 +8,7 @@ import { withRequestContext } from "./request-context.mjs"
 export async function runtimeVersion() {
   // Explicit wire compatibility, never source-file hashing on an RPC request.
   // Backend edits take effect by restarting the dev host.
-  return "moon-host-protocol-4"
+  return "moon-host-protocol-5"
 }
 export async function startRuntime(file, dispatch, publicFailure) {
   const version = await runtimeVersion()

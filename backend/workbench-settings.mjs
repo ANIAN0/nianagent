@@ -4,14 +4,6 @@ import { join } from "node:path"
 export const workbenchSettingsFile = (plugins) =>
   join(plugins, "workbench-settings.json")
 
-export function workbenchDirectories(plugins) {
-  return {
-    notes: join(plugins, "notes-workbench"),
-    skills: join(plugins, "skill-workbench"),
-    sessions: join(plugins, "session-workbench"),
-  }
-}
-
 async function readSettings(file) {
   try {
     const value = await readSavedJson(file, undefined, "工作台端口")
@@ -33,11 +25,10 @@ async function readSettings(file) {
 }
 
 export async function readWorkbenchSettings(plugins) {
-  const dirs = workbenchDirectories(plugins)
   return (
     (await readSettings(workbenchSettingsFile(plugins))) ??
-    (await readSettings(join(dirs.notes, "settings.json"))) ??
-    (await readSettings(join(dirs.skills, "settings.json"))) ?? {
+    (await readSettings(join(plugins, "notes-workbench", "settings.json"))) ??
+    (await readSettings(join(plugins, "skill-workbench", "settings.json"))) ?? {
       port: 19830,
       revision: 0,
     }

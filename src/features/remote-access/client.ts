@@ -22,7 +22,7 @@ import {
   bindRemoteStorage,
   profileSessionStorage,
 } from "@/lib/rpc/profile-storage"
-import { pluginsChanged } from "@/features/plugins/plugin-service"
+import { invalidateRemotePluginState } from "@/features/plugins/plugin-service"
 
 export type ConnectionInfo = { server: string; key: string; gateway: string }
 export function readConnection(value: string): ConnectionInfo {
@@ -275,7 +275,7 @@ export async function connectRemote(
               }
             }, 10000)
           } else if (packet.type === "plugins-changed" && ready)
-            pluginsChanged()
+            invalidateRemotePluginState()
           else if (packet.type === "ping") send({ type: "pong" })
           else if (packet.type === "pong") {
             /* Application lease renewed in both directions. */

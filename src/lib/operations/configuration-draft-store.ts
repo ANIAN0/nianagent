@@ -28,14 +28,6 @@ const revision = (value: unknown) =>
   Number.isSafeInteger(value) && Number(value) >= 0
 const text = (value: unknown) => typeof value === "string"
 const bool = (value: unknown) => typeof value === "boolean"
-function jsonObject(value: unknown) {
-  if (typeof value !== "string") return false
-  try {
-    return object(JSON.parse(value))
-  } catch {
-    return false
-  }
-}
 function bounded(value: unknown, depth = 0, budget = { count: 0 }): boolean {
   if (++budget.count > 50000 || depth > 20) return false
   if (typeof value === "string") return value.length <= maximumLength
@@ -162,38 +154,6 @@ function mcpOriginal(value: unknown) {
     return false
   }
 }
-function extension(value: unknown) {
-  return (
-    object(value) &&
-    text(value.id) &&
-    text(value.name) &&
-    text(value.description) &&
-    value.apiVersion === 1 &&
-    text(value.version) &&
-    revision(value.revision) &&
-    bool(value.enabled) &&
-    jsonObject(value.configuration) &&
-    jsonObject(value.configurationSchema) &&
-    Array.isArray(value.tools) &&
-    value.tools.every(
-      (item) =>
-        object(item) &&
-        text(item.id) &&
-        text(item.name) &&
-        text(item.description)
-    ) &&
-    Array.isArray(value.resultKinds) &&
-    value.resultKinds.every(
-      (item) =>
-        object(item) &&
-        text(item.kind) &&
-        revision(item.version) &&
-        jsonObject(item.schema)
-    ) &&
-    ["ready", "failed"].includes(String(value.state)) &&
-    revision(value.activeSessions)
-  )
-}
 function validate(value: unknown, operation: string): value is Envelope {
   if (
     !object(value) ||
@@ -257,20 +217,6 @@ function validate(value: unknown, operation: string): value is Envelope {
         identity.targetId &&
       attempt.revision === identity.revision &&
       record.revision === identity.revision
-    )
-  if (operation === "extensionConfigure")
-    return (
-      object(attempt.configuration) &&
-      attempt.configuration.id === identity.targetId &&
-      attempt.configuration.revision === identity.revision &&
-      typeof attempt.configuration.configuration === "string" &&
-      typeof attempt.configuration.enabled === "boolean" &&
-      extension(record.descriptor) &&
-      object(record.descriptor) &&
-      record.descriptor.id === identity.targetId &&
-      record.descriptor.revision === identity.revision &&
-      typeof record.enabled === "boolean" &&
-      typeof record.configuration === "string"
     )
   return false
 }
@@ -375,12 +321,14 @@ export function loadConfigurationDrafts() {
     if (
       !Array.isArray(identity) ||
       identity.length !== 2 ||
-      !["save", "mcpSave", "extensionConfigure"].includes(identity[0]) ||
+      typeof identity[0] !== "string" ||
       typeof identity[1] !== "string" ||
       identity[1].length > 256
     )
       throw new Error("配置恢复副本标识无效，原副本保留。")
-    restoreConfigurationDraft(identity[0], identity[1])
+    // Drafts for retired operations stay on disk without blocking active drafts.
+    if (identity[0] === "save" || identity[0] === "mcpSave")
+      restoreConfigurationDraft(identity[0], identity[1])
   }
 }
 export function findConfigurationDraft<R>(identity: {

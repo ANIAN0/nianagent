@@ -7,7 +7,6 @@ import { PluginHost } from "./plugin-host.mjs"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { McpService } from "./mcp.mjs"
-import { ExtensionService } from "./extensions.mjs"
 import { SessionService } from "./sessions.mjs"
 import { MaterialService } from "./materials.mjs"
 import { WorkspaceService } from "./workspaces.mjs"
@@ -52,8 +51,6 @@ export class MoonServices {
     recordStep("models")
     this.mcp = new McpService(directory)
     recordStep("mcp")
-    this.extensions = new ExtensionService(directory)
-    recordStep("extensions")
     this.plugins = new PluginHost(directory, {
       switchControl,
       authorizeSession: this.authorizeSession.bind(this),
@@ -137,17 +134,6 @@ export class MoonServices {
         list: (signal) => self.workspaces.list(signal),
         pickDirectory: (signal) => pickNativeDirectory(signal),
       },
-      extensions: {
-        list: (signal) => this.extensions.list(signal),
-        configure: (id, revision, enabled, configuration, signal) =>
-          this.extensions.configure(
-            id,
-            revision,
-            enabled,
-            configuration,
-            signal
-          ),
-      },
     })
     recordStep("plugins")
     this.coreLogs = createCoreLogsService({
@@ -168,7 +154,6 @@ export class MoonServices {
       {
         runtime: this.models.runtime.bind(this.models),
         mcp: this.mcp,
-        extensions: this.extensions,
         plugins: this.plugins,
       },
       options.diagnostics
@@ -185,6 +170,8 @@ export class MoonServices {
     this.workspaces = new WorkspaceService(directory)
     recordStep("workspaces")
     this.remoteAccess = createRemoteAccessService(directory, {
+      cancelPluginCallOnDisconnect: (input) =>
+        this.plugins.cancelRemoteCallOnDisconnect(input),
       dispatch: (operation, input, signal) =>
         (options.dispatchRequest ?? this.dispatch.bind(this))(
           operation,
@@ -218,7 +205,6 @@ export class MoonServices {
         present: this.models.present.bind(this.models),
         runtime: this.models.runtime.bind(this.models),
         mcp: this.mcp,
-        extensions: this.extensions,
         plugins: this.plugins,
         materials: this.materials,
       },
@@ -337,7 +323,6 @@ export class MoonServices {
     // 工作区和材料/回执的独立读取不应因模型配置损坏而失去恢复入口。
     const initializers = {
       models: () => this.models.initialize(),
-      extensions: () => this.extensions.discover(),
       conversations: () =>
         this.conversationStore.initialize({ recoverInterrupted: true }),
     }
@@ -372,12 +357,7 @@ export class MoonServices {
   }
   writeReceipt(operation, requestId, signal) {
     const root = receiptRootFor(operation, operations)
-    const store =
-      root === "mcp"
-        ? this.mcp.receiptStore()
-        : root === "extensions"
-          ? this.extensions.receiptStore()
-          : this.models.store
+    const store = root === "mcp" ? this.mcp.receiptStore() : this.models.store
     return readWriteReceipt(store, operation, requestId, signal)
   }
   maintenanceParticipants = new Map()
@@ -430,7 +410,6 @@ export class MoonServices {
       this.mcp,
       this.mcpGateway,
       this.remoteAccess,
-      this.extensions,
       this.plugins,
     ]) {
       try {

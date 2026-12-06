@@ -1,7 +1,7 @@
 import { join } from "node:path"
 import { validateStorage } from "./storage-validation.mjs"
 
-/** 离线目标使用同一读取者；不初始化服务依赖、不发现扩展、不连接MCP、不对账unknown。 */
+/** 离线目标使用同一读取者；不初始化服务依赖、不加载插件、不连接MCP、不对账unknown。 */
 export async function validateOfflineStorage(directory) {
   // Pi加载前固定本进程自有目录，首次legacy导入也不会借用用户agent/Temp。
   process.env.MOON_DATA_DIR = directory

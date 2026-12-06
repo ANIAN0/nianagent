@@ -4,6 +4,7 @@ import test from "node:test"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { activate } from "./mcp-gateway.mjs"
+import { LEGACY_ACTOR_ID } from "./mcp-gateway-identity.mjs"
 import http from "node:http"
 import { randomBytes } from "node:crypto"
 test("MCP 身份传输：会话隔离、并发配额、轮换撤销与现代协议", async (t) => {
@@ -128,7 +129,7 @@ test("MCP 身份传输：会话隔离、并发配额、轮换撤销与现代协�
       await readFile(join(directory, "credentials.json"), "utf8")
     )
     await op("revoke", {
-      credentialId: saved.credentials.find((c) => c.actorId === "legacy-shared")
+      credentialId: saved.credentials.find((c) => c.actorId === LEGACY_ACTOR_ID)
         .credentialId,
     })
     const a = await init(A),

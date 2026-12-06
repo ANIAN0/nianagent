@@ -39,7 +39,6 @@ function requestLabel(record: ConfigurationRecovery) {
     remove: "模型连接的原删除请求",
     mcpSave: "MCP 服务的原保存请求",
     mcpRemove: "MCP 服务的原删除请求",
-    extensionConfigure: "扩展的原配置请求",
     authStart: "模型连接的原授权任务",
   }
   return labels[record.operation]

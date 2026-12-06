@@ -76,6 +76,20 @@ test("新模块后台激活失败保留旧组合，成功后一同恢复页面�
         moon: {
           id,
           apiVersion: 1,
+          schemaVersion: 2,
+          name: id,
+          version: "1.0.0",
+          ui: { summary: "Bookmark fixture" },
+          dependencies: ["moon-workbench"],
+          compatibility: {
+            webSdk: "^2.0.0",
+            ...(frontend && { backend: "^1.0.0" }),
+          },
+          contributions: {
+            pages: [
+              { id: "workbench", title: id, host: "workbench", path: "/" + id },
+            ],
+          },
           hostRange: "^1",
           buildId,
           ...(frontend
@@ -84,7 +98,6 @@ test("新模块后台激活失败保留旧组合，成功后一同恢复页面�
                 app: entry,
                 appRuntime: "on-demand-process",
                 operations: {},
-                workbenchModule: id,
               }),
         },
       })
@@ -222,7 +235,13 @@ for (const restore of [false, true]) {
         ]) {
           const manifest = {
             entries: { app: "fixture.mjs" },
-            desktopCapabilities: [cap],
+            capabilities: {
+              backend: [
+                cap === "translation"
+                  ? "desktop.translation"
+                  : "desktop.screenPin",
+              ],
+            },
             desktopActivation: "host",
             appRuntime: "on-demand-process",
             operations: {},

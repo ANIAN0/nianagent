@@ -82,11 +82,11 @@ const capabilityGroups = [
     ],
   },
   {
-    title: "Agent 扩展与工具",
+    title: "Agent 插件与工具",
     capabilities: [
       [
-        "Agent 工具与扩展",
-        "外部插件通过清单声明 piTools、sessionHooks（如 session_shutdown 回调）或 Pi 扩展入口向会话注册工具，不再在核心硬编码特定插件钩子；内置文件写入/修改交付由核心会话适配器统一标注。",
+        "Agent 工具与插件",
+        "外部插件通过清单声明 piTools、sessionHooks（如 session_shutdown 回调）或 Pi 原生插件入口向会话注册工具，不再在核心硬编码特定插件钩子；内置文件写入/修改交付由核心会话适配器统一标注。",
       ],
       [
         "共享工具与 MCP",

@@ -22,12 +22,12 @@ export const serviceRegistry = {
     storage: "授权任务及原操作身份",
   },
   sessions: {
-    ready: ["models", "extensions"],
+    ready: ["models"],
     source: "backend/sessions.mjs",
     storage: "Pi 会话与生效配置",
   },
   conversations: {
-    ready: ["models", "extensions", "conversations"],
+    ready: ["models", "conversations"],
     source: "backend/conversations.mjs",
     storage: "Pi 正文、会话元数据和输入/命令回执",
   },
@@ -55,11 +55,6 @@ export const serviceRegistry = {
     ready: [],
     source: "backend/mcp.mjs",
     storage: "MCP 配置、目录缓存与写入回执",
-  },
-  extensions: {
-    ready: ["extensions"],
-    source: "backend/extensions.mjs",
-    storage: "扩展发现与启用配置",
   },
   writeReceipt: {
     ready: [],
@@ -130,7 +125,7 @@ export function receiptRootFor(operation, operations) {
   const definition = operations?.[operation]
   if (!definition) throw new Error(`未知操作 ${operation}，无法确定回执归属。`)
   const root = serviceRoot(definition.method)
-  return root === "mcp" || root === "extensions" ? root : "models"
+  return root === "mcp" ? root : "models"
 }
 export function operationDependencies(method) {
   // 命令原回执独立可读；命令接受流程自己捕获准备故障并保存拒绝终态。

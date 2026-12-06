@@ -6,18 +6,37 @@ import type { PluginWebSDK } from "./plugin-api"
 
 export function pluginWebHostExtras(
   id: string,
+  declared: readonly string[],
   scopedSignal: (signal?: AbortSignal) => AbortSignal
 ): Pick<PluginWebSDK["host"], "storage" | "files" | "runtimeSnapshot"> {
   const storageKey = (key: string) => {
-    if (
-      (id === "agents-md" && key === "agents-md:last-publication") ||
-      (id === "project-manager" &&
-        key.startsWith("moon.project-manager.receipt."))
-    )
-      return key
     if (key.length === 0 || key.length > 256)
       throw new Error("插件存储键无效。")
     return `moon.plugin.${id}:${key}`
+  }
+  // Move historical unscoped keys once. All subsequent reads use the same namespace.
+  const legacy = [
+    { plugin: "agents-md", name: "agents-md:last-publication" },
+    { plugin: "project-manager", prefix: "moon.project-manager.receipt." },
+  ]
+  scopedSignal().throwIfAborted()
+  const keys = Array.from({ length: profileLocalStorage.length }, (_, index) =>
+    profileLocalStorage.key(index)
+  )
+  for (const key of keys) {
+    if (
+      !key ||
+      !legacy.some(
+        ({ plugin, name, prefix }) =>
+          id === plugin && (key === name || (prefix && key.startsWith(prefix)))
+      )
+    )
+      continue
+    const value = profileLocalStorage.getItem(key)
+    const next = storageKey(key)
+    if (value !== null && profileLocalStorage.getItem(next) === null)
+      profileLocalStorage.setItem(next, value)
+    profileLocalStorage.removeItem(key)
   }
   return {
     storage: {
@@ -27,11 +46,11 @@ export function pluginWebHostExtras(
         profileLocalStorage.setItem(storageKey(key), value)
       },
     },
-    ...(id === "logs" && {
+    ...(declared.includes("web.runtimeSnapshot") && {
       runtimeSnapshot: (signal?: AbortSignal) =>
         rpcCall("pluginRuntimeSnapshot", {}, scopedSignal(signal)),
     }),
-    ...(id === "file-workbench" && {
+    ...(declared.includes("web.files") && {
       files: {
         async tools(sessionId, signal) {
           const current = await rpcCall(

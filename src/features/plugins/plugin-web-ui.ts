@@ -37,6 +37,7 @@ import {
   EmptyDescription,
 } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import {
   Select,
   SelectContent,
@@ -131,6 +132,7 @@ export const pluginWebUi = {
   EmptyTitle,
   EmptyDescription,
   Input,
+  Textarea,
   Select,
   SelectContent,
   SelectItem,

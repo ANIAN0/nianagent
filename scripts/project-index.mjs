@@ -25,10 +25,6 @@ export const directoryRules = {
     "共享检查与发行流程",
     "自动化流程与运行源码分开，检查使用同一项目命令。",
   ],
-  apps: [
-    "独立工作台应用",
-    "工作台页面、同源 HTTP 入口与服务器适配集中在 apps/workbench。",
-  ],
   packages: [
     "可独立消费的公开包",
     "版本化 SDK 在核心之外提供公开接口和构建工具。",
@@ -69,14 +65,6 @@ export const directoryRules = {
   backend: [
     "Node 本机业务服务与契约",
     "Pi SDK、持久化和业务执行留在宿主，不进入正式网页包。",
-  ],
-  "backend/plugins": [
-    "应用插件的 host / pi / web 贡献",
-    "同一能力跨端聚合，运行环境按 manifest 入口区分；共享契约不激活插件。",
-  ],
-  "backend/extensions": [
-    "Pi 扩展适配",
-    "沿用 Pi 扩展边界，与应用插件的生命周期分开。",
   ],
   "src-tauri": [
     "桌面程序与原生配置",
@@ -148,10 +136,6 @@ export const directoryRules = {
     "工具权限与逐次审批",
     "会话权限候选与实际待审批调用分开表达。",
   ],
-  "src/features/extensions": [
-    "Pi扩展的配置与页面贡献",
-    "Pi扩展来源管理与应用插件的启停生命周期分开。",
-  ],
   "src/features/materials": [
     "消息材料选择、预览及重试来源",
     "准备材料不等于发送或采用；草稿材料与原上传身份保持对应。",
@@ -208,58 +192,6 @@ export const directoryRules = {
     "本机与远程共享RPC调用边界",
     "正式调用只选择传输，操作名和载荷沿同一业务契约。",
   ],
-  "backend/extensions/modules/example-note": [
-    "内置便笺扩展的Pi入口",
-    "在Pi扩展边界注册便笺能力，与网页贡献配合。",
-  ],
-  "backend/plugins/file-workbench": [
-    "文件工作栏的宿主、Pi与网页贡献",
-    "文件预览、Git差异和选区引用共享只读宿主及材料边界。",
-  ],
-  "backend/plugins/board": [
-    "本机多 Agent 异步协作消息板与任务租约插件",
-    "共享无副作用契约、宿主 SQLite 落盘、Pi 工具与管理页。",
-  ],
-  "backend/plugins/selection-translate": [
-    "全局划词翻译插件",
-    "插件启停绑定桌面宿主内的快捷键和译文窗口。",
-  ],
-  "backend/plugins/resource-monitor": [
-    "当前 Moon 实例资源监视器",
-    "插件启停管理置顶桌面窗口，按需采集进程与前端性能。",
-  ],
-  "backend/plugins/screen-pin": [
-    "Windows 全局截图与置顶贴图",
-    "插件管理快捷键和桌面窗口生命周期。",
-  ],
-  "backend/plugins/opencli": [
-    "OpenCLI安装管理和显式浏览器绑定",
-    "官方软件与后台由插件拥有，可信共享契约不激活连接。",
-  ],
-  "backend/plugins/memos": [
-    "Memos 直连插件的宿主、Pi 与网页贡献",
-    "直连自托管 Memos HTTP API，分离公开配置与实例凭据，提供读写分离工具。",
-  ],
-  "backend/plugins/keydex": [
-    "Keydex 直连插件的宿主、Pi 与网页贡献",
-    "自动发现并直连本机 Keydex agent-server HTTP 接口，提供读写分离的 PM、知识库、协作与通知工具。",
-  ],
-  "backend/plugins/git-repos": [
-    "本地 Git 仓库索引与标签管理插件",
-    "登记、检索和克隆本地 Git 仓库，比较跟踪分支并按用户选择快进更新，向 Pi 与 MCP 提供索引工具。",
-  ],
-  "backend/plugins/filebrowser": [
-    "FileBrowser直连插件的宿主、Pi与网页贡献",
-    "兼容已归档的 FileBrowser 既有实例，通过 HTTP 提供读写分离工具并在文件完整下载后提交。",
-  ],
-  "backend/plugins/remote-access": [
-    "evework连接、远程目录和文件上传",
-    "连接身份、客户端归属和上传材料保持在同一插件边界。",
-  ],
-  "backend/plugins/remote-access/noise": [
-    "远程Noise通道及消息分帧",
-    "加密握手与业务RPC调度分开，网页和宿主复用协议。",
-  ],
   "public/fonts/source-han-sans": [
     "思源黑体变量字体及正式许可证",
     "产品正常显示不依赖外部字体服务。",
@@ -314,6 +246,8 @@ export function prohibitedReason(path, purpose = "") {
     return "临时文件或机器产物禁止进入 Git"
   if (/^(?:AGENTS|DESIGN|ARCHITECTURE)\.md$|^\.agents\//.test(path))
     return "本地规则和开发规范应保留在已忽略位置"
+  if (/^docs\/plans(\/|$)/i.test(path))
+    return "内部规划文档应保留在 .dev/plans/，禁止写入 docs/plans/"
   if (
     /\.(?:md|html|txt)$/i.test(path) &&
     /(?:^|\/)(?:task|plan|review|report|acceptance|implementation|verification|design-proposal)(?:[-_.]|$)/i.test(
@@ -578,6 +512,33 @@ export function collectProject() {
         code: "directory",
         message: "新增顶层目录未声明职责与允许内容",
       })
+    if (file.diskState === "file" && file.path.endsWith(".md")) {
+      const mdSource = readFileSync(resolve(projectRoot, file.path), "utf8")
+      const ownerDir = dirname(resolve(projectRoot, file.path))
+      for (const match of mdSource.matchAll(/\[[^\]]*\]\(([^)\s]+)\)/g)) {
+        const rawTarget = match[1].split("#")[0].split("?")[0]
+        if (!rawTarget || /^(?:https?:|mailto:|data:|#)/i.test(match[1]))
+          continue
+        const resolvedTarget = resolve(ownerDir, rawTarget)
+        if (!existsSync(resolvedTarget))
+          issues.push({
+            path: file.path,
+            code: "broken-doc-link",
+            message: `文档相对链接指向不存在的目标：${match[1]}`,
+          })
+      }
+      for (const match of mdSource.matchAll(
+        /`(?:\.\/)?(scripts\/[A-Za-z0-9._/-]+\.(?:mjs|js|ts|ps1))`/g
+      )) {
+        const scriptRef = match[1]
+        if (!existsSync(resolve(projectRoot, scriptRef)))
+          issues.push({
+            path: file.path,
+            code: "broken-doc-script",
+            message: `文档引用的脚本不存在：${scriptRef}`,
+          })
+      }
+    }
   }
   const pendingRegistrations = []
   for (const path of Object.keys(registered))

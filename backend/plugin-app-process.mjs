@@ -26,15 +26,7 @@ const allowed = {
     "verify",
   ]),
   diagnostics: new Set(["append"]),
-  workbench: new Set([
-    "connection",
-    "status",
-    "reload",
-    "save",
-    "quiesce",
-    "resume",
-    "close",
-  ]),
+  workbench: new Set(["connection", "status", "quiesce", "resume", "close"]),
   desktop: new Set([
     "setTranslationEnabled",
     "setScreenPinHotkeysEnabled",
@@ -90,9 +82,7 @@ export function canCallAppHost(caps, group, key) {
 export function createProcessApplication(build, runtime, options) {
   const spec = build.manifest
   const caps = runtime.capabilities
-  const allowedForBuild = (group, key) =>
-    canCallAppHost(caps, group, key) &&
-    ((group !== "host" && group !== "mcp") || spec.id === "project-manager")
+  const allowedForBuild = (group, key) => canCallAppHost(caps, group, key)
   const calls = new Map()
   let sequence = 0
   let processHandle,
@@ -115,8 +105,6 @@ export function createProcessApplication(build, runtime, options) {
   function getWorkbench() {
     return (workbenchSupervisor ??= caps.workbench({
       status: {},
-      reload: {},
-      save: {},
     }))
   }
 
@@ -364,7 +352,9 @@ export function createProcessApplication(build, runtime, options) {
           const original = calls.get(packet.requestId)
           const cleanup =
             original?.method === "close" &&
-            (["android-control", "desktop-control"].includes(spec.id) ||
+            ((packet.group === "processes" &&
+              packet.key === "exec" &&
+              runtime.closeExec) ||
               (packet.group === "desktop" &&
                 desktopSwitches.has(packet.key) &&
                 packet.args?.[0] === false) ||
@@ -424,13 +414,6 @@ export function createProcessApplication(build, runtime, options) {
                 : undefined
             args = [{ ...args[0], signal, onOutput }]
           }
-          if (packet.group === "host") {
-            check(
-              args[0] === "pluginCall" &&
-                ["agents-md", "skill-workbench"].includes(args[1]?.id),
-              "插件间调用超出项目管理能力范围。"
-            )
-          }
           if (packet.group === "secrets" && packet.key === "migrateGroupOnce") {
             check(packet.hasCallback === true, "缺少凭据迁移转换方法。")
             args = [
@@ -461,7 +444,7 @@ export function createProcessApplication(build, runtime, options) {
                   headers: supervisor.requestHeaders?.() ?? {},
                 }
               }
-              if (["status", "reload", "save"].includes(packet.key))
+              if (packet.key === "status")
                 return supervisor.baseOperations[packet.key].execute(
                   args[0] ?? {},
                   undefined,
@@ -522,6 +505,8 @@ export function createProcessApplication(build, runtime, options) {
               }
               if (packet.key === "supervise")
                 return supervise(handle, args[0], signal)
+              if (cleanup && runtime.closeExec)
+                return runtime.processes.execForClose(args[0])
               if (args[0].onQuiesce === "keep")
                 return runtime.processes.execForTask(args[0])
             }
@@ -570,7 +555,7 @@ export function createProcessApplication(build, runtime, options) {
     status = "正在唤醒"
     const launch = async () => {
       try {
-        const instance = await caps.processes.supervise({
+        const instance = await runtime.launchWorker({
           name: "plugin-app",
           binary: process.execPath,
           args: [worker],
@@ -619,12 +604,14 @@ export function createProcessApplication(build, runtime, options) {
                   directory: caps.directory,
                   operations: Object.keys(spec.operations),
                   grants: Object.fromEntries(
-                    Object.entries(allowed).map(([group, methods]) => [
-                      group,
-                      [...methods].filter((method) =>
-                        allowedForBuild(group, method)
-                      ),
-                    ])
+                    Object.entries(allowed)
+                      .map(([group, methods]) => [
+                        group,
+                        [...methods].filter((method) =>
+                          allowedForBuild(group, method)
+                        ),
+                      ])
+                      .filter(([, methods]) => methods.length)
                   ),
                 },
                 signal

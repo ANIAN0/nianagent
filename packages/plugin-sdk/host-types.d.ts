@@ -76,7 +76,7 @@ export type ConversationFileArtifact = {
   operation: "write" | "edit"
 }
 
-export type ExtensionPresentation = {
+export type PluginDelivery = {
   /** 所属真实工具调用位置，跟随会话分支恢复 */
   originId?: string
   /** 交付所属插件；卸载后仍保留身份 */
@@ -134,7 +134,7 @@ export type ConversationChatTool = {
   /**  */
   artifact?: ConversationFileArtifact
   /**  */
-  presentation?: ExtensionPresentation
+  presentation?: PluginDelivery
 }
 
 export type InstalledEditor = { name: string; path: string }

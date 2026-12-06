@@ -12,7 +12,6 @@ import { materialOperations } from "./material-contract.mjs"
 import { queueOperations } from "./queue-contract.mjs"
 import { controlOperations } from "./conversation-control-contract.mjs"
 import { mcpOperations } from "./mcp-contract.mjs"
-import { extensionOperations } from "./extension-contract.mjs"
 import { scheduleOperations } from "./schedule-contract.mjs"
 import { logsOperations } from "./logs-contract.mjs"
 import { mcpGatewayOperations } from "./mcp-gateway-contract.mjs"
@@ -29,7 +28,6 @@ export const operations = mergeOperationGroups(
   bootOperations,
   telemetryOperations,
   pluginOperations,
-  extensionOperations,
   writeReceiptOperations,
   queueOperations,
   materialOperations,
@@ -133,7 +131,7 @@ export const operations = mergeOperationGroups(
       input: ["sessionId", "cwd", "toolIds", "instructionScope"],
       result: "SessionConfiguration",
       condition:
-        "新建省略 revision；更新必须带当前 revision，cwd 不可变。锁内复查版本，未知/重复工具拒绝。现有正式会话的指令与扩展、MCP 资源未变化时，可直接在其中切换已登记的工具。否则构建真实 Pi 会话成功才提交。rename 前取消无写入，提交后取消不回滚，可读取确认。正在运行的会话拒绝更改。",
+        "新建省略 revision；更新必须带当前 revision，cwd 不可变。锁内复查版本，未知/重复工具拒绝。现有正式会话的指令与插件、MCP 资源未变化时，可直接在其中切换已登记的工具。否则构建真实 Pi 会话成功才提交。rename 前取消无写入，提交后取消不回滚，可读取确认。正在运行的会话拒绝更改。",
       errors:
         "版本冲突、目录无效、工具不可用、指令读取失败、会话忙、存储失败。",
       effect:
@@ -486,8 +484,6 @@ export const transportRecoveryByOperation = {
   mcpSave: "check",
   mcpRemove: "check",
   mcpTest: "reload",
-  extensionList: "reload",
-  extensionConfigure: "check",
   writeReceiptRead: "reload",
   conversationPermissionRead: "reload",
   conversationPermissionSet: "check",

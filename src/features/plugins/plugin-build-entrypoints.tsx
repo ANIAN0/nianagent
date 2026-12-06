@@ -26,6 +26,38 @@ const outcomes = {
   running: "仍在执行",
 }
 
+function parseCliArguments(input: string) {
+  const args: string[] = []
+  let quote: "'" | '"' | undefined
+  let value = ""
+  let started = false
+  for (let index = 0; index < input.length; index++) {
+    const char = input[index]
+    const next = input[index + 1]
+    if (!quote && /\s/.test(char)) {
+      if (started) args.push(value)
+      value = ""
+      started = false
+      continue
+    }
+    started = true
+    if (
+      char === "\\" &&
+      next &&
+      ((quote === '"' && next === '"') ||
+        (!quote && (next === '"' || next === "'" || /\s/.test(next))))
+    ) {
+      value += next
+      index++
+    } else if (!quote && (char === "'" || char === '"')) quote = char
+    else if (char === quote) quote = undefined
+    else value += char
+  }
+  if (quote) throw new Error("参数中的引号尚未闭合。")
+  if (started) args.push(value)
+  return args
+}
+
 export function PluginBuildEntrypoints({
   plugin,
 }: {
@@ -64,7 +96,10 @@ export function PluginBuildEntrypoints({
   )
     return null
   return (
-    <div className="flex min-w-0 flex-col gap-3" aria-label="插件调试入口">
+    <div
+      className="flex min-w-0 flex-col gap-3 border-t border-border/60 pt-4"
+      aria-label="插件调试入口"
+    >
       {plugin.staticService && (
         <Button
           type="button"
@@ -94,7 +129,7 @@ export function PluginBuildEntrypoints({
               }}
               disabled={busy}
             >
-              <SelectTrigger id="moon-cli-command" className="h-8 text-xs">
+              <SelectTrigger id="moon-cli-command">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -110,27 +145,25 @@ export function PluginBuildEntrypoints({
             <FieldLabel htmlFor="moon-cli-args">参数（可选）</FieldLabel>
             <Input
               id="moon-cli-args"
-              className="h-8 text-xs"
-              placeholder="空格分隔参数"
+              variant="compact"
+              placeholder={'例如 --name "项目 A"'}
               value={argsInput}
               disabled={busy}
               onChange={(event) => setArgsInput(event.target.value)}
             />
           </Field>
           <Button
-            size="sm"
+            type="button"
             disabled={busy}
             onClick={() =>
               void run(async () => {
+                const parsedArgs = parseCliArguments(argsInput)
                 const id = crypto.randomUUID()
                 const controller = new AbortController()
                 abort.current = controller
                 setRunningCli(true)
                 setCallId(id)
                 setReceipt(undefined)
-                const parsedArgs = argsInput.trim()
-                  ? argsInput.trim().split(/\s+/)
-                  : []
                 try {
                   setReceipt(
                     await rpcCall(
@@ -155,7 +188,7 @@ export function PluginBuildEntrypoints({
           </Button>
           {runningCli && (
             <Button
-              size="sm"
+              type="button"
               variant="ghost"
               onClick={() => abort.current?.abort()}
             >
@@ -164,7 +197,7 @@ export function PluginBuildEntrypoints({
           )}
           {callId && !busy && (
             <Button
-              size="sm"
+              type="button"
               variant="outline"
               onClick={() =>
                 void run(async () => {

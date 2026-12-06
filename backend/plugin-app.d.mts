@@ -217,13 +217,6 @@ export interface PluginStorage {
     value: unknown,
     options?: { signal?: AbortSignal }
   ): Promise<void>
-  updateJson<T extends { revision: number }>(
-    relativeFile: string,
-    fallback: T,
-    expectedRevision: number,
-    updater: (current: T) => Promise<T> | T,
-    options?: { label?: string; signal?: AbortSignal }
-  ): Promise<T>
 }
 
 export interface PluginSecrets {
@@ -314,33 +307,80 @@ export interface PluginProcesses {
   supervise(spec: SuperviseSpec): Promise<SupervisedProcess>
 }
 
+export interface PluginWorkbench {
+  isRunning(): Promise<boolean>
+  baseUrl(): string
+  requestHeaders(): Record<string, string>
+  resolvedBaseUrl(): Promise<string>
+  baseOperations: { status: PluginOperation }
+  statusText(): string
+  quiesce(): Promise<void>
+  resume(): Promise<void>
+  close(): Promise<void>
+}
+
 export interface PluginHostContext<TConfig = Record<string, unknown>> {
   directory: string
   configuration: TConfig
   generation: number
-  isActive(): boolean
-  lease<T>(action: () => T | Promise<T>): Promise<T>
   emit(event: string, payload: unknown): void
-  logs: import("./activity-log.mjs").ActivityLog
   scope: PluginScope
-  processes: PluginProcesses
   tasks: PluginTasks
-  storage: PluginStorage
-  secrets: PluginSecrets
-  dispatch(
-    operation: string,
-    input: Record<string, unknown>,
+  keepAlive(): () => void
+  processes?: PluginProcesses
+  storage?: PluginStorage
+  secrets?: PluginSecrets
+  dispatch?(
+    operation: "pluginCall",
+    input: {
+      id: string
+      operation: string
+      payload: string
+      sessionId?: string
+    },
     signal?: AbortSignal
-  ): Promise<unknown>
-  dataRoot(): string
-  materials: Pick<
+  ): Promise<{ payload: string; generation: number }>
+  materials?: Pick<
     import("./materials.mjs").MaterialService,
-    "directory" | "selection" | "upload" | "prepare" | "uploadAdoption"
+    "selection" | "prepare"
   >
-  sessions: Pick<import("./sessions.mjs").SessionService, "identity" | "cwd">
-  workspaces: Pick<import("./workspaces.mjs").WorkspaceService, "list"> & {
+  projects?: Partial<
+    Pick<
+      ReturnType<typeof import("./project-registry.mjs").createProjectRegistry>,
+      "list" | "register" | "unregister"
+    >
+  >
+  workspaces?: {
     pickDirectory(signal?: AbortSignal): Promise<string | null>
   }
+  mcp?: {
+    personal(): Promise<{ path: string; names: string[] }>
+    cleanupEvidence(cwd: string, name: string): Promise<unknown>
+    removeVerified(
+      cwd: string,
+      name: string,
+      proof: unknown,
+      token: string,
+      signal?: AbortSignal
+    ): Promise<unknown>
+    definitions(): Promise<unknown>
+    saveDefinition(input: unknown, signal?: AbortSignal): Promise<unknown>
+    trust(path: string, decision: unknown): Promise<unknown>
+    verify(path: string, name: string, signal?: AbortSignal): Promise<unknown>
+  }
+  workbench?(
+    operations: Partial<Record<"status", Omit<PluginOperation, "execute">>>
+  ): PluginWorkbench
+  diagnostics?: { append(event: Record<string, unknown>): Promise<unknown> }
+  setTranslationEnabled?(enabled: boolean): Promise<unknown>
+  setScreenPinHotkeysEnabled?(enabled: boolean): Promise<unknown>
+  onScreenPinHotkey?(listener: (action: number | "restore") => void): () => void
+  onOverlayAction?(listener: (event: unknown) => void): () => void
+  agentActivitySummary?(): Promise<unknown>
+  onAgentRunFinished?(listener: (event: unknown) => void): () => void
+  onAgentActivityChange?(listener: (summary: unknown) => void): () => void
+  overlayPanel?(action: string, params?: object): Promise<unknown>
+  workbenchSessionUrl?(path: string): Promise<string>
 }
 export type ActivatePlugin<TConfig = Record<string, unknown>> = (
   host: PluginHostContext<TConfig>

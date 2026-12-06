@@ -10,14 +10,12 @@ async function readOptional(file) {
     return null
   }
 }
-/** 启动确认只解析已落盘schema，不借读取触发unknown对账、重发、队列投递或扩展加载。 */
+/** 启动确认只解析已落盘schema，不借读取触发unknown对账、重发、队列投递或插件加载。 */
 export async function validateStorage(ready, directory) {
   await ready.models()
   await ready.conversations()
   await ready.sessions()
   await ready.mcp()
-  // Optional extension corruption remains visible in extensions.list. It may
-  // disable those extensions, but cannot prevent an independent local chat.
   await ready.workspaces()
   await ready.schedules?.()
   await validateQueueAndMaintenance(ready, directory)
