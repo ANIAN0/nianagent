@@ -3,10 +3,23 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
+import { setTimeout as delay } from "node:timers/promises"
+import { PluginHost } from "../backend/plugin-host.mjs"
+import {
+  connectScreenPinHost,
+  acceptScreenPinMessage,
+  closeScreenPinHost,
+} from "../backend/native-screen-pin.mjs"
+import {
+  connectTranslationHost,
+  acceptTranslationReply,
+  closeTranslationHost,
+} from "../backend/native-translation.mjs"
 import { PluginBuildStore, readPluginBuild } from "../backend/plugin-builds.mjs"
 import { PublishedPlugins } from "../backend/plugin-published.mjs"
 import {
   createSwitchOwner,
+  enablePluginSwitch,
   setWorkerSwitch,
 } from "../backend/desktop-switches.mjs"
 import { createRemoteAccessService } from "../backend/remote-access/host.mjs"
@@ -148,3 +161,120 @@ test("新模块后台激活失败保留旧组合，成功后一同恢复页面�
   assert.deepEqual(await builds.selection(id), pointer)
   await restarted.recoverGroup()
 })
+
+for (const restore of [false, true]) {
+  test(
+    restore
+      ? "重启恢复可见贴图时唤醒执行器"
+      : "无贴图冷启动不创建 worker，首次热键原样投递",
+    async (t) => {
+      const root = await mkdtemp(join(tmpdir(), "moon-desktop-start-"))
+      t.after(() => rm(root, { recursive: true, force: true }))
+      const pid = process.env.MOON_DESKTOP_PID
+      process.env.MOON_DESKTOP_PID = String(process.pid)
+      const switches = []
+      connectScreenPinHost((packet) => {
+        switches.push(["screenPin", packet.enabled])
+        acceptScreenPinMessage({
+          operation: "$screenPinHotkeysReply",
+          id: packet.id,
+        })
+      })
+      connectTranslationHost((packet) => {
+        switches.push(["translation", packet.enabled])
+        acceptTranslationReply({
+          operation: "$selectionTranslateReply",
+          id: packet.id,
+        })
+      })
+      t.after(() => {
+        closeScreenPinHost()
+        closeTranslationHost()
+        if (pid === undefined) delete process.env.MOON_DESKTOP_PID
+        else process.env.MOON_DESKTOP_PID = pid
+      })
+      const host = new PluginHost(root, {
+        switchControl: {
+          createSwitchOwner,
+          enablePluginSwitch,
+          setWorkerSwitch,
+        },
+      })
+      const delivered = []
+      host.ports.notify = (packet) => {
+        if (packet.event?.event === "received")
+          delivered.push(packet.event.payload)
+      }
+      await writeFile(
+        join(root, "fixture.mjs"),
+        `
+      export async function activate(host) {
+        host.onScreenPinHotkey?.(action => host.emit("received", action))
+        return { async close() {} }
+      }
+    `
+      )
+      const entries = []
+      try {
+        for (const [id, cap] of [
+          ["selection-translate", "translation"],
+          ["screen-pin", "screenPin"],
+        ]) {
+          const manifest = {
+            entries: { app: "fixture.mjs" },
+            desktopCapabilities: [cap],
+            desktopActivation: "host",
+            appRuntime: "on-demand-process",
+            operations: {},
+            appIdleMs: 100,
+          }
+          const entry = {
+            id,
+            manifest,
+            enabled: true,
+            configuration: "{}",
+            state: "disabled",
+            generation: 0,
+            source: root,
+            backendBuild: { id, root, manifest },
+          }
+          entries.push(entry)
+          if (restore && cap === "screenPin") {
+            const dir = join(host.dataDirectory(entry), "screen-pin")
+            await mkdir(dir, { recursive: true })
+            await writeFile(
+              join(dir, "session.xml"),
+              "<PinSession><Hidden>false</Hidden><Pins><PinRecord><Closed>false</Closed></PinRecord></Pins></PinSession>"
+            )
+          }
+          await host.start(entry)
+          assert.equal(entry.state, "active", entry.error)
+          if (!restore || cap === "translation")
+            assert.equal(entry.application.status(), "按需启动")
+        }
+        assert.deepEqual(switches, [
+          ["translation", true],
+          ["screenPin", true],
+        ])
+        if (!restore)
+          acceptScreenPinMessage({ operation: "$screenPinHotkey", action: 1 })
+        for (let i = 0; !delivered.length && i < 200; i++) await delay(10)
+        assert.deepEqual(delivered, [restore ? "restore" : 1])
+        for (
+          let i = 0;
+          entries[1].application.status() !== "按需启动" && i < 200;
+          i++
+        )
+          await delay(10)
+        assert.equal(entries[1].application.status(), "按需启动")
+      } finally {
+        for (const entry of entries.reverse())
+          await entry.runtime?.close(() => entry.application?.close())
+      }
+      assert.deepEqual(switches.slice(2), [
+        ["screenPin", false],
+        ["translation", false],
+      ])
+    }
+  )
+}

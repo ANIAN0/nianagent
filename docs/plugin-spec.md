@@ -216,6 +216,8 @@ MCP 服务及日志独立页面只能从各自插件详情打开。
 
 在「插件 → 发布仓库」关联官方 GitHub 仓库后，刷新目录可查看已装、生效与候选构建。勾选插件并应用更新；需要同步更新共享工作台时，页面会列出受影响插件。开发覆盖期间安装的版本保留为发布基线，解除开发关联后生效。
 
+在官方插件市场勾选笔记、Skill 或会话工作台时，市场会一并勾选需要安装或更新的共享服务。关联这三个插件的开发目录时，Moon 可继续使用已安装的正式工作台服务。缺少服务时，可以从关联弹窗或插件详情安装正式服务，也可以连接本机开发服务后继续关联。
+
 `@moon/plugin-sdk/vite` 导出的 `moonPluginWeb({ id, entry, application? })` 生成独立 ESM、作用域 CSS 和开发 SourceMap。React、JSX runtime 与 React DOM 在浏览器中复用宿主实例。Portal 使用 `sdk.portalContainer`，样式通过主题变量继承宿主主题。构建将产物写入 `.moon-builds/<buildId>/`，成功后原子更新 `.moon-ready.json`。编译失败写 `.moon-build-error.json`，原成功标记仍可用。短记录样例由[官方插件仓库](https://github.com/ANIAN0/nianagent-plugins)构建和发布。在插件仓库执行 `pnpm install --frozen-lockfile` 和 `pnpm --filter moon-example-note dev:web`。核心维护 [official-plugin-releases.json](../official-plugin-releases.json) 作为随包版本锁。按插件 ID 拉取 Web 和服务制品使用 `node scripts/fetch-official-plugin.mjs <插件 ID> <目标绝对目录>`，后台制品在命令末尾追加 `backend`。Windows 发行工作流可以直接读取公开的 GitHub Release。使用私有插件仓库时，可配置 `MOON_OFFICIAL_PLUGINS_READ_TOKEN`，权限限于该仓库的 Contents 读取。本地有完整制品时，可将 `MOON_OFFICIAL_PLUGIN_CACHE` 指向相应绝对目录，继续按版本锁核对坐标和包内入口。
 
 `moon.frontendOnly` 前端包复用当前后台，发布前端和后台分别保存当前与上一构建。声明 `moon.webSdkMinor` 可表达所需的 Web SDK 次版本。日志、MCP 服务和远程访问的独立 Web 制品由核心同仓装配，可执行 `node scripts/bundled-plugin-web.mjs <插件 ID> --watch`，然后关联对应的 `backend/plugins/<插件 ID>/web-app` 目录。
@@ -223,6 +225,9 @@ MCP 服务及日志独立页面只能从各自插件详情打开。
 发布目录包含 `package.json`、依赖与资源，构建 ID 由 `moon.buildId` 或 `.moon-ready.json` 声明。可在插件页安装，也可将整个目录复制到数据根下的 `plugin-packages/.inbox/<投递ID>/`，完整复制后添加同级 `<投递ID>.ready.json`。宿主按投递 ID 记录结果，将构建登记到 `releases` 并保留上一版本。相同构建 ID 需要沿用原产物，发布新产物时使用新 ID。
 
 ### 按需后台、CLI 和本机服务
+
+- 按需进程可以在 `moon` 中设置 `desktopActivation: "host"`，同时在 `desktopCapabilities` 声明 `translation` 或 `screenPin`。宿主在插件启停时管理对应 Rust 开关和代次。该模式与 `appStartup: "eager"` 互斥。省略该字段的制品沿用原有 worker 开关接口。
+- `screenPin` 执行器在激活时通过 `host.onScreenPinHotkey` 订阅动作。宿主在首次按键时唤醒执行器并投递原始动作（1–4），冷启动有可见贴图时投递 `"restore"`。执行器在界面启动及窗口存活期间持有保活句柄，最后一个窗口所属进程退出时释放。
 
 - 按需后台在 `moon.operations` 声明操作的严格输入和输出 schema。在 `activate(host)` 返回的 `operations` 中实现相应 `execute(input, context, signal)`，并提供 `close()`。`host.keepAlive()` 返回释放函数。宿主可跨边界代理 JSON 存储、凭据组、短时进程，以及明确授权的工作区、项目和材料方法。`moon.piTools` 可把操作映射到稳定工具名，工具可以通过 `context.onUpdate()` 报告进度。`shareable: true` 允许该工具进入现有 MCP 授权目录。短记录包提供完整声明示例。
 - `moon.cli` 是具名命令表。命令声明 `entry` 与 `runtime`，运行方式支持 `node` 或本机可执行文件 `native`。可设置固定 `args`、`timeoutMs` 和 `forwardArgs`。每次调用携带 `callId`，执行受理后固定构建。通过 `pluginCliStatus` 核对原始回执，丢失进程结果时返回 `unknown`。

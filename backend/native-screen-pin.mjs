@@ -1,5 +1,57 @@
 import { randomUUID } from "node:crypto"
 
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
+
+function parseVisiblePinsXml(xml) {
+  if (!/<PinSession\b/i.test(xml)) return null
+  if (/<Hidden>\s*true\s*<\/Hidden>/i.test(xml)) return false
+  // 匹配根级当前分组（位于 Pins 之后或之前，排除 PinRecord 内部的 Group）
+  const withoutPins = xml.replace(/<Pins\b[\s\S]*?<\/Pins>/i, "")
+  const currentGroup =
+    withoutPins.match(/<Group>([\s\S]*?)<\/Group>/i)?.[1]?.trim() || "默认"
+  const records = xml.match(/<PinRecord\b[\s\S]*?<\/PinRecord>/gi) || []
+  for (const record of records) {
+    if (!/<Closed>\s*false\s*<\/Closed>/i.test(record)) continue
+    const group =
+      record.match(/<Group>([\s\S]*?)<\/Group>/i)?.[1]?.trim() || "默认"
+    if (group === currentGroup) return true
+  }
+  return false
+}
+
+export async function hasVisibleSavedPins(dataDir) {
+  const base = join(dataDir, "screen-pin", "session.xml")
+  for (const file of [base, `${base}.bak`]) {
+    try {
+      const xml = await readFile(file, "utf8")
+      const parsed = parseVisiblePinsXml(xml)
+      if (parsed !== null) return parsed
+    } catch {
+      // 主文件不存在或损坏时尝试 .bak 回退
+    }
+  }
+  return false
+}
+
+// Worker subscriptions are local to this activation; a cold worker receives the triggering event after warm().
+export function createScreenPinDelivery() {
+  const listeners = new Set()
+  return {
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    async deliver(action, warm, active) {
+      if (!active()) return
+      await warm()
+      if (!active()) return
+      if (!listeners.size) throw new Error("截图执行器未订阅热键。")
+      for (const listener of listeners) listener(action)
+    },
+  }
+}
+
 let send
 const pending = new Map()
 const hotkeyListeners = new Set()

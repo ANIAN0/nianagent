@@ -38,3 +38,26 @@ export function setWorkerSwitch(key, owner, enabled, apply) {
   slot.pending = change.catch(() => {})
   return change
 }
+
+// Start releasing immediately on disable, even while a UI worker is still closing.
+export async function enablePluginSwitch(key, owner, apply, scope) {
+  let releasing
+  const release = () => {
+    owner.exited = true
+    releasing ??= setWorkerSwitch(key, owner, false, apply).catch((error) => {
+      releasing = undefined
+      throw error
+    })
+    return releasing
+  }
+  scope.guard()
+  scope.signal.addEventListener(
+    "abort",
+    () => {
+      void release().catch(() => {})
+    },
+    { once: true }
+  )
+  scope.onDispose(release)
+  await setWorkerSwitch(key, owner, true, apply)
+}

@@ -6,6 +6,8 @@ import { setTranslationEnabled } from "./native-translation.mjs"
 import {
   setScreenPinHotkeysEnabled,
   onScreenPinHotkey,
+  createScreenPinDelivery,
+  hasVisibleSavedPins,
 } from "./native-screen-pin.mjs"
 import { onOverlayAction, overlayPanel } from "./native-overlay.mjs"
 import { loadPiSdk } from "./pi-sdk.mjs"
@@ -1203,6 +1205,12 @@ export class PluginHost {
     return { url, buildId: build.buildId }
   }
 
+  async workbenchDependency() {
+    this.assertLocalManagement()
+    await this.discover()
+    return this.workbench.dependencyStatus()
+  }
+
   async workbenchDevelopment(action, port, identity, token) {
     this.assertLocalManagement()
     await this.discover()
@@ -1939,10 +1947,21 @@ export class PluginHost {
               })
             },
           }
+          const hostDesktop =
+            entry.backendBuild && entry.manifest.desktopActivation === "host"
+          const delivery =
+            hostDesktop &&
+            entry.manifest.desktopCapabilities.includes("screenPin")
+              ? createScreenPinDelivery()
+              : undefined
           entry.runtime = createPluginRuntime(entry, common, {
-            setTranslationEnabled,
-            setScreenPinHotkeysEnabled,
-            onScreenPinHotkey,
+            setTranslationEnabled: hostDesktop
+              ? undefined
+              : setTranslationEnabled,
+            setScreenPinHotkeysEnabled: hostDesktop
+              ? undefined
+              : setScreenPinHotkeysEnabled,
+            onScreenPinHotkey: delivery?.subscribe ?? onScreenPinHotkey,
             onOverlayAction,
             agentActivitySummary: () =>
               this.petActivity(this.ports.agentActivitySummary()),
@@ -2014,6 +2033,50 @@ export class PluginHost {
               entry.runtime,
               { url, timeout, switchControl: this.ports.switchControl }
             )
+            if (hostDesktop) {
+              const scope = entry.runtime.scope
+              const switches = this.ports.switchControl
+              const owner = switches.createSwitchOwner(entry.id, generation)
+              if (entry.manifest.desktopCapabilities.includes("translation")) {
+                await switches.enablePluginSwitch(
+                  "setTranslationEnabled",
+                  owner,
+                  setTranslationEnabled,
+                  scope
+                )
+              }
+              if (delivery) {
+                const available = () =>
+                  entry.enabled &&
+                  entry.generation === generation &&
+                  scope.phase === "active" &&
+                  !this.closed &&
+                  !this.frozen
+                const deliver = (action) =>
+                  delivery.deliver(action, () => application.warm(), available)
+                const configure = (enabled) => {
+                  if (enabled) {
+                    // Subscribe after acquiring the switch and before Rust registers the keys.
+                    scope.onDispose(
+                      onScreenPinHotkey((action) => {
+                        void deliver(action).catch((error) => {
+                          if (available()) entry.error = safeError(error)
+                        })
+                      })
+                    )
+                  }
+                  return setScreenPinHotkeysEnabled(enabled)
+                }
+                await switches.enablePluginSwitch(
+                  "setScreenPinHotkeysEnabled",
+                  owner,
+                  configure,
+                  scope
+                )
+                if (await hasVisibleSavedPins(directory))
+                  await deliver("restore")
+              }
+            }
             if (entry.warmBuild || entry.manifest.appStartup === "eager")
               await application.warm()
           } else {
@@ -2163,6 +2226,7 @@ export class PluginHost {
       revision: entry.revision,
       generation: entry.generation,
       webGeneration: entry.webGeneration,
+      workbenchModule: entry.manifest?.workbenchModule,
       ...(entry.development ||
       entry.publishedBuild ||
       entry.publishedFrontendBuild ||

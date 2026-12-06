@@ -81,6 +81,35 @@
   padding-top: 24px;
   border-top: 1px solid var(--border);
 }
+.settings-shortcut-row {
+  display: grid;
+  gap: 8px 16px;
+  padding-block: 12px;
+}
+.settings-shortcut-row:last-child {
+  padding-block-end: 0;
+}
+.settings-shortcut-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+.settings-shortcut-binding {
+  max-width: 100%;
+  min-width: 0;
+}
+@container model-content (min-width: 640px) {
+  .settings-shortcut-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .settings-shortcut-controls {
+    display: grid;
+    grid-template-columns: 10rem auto;
+  }
+}
 .settings-facts {
   display: grid;
   grid-template-columns: 112px minmax(0, 1fr);
