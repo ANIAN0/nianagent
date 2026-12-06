@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
     sync::{
         Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -28,6 +28,7 @@ pub struct OverlayRuntime {
     last_perf_log: Mutex<Option<Instant>>,
     panel_focused: AtomicBool,
     owner_generation: Mutex<u64>,
+    hide_sequence: AtomicU64,
 }
 
 impl OverlayRuntime {
@@ -39,6 +40,7 @@ impl OverlayRuntime {
             last_perf_log: Mutex::new(None),
             panel_focused: AtomicBool::new(false),
             owner_generation: Mutex::new(0),
+            hide_sequence: AtomicU64::new(0),
         }
     }
 
@@ -82,7 +84,7 @@ impl OverlayRuntime {
 
         #[repr(C)]
         #[allow(non_snake_case)]
-        struct ProcessMemoryCounters {
+        struct ProcessMemoryCountersEx {
             cb: u32,
             PageFaultCount: u32,
             PeakWorkingSetSize: usize,
@@ -93,13 +95,14 @@ impl OverlayRuntime {
             QuotaNonPagedPoolUsage: usize,
             PagefileUsage: usize,
             PeakPagefileUsage: usize,
+            PrivateUsage: usize,
         }
 
         #[link(name = "kernel32")]
         unsafe extern "system" {
             fn K32GetProcessMemoryInfo(
                 process: HANDLE,
-                ppsmemcounters: *mut ProcessMemoryCounters,
+                ppsmemcounters: *mut ProcessMemoryCountersEx,
                 cb: u32,
             ) -> i32;
         }
@@ -172,10 +175,10 @@ impl OverlayRuntime {
             unsafe {
                 let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
                 if !handle.is_null() {
-                    let mut counters: ProcessMemoryCounters = std::mem::zeroed();
-                    counters.cb = std::mem::size_of::<ProcessMemoryCounters>() as u32;
+                    let mut counters: ProcessMemoryCountersEx = std::mem::zeroed();
+                    counters.cb = std::mem::size_of::<ProcessMemoryCountersEx>() as u32;
                     if K32GetProcessMemoryInfo(handle, &mut counters, counters.cb) != 0 {
-                        mem_bytes = counters.WorkingSetSize as u64;
+                        mem_bytes = counters.PrivateUsage as u64;
                     }
 
                     let mut creation: FILETIME = std::mem::zeroed();
@@ -261,6 +264,7 @@ pub fn disable_if_owner(app: &AppHandle, generation: u64) -> Result<(), String> 
 }
 
 fn destroy_panel(app: &AppHandle, runtime: &OverlayRuntime) -> Result<(), String> {
+    runtime.hide_sequence.fetch_add(1, Ordering::AcqRel);
     if let Some(panel) = app.get_webview_window(PANEL_LABEL) {
         #[cfg(windows)]
         crate::pet_clipboard::stop(&panel);
@@ -283,7 +287,12 @@ pub fn control_panel(
     if generation < *owner {
         return Err("桌面浮窗代次已经过期。".into());
     }
-    *owner = generation;
+    if *owner != generation {
+        if *owner != 0 {
+            destroy_panel(app, &runtime)?;
+        }
+        *owner = generation;
+    }
     let params = &command["params"];
     match command["action"].as_str() {
         Some("destroy") => destroy_panel(app, &runtime),
@@ -318,7 +327,7 @@ pub fn control_panel(
             }
             Ok(())
         }
-        Some("toggle") => toggle_panel(app, &runtime, params),
+        Some("toggle") => toggle_panel(app, &runtime, params, generation),
         _ => Err("未知的桌面浮窗操作。".into()),
     }
 }
@@ -327,6 +336,7 @@ fn toggle_panel(
     app: &AppHandle,
     runtime: &OverlayRuntime,
     anchor: &serde_json::Value,
+    generation: u64,
 ) -> Result<(), String> {
     let coordinate = |key| {
         anchor[key]
@@ -346,7 +356,7 @@ fn toggle_panel(
         .ok_or("面板缩放比例无效。")?;
     if let Some(panel) = app.get_webview_window(PANEL_LABEL) {
         if panel.is_visible().unwrap_or(false) {
-            return hide_panel(&panel);
+            return hide_panel(&panel, generation);
         }
     }
     let monitors = app
@@ -418,7 +428,7 @@ fn toggle_panel(
                     return;
                 }
                 if !focused && was_focused {
-                    let _ = hide_panel(&observed);
+                    let _ = hide_panel(&observed, generation);
                 }
             }
         });
@@ -430,6 +440,7 @@ fn toggle_panel(
     panel
         .set_size(tauri::PhysicalSize::new(width as u32, height as u32))
         .map_err(|error| error.to_string())?;
+    runtime.hide_sequence.fetch_add(1, Ordering::AcqRel);
     runtime.panel_focused.store(false, Ordering::Release);
     panel.show().map_err(|error| error.to_string())?;
     panel.set_focus().map_err(|error| error.to_string())?;
@@ -445,13 +456,38 @@ fn toggle_panel(
     Ok(())
 }
 
-fn hide_panel(panel: &tauri::WebviewWindow) -> Result<(), String> {
+fn hide_panel(panel: &tauri::WebviewWindow, generation: u64) -> Result<(), String> {
     if !panel.is_visible().unwrap_or(false) {
         return Ok(());
     }
     #[cfg(windows)]
     crate::pet_clipboard::stop(panel);
     panel.hide().map_err(|error| error.to_string())?;
+    let runtime = panel.state::<OverlayRuntime>();
+    let sequence = runtime.hide_sequence.fetch_add(1, Ordering::AcqRel) + 1;
+    let app = panel.app_handle().clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        let runtime = app.state::<OverlayRuntime>();
+        // control_panel serializes reopen, replacement and destruction under this lock.
+        let owner = runtime
+            .owner_generation
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if idle_panel_matches(
+            generation,
+            sequence,
+            *owner,
+            runtime.hide_sequence.load(Ordering::Acquire),
+        ) && app
+            .get_webview_window(PANEL_LABEL)
+            .is_some_and(|panel| matches!(panel.is_visible(), Ok(false)))
+        {
+            if let Err(error) = destroy_panel(&app, &runtime) {
+                log::warn!("闲置浮窗面板销毁失败：{error}");
+            }
+        }
+    });
     let _ = panel.emit("moon://pet-panel-visible", false);
     let backend = panel.state::<crate::models::ModelBackend>();
     backend.send_host_notification(&serde_json::json!({
@@ -459,12 +495,34 @@ fn hide_panel(panel: &tauri::WebviewWindow) -> Result<(), String> {
     }))
 }
 
+fn idle_panel_matches(owner: u64, hide: u64, current_owner: u64, current_hide: u64) -> bool {
+    owner == current_owner && hide == current_hide
+}
+
+#[cfg(test)]
+mod panel_idle_tests {
+    use super::idle_panel_matches;
+
+    #[test]
+    fn only_the_latest_hide_of_the_current_owner_expires() {
+        assert!(!idle_panel_matches(3, 1, 3, 2)); // reopened
+        assert!(!idle_panel_matches(3, 1, 3, 3)); // hidden again
+        assert!(!idle_panel_matches(3, 3, 4, 3)); // new owner
+        assert!(idle_panel_matches(4, 5, 4, 5));
+    }
+}
+
 #[tauri::command]
-pub fn pet_panel_hide(window: tauri::WebviewWindow) -> Result<(), String> {
+pub async fn pet_panel_hide(window: tauri::WebviewWindow) -> Result<(), String> {
     if window.label() != PANEL_LABEL {
         return Err("该窗口不是桌面浮窗面板。".into());
     }
-    hide_panel(&window)
+    let runtime = window.state::<OverlayRuntime>();
+    let owner = runtime
+        .owner_generation
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    hide_panel(&window, *owner)
 }
 
 #[tauri::command]

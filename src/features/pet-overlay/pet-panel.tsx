@@ -191,7 +191,7 @@ export function PetPanel({
       {activeTab === "sessions" ? (
         <div className="flex min-h-0 flex-1 flex-col">
           {/* 筛选栏 */}
-          <div className="flex items-center justify-between gap-1.5 px-3 py-2">
+          <div className="flex items-center justify-between gap-1.5 px-3 py-2.5">
             <div className="flex items-center gap-1">
               {SOURCE_OPTIONS.map((opt) => {
                 const active = sourceFilter === opt.id
@@ -200,7 +200,7 @@ export function PetPanel({
                     key={opt.id}
                     type="button"
                     onClick={() => onSourceChange(opt.id)}
-                    className="cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors"
+                    className="h-7 cursor-pointer rounded-lg px-2.5 text-[11px] font-medium transition-colors"
                     style={{
                       backgroundColor: active
                         ? "var(--pet-primary)"
@@ -218,18 +218,18 @@ export function PetPanel({
               onClick={onRefreshSessions}
               title="刷新最近会话"
               aria-label="刷新最近会话"
-              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md transition-colors"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:opacity-80"
               style={{
                 backgroundColor: "var(--pet-surface-subtle)",
                 color: "var(--pet-muted)",
               }}
             >
-              <RefreshCw className="h-3 w-3" />
+              <RefreshCw className="h-3.5 w-3.5" />
             </button>
           </div>
 
           {/* 会话列表 */}
-          <div className="pet-panel-scroll flex-1 space-y-1 px-2.5 pb-2">
+          <div className="pet-panel-scroll flex-1 space-y-1.5 px-2.5 pb-2.5">
             {!sessions ? (
               <div
                 className="flex h-36 items-center justify-center text-xs"

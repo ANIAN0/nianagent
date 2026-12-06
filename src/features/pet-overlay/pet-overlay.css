@@ -88,26 +88,46 @@
 .pet-session-row {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.55rem 0.4rem;
-  border-bottom: 1px solid var(--pet-border);
+  gap: 0.625rem;
+  padding: 0.625rem 0.75rem;
+  border-radius: 0.625rem;
+  background: var(--pet-surface-subtle);
+  transition: background-color 140ms ease;
+}
+.pet-session-row:hover {
+  background: var(--pet-surface-hover);
 }
 .pet-copy-action,
 .pet-approval-action {
   cursor: pointer;
-  border-radius: 0.4rem;
-  padding: 0.4rem 0.55rem;
-  font-size: 0.75rem;
+  border-radius: 0.375rem;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  transition:
+    background-color 140ms ease,
+    opacity 140ms ease;
 }
 .pet-copy-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 0.625rem;
   flex-shrink: 0;
-  background: var(--pet-surface-subtle);
+  background: var(--pet-surface-strong);
+  color: var(--pet-foreground);
+  border: 1px solid var(--pet-border);
 }
 .pet-copy-action:hover {
   background: var(--pet-surface-hover);
 }
+.pet-copy-action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
 .pet-approval-action {
-  margin: 0.4rem 0.6rem 0;
+  margin: 0.5rem 0.625rem 0;
+  padding: 0.5rem 0.75rem;
   background: var(--pet-surface-subtle);
   text-align: left;
 }

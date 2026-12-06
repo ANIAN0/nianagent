@@ -85,6 +85,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "time",
+ "tokio",
  "url",
  "uuid",
  "webview2-com",
