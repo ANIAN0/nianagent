@@ -476,8 +476,7 @@ impl ModelBackend {
                             continue;
                         }
                         if value["operation"] == "$notify" {
-                            // 后端主动通知（如插件包任务完成）：转成 Tauri event，
-                            // 远程/Web 端不经过此通道，由各自轮询兜底。
+                            // Forward plugin state and runtime events through one desktop channel.
                             if let Some(app) = host_app.as_ref() {
                                 let _ = app.emit("moon://plugins-state", value["event"].clone());
                             }

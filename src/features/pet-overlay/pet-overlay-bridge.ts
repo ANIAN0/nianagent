@@ -81,7 +81,7 @@ export function subscribeOverlayEvents(handlers: {
     if (
       !data ||
       data.type !== "plugin-event" ||
-      data.pluginId !== "resource-monitor"
+      typeof data.pluginId !== "string"
     )
       return
     if (data.event === "recent-sessions" && data.payload) {

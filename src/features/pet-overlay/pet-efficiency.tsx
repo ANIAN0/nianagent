@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react"
 import { Input } from "@/components/ui/input"
 
 type Clip = { id: string; text: string }
-type Staged = Clip & { source: "staged"; createdAt: string }
 type Snippet = Clip & {
   title: string
   group: string
@@ -31,11 +30,7 @@ export function copyEfficiencyText(text: string) {
 }
 
 function subscribeLibrary(
-  event:
-    | "staged.invalidated"
-    | "snippet.invalidated"
-    | "prefs.updated"
-    | "clipboard.invalidated",
+  event: "snippet.invalidated" | "prefs.updated" | "clipboard.invalidated",
   update: (payload: unknown) => void
 ) {
   return listen<{
@@ -46,7 +41,7 @@ function subscribeLibrary(
   }>("moon://plugins-state", ({ payload }) => {
     if (
       payload?.type === "plugin-event" &&
-      payload.pluginId === "resource-monitor" &&
+      typeof payload.pluginId === "string" &&
       payload.event === event
     )
       update(payload.payload)
@@ -171,7 +166,7 @@ function useClipboard(refreshKey: number) {
 
 function useLibrary<T>(
   operation: string,
-  event: "staged.invalidated" | "snippet.invalidated",
+  event: "snippet.invalidated",
   refreshKey: number
 ) {
   const [data, setData] = useState<T>()
@@ -229,32 +224,17 @@ function useRowFeedback() {
 }
 
 export function ClipboardTab() {
-  const [view, setView] = useState<"clipboard" | "staged">("clipboard")
   const [reload, setReload] = useState(0)
-  const [reloadStaged, setReloadStaged] = useState(0)
   const [confirmClear, setConfirmClear] = useState(false)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState("")
   const clipboard = useClipboard(reload)
-  const staged = useLibrary<{ items: Staged[] }>(
-    "stagedList",
-    "staged.invalidated",
-    reloadStaged
-  )
   const rowFeedback = useRowFeedback()
 
   const snapshot = clipboard.result
   const source = snapshot?.status.source
   const local = source === "local"
   const entries = snapshot?.items ?? []
-  const drafts = staged.data?.items ?? []
-
-  function selectView(next: typeof view) {
-    if (next === view) return
-    setView(next)
-    setConfirmClear(false)
-    setActionError("")
-  }
 
   async function runAction(
     id: string,
@@ -279,9 +259,7 @@ export function ClipboardTab() {
     setBusy(true)
     setActionError("")
     try {
-      if (view === "staged") {
-        await library("stagedClear")
-      } else if (source === "system" && snapshot) {
+      if (source === "system" && snapshot) {
         await invoke("pet_clipboard_clear", { epoch: snapshot.status.epoch })
       } else {
         await library("clipboardLocalClear")
@@ -308,44 +286,17 @@ export function ClipboardTab() {
     )
   }
 
-  const canClear =
-    view === "staged"
-      ? drafts.length > 0
-      : Boolean(source) && (!local || entries.length > 0)
+  const canClear = Boolean(source) && (!local || entries.length > 0)
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between gap-2 px-3 py-2.5">
-        <div
-          className="inline-flex h-7 items-center rounded-lg p-0.5"
-          style={{ backgroundColor: "var(--pet-surface-subtle)" }}
+        <span
+          className="text-[11px] font-medium"
+          style={{ color: "var(--pet-muted)" }}
         >
-          {(
-            [
-              { id: "clipboard", label: "剪贴板" },
-              { id: "staged", label: "暂存草稿" },
-            ] as const
-          ).map((tab) => {
-            const active = view === tab.id
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => selectView(tab.id)}
-                className="h-6 cursor-pointer rounded-md px-2.5 text-[11px] font-medium transition-colors"
-                style={{
-                  backgroundColor: active
-                    ? "var(--pet-surface-strong)"
-                    : "transparent",
-                  color: active ? "var(--pet-foreground)" : "var(--pet-muted)",
-                }}
-              >
-                {tab.label}
-              </button>
-            )
-          })}
-        </div>
+          {local ? "本地剪贴板" : "系统剪贴板"}
+        </span>
 
         {confirmClear ? (
           <div className="flex items-center gap-1">
@@ -400,131 +351,57 @@ export function ClipboardTab() {
       )}
 
       <div className="pet-panel-scroll flex-1 space-y-1.5 px-2.5 pb-2.5">
-        {view === "clipboard" ? (
-          <>
-            {snapshot?.fallback && (
-              <div
-                className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px]"
-                style={{
-                  backgroundColor: "var(--pet-surface-subtle)",
-                  color: "var(--pet-muted)",
-                }}
-              >
-                <span>
-                  {snapshot.status.historyEnabled === false
-                    ? "系统剪贴板历史未开启，已切回本地记录"
-                    : "系统剪贴板暂不可用，已切回本地记录"}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setReload((v) => v + 1)}
-                  className="pet-copy-action"
-                >
-                  重试
-                </button>
-              </div>
-            )}
-            {clipboard.error ? (
-              <div className="flex h-36 flex-col items-center justify-center gap-2 px-4 text-center">
-                <p className="text-xs" style={{ color: "var(--pet-muted)" }}>
-                  {clipboard.error}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setReload((v) => v + 1)}
-                  className="pet-copy-action"
-                >
-                  重试
-                </button>
-              </div>
-            ) : !snapshot ? (
-              <div
-                className="flex h-36 items-center justify-center text-xs"
-                style={{ color: "var(--pet-muted)" }}
-              >
-                正在读取剪贴板…
-              </div>
-            ) : entries.length === 0 ? (
-              <div
-                className="flex h-36 items-center justify-center text-xs"
-                style={{ color: "var(--pet-muted)" }}
-              >
-                暂无剪贴板记录
-              </div>
-            ) : (
-              entries.map(({ id, text }) => {
-                const fb =
-                  rowFeedback.feedback?.id === id
-                    ? rowFeedback.feedback.label
-                    : undefined
-                return (
-                  <div
-                    key={id}
-                    className="rounded-xl p-2.5 transition-colors"
-                    style={{ backgroundColor: "var(--pet-surface-subtle)" }}
-                  >
-                    <p
-                      className="line-clamp-4 text-xs leading-relaxed break-words whitespace-pre-wrap"
-                      title={text}
-                    >
-                      {text}
-                    </p>
-                    <div className="mt-2 flex items-center justify-end gap-1.5">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        className="pet-copy-action"
-                        onClick={() => saveAsSnippet(id, text)}
-                      >
-                        {fb === "已存为常用" ? "已存" : "存为常用"}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        className="pet-copy-action"
-                        onClick={() =>
-                          void runAction(id, "已复制", () =>
-                            copyEfficiencyText(text)
-                          )
-                        }
-                      >
-                        {fb === "已复制" ? "已复制" : "复制"}
-                      </button>
-                    </div>
-                  </div>
-                )
-              })
-            )}
-          </>
-        ) : staged.error ? (
-          <div className="flex h-36 flex-col items-center justify-center gap-2 px-4 text-center">
-            <p className="text-xs" style={{ color: "var(--pet-muted)" }}>
-              {staged.error}
-            </p>
+        {snapshot?.fallback && (
+          <div
+            className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px]"
+            style={{
+              backgroundColor: "var(--pet-surface-subtle)",
+              color: "var(--pet-muted)",
+            }}
+          >
+            <span>
+              {snapshot.status.historyEnabled === false
+                ? "系统剪贴板历史未开启，已切回本地记录"
+                : "系统剪贴板暂不可用，已切回本地记录"}
+            </span>
             <button
               type="button"
-              onClick={() => setReloadStaged((v) => v + 1)}
+              onClick={() => setReload((v) => v + 1)}
               className="pet-copy-action"
             >
               重试
             </button>
           </div>
-        ) : !staged.data ? (
-          <div
-            className="flex h-36 items-center justify-center text-xs"
-            style={{ color: "var(--pet-muted)" }}
-          >
-            正在读取暂存…
+        )}
+        {clipboard.error ? (
+          <div className="flex h-36 flex-col items-center justify-center gap-2 px-4 text-center">
+            <p className="text-xs" style={{ color: "var(--pet-muted)" }}>
+              {clipboard.error}
+            </p>
+            <button
+              type="button"
+              onClick={() => setReload((v) => v + 1)}
+              className="pet-copy-action"
+            >
+              重试
+            </button>
           </div>
-        ) : drafts.length === 0 ? (
+        ) : !snapshot ? (
           <div
             className="flex h-36 items-center justify-center text-xs"
             style={{ color: "var(--pet-muted)" }}
           >
-            暂无暂存草稿
+            正在读取剪贴板…
+          </div>
+        ) : entries.length === 0 ? (
+          <div
+            className="flex h-36 items-center justify-center text-xs"
+            style={{ color: "var(--pet-muted)" }}
+          >
+            暂无剪贴板记录
           </div>
         ) : (
-          drafts.map(({ id, text }) => {
+          entries.map(({ id, text }) => {
             const fb =
               rowFeedback.feedback?.id === id
                 ? rowFeedback.feedback.label
@@ -542,6 +419,14 @@ export function ClipboardTab() {
                   {text}
                 </p>
                 <div className="mt-2 flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="pet-copy-action"
+                    onClick={() => saveAsSnippet(id, text)}
+                  >
+                    {fb === "已存为常用" ? "已存" : "存为常用"}
+                  </button>
                   <button
                     type="button"
                     disabled={busy}

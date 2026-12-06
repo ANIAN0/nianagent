@@ -245,11 +245,7 @@ export function PetPanel({
                 <button
                   type="button"
                   onClick={onRefreshSessions}
-                  className="cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium"
-                  style={{
-                    backgroundColor: "var(--pet-surface-subtle)",
-                    color: "var(--pet-foreground)",
-                  }}
+                  className="pet-copy-action"
                 >
                   重试
                 </button>

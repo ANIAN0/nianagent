@@ -313,17 +313,21 @@ pub fn control_panel(
             let route = params["route"].as_str().ok_or("缺少主窗口路由。")?;
             if !matches!(
                 route,
-                "pet-settings" | "pet-characters" | "main" | "project-manager"
+                "pet-settings" | "pet-characters" | "main" | "plugin-page"
             ) {
                 return Err("不支持此主窗口路由。".into());
             }
             crate::window_lifecycle::show_main(app)?;
-            if route == "project-manager" {
-                app.emit_to("main", "moon://open-project-manager", params)
+            if route == "plugin-page" {
+                app.emit_to("main", "moon://open-plugin-page", params)
                     .map_err(|error| error.to_string())?;
             } else if route != "main" {
-                app.emit_to("main", "moon://open-pet-settings", route)
-                    .map_err(|error| error.to_string())?;
+                app.emit_to(
+                    "main",
+                    "moon://open-plugin-page",
+                    serde_json::json!({ "alias": route }),
+                )
+                .map_err(|error| error.to_string())?;
             }
             Ok(())
         }
@@ -536,13 +540,7 @@ pub async fn pet_panel_library(
     }
     if !matches!(
         operation.as_str(),
-        "prefsGet"
-            | "clipboardLocalList"
-            | "clipboardLocalClear"
-            | "snippetList"
-            | "snippetSave"
-            | "stagedList"
-            | "stagedClear"
+        "prefsGet" | "clipboardLocalList" | "clipboardLocalClear" | "snippetList" | "snippetSave"
     ) {
         return Err("当前面板无法执行此操作。".into());
     }
@@ -550,7 +548,7 @@ pub async fn pet_panel_library(
         let backend = window.state::<crate::models::ModelBackend>();
         let timeout = Duration::from_secs(10);
         let plugins = backend.internal("pluginList", serde_json::json!({}), timeout)?;
-        let plugin = plugins
+        let plugin = plugins["plugins"]
             .as_array()
             .and_then(|items| {
                 items
@@ -578,7 +576,7 @@ pub async fn configure_plugin(app: AppHandle, enabled: Option<bool>) -> Result<(
         let backend = app.state::<crate::models::ModelBackend>();
         let timeout = Duration::from_secs(60);
         let plugins = backend.internal("pluginList", serde_json::json!({}), timeout)?;
-        let plugin = plugins
+        let plugin = plugins["plugins"]
             .as_array()
             .and_then(|items| items.iter().find(|item| item["id"] == "resource-monitor"))
             .ok_or("找不到桌面浮窗插件。")?;
