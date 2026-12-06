@@ -67,7 +67,18 @@ export function createWorkbenchSupervisor(plugins, logs) {
   )
   const installedRelease = async () => {
     if (pluginRelease) return pluginRelease
-    if (packaged) return readWorkbenchRelease(sharedDir, activeReleaseFile)
+    if (packaged) {
+      return readWorkbenchRelease(sharedDir, activeReleaseFile).catch(
+        (error) => {
+          if (
+            error.code === "ENOENT" &&
+            error.path === join(sharedDir, activeReleaseFile)
+          )
+            return null
+          throw error
+        }
+      )
+    }
     const { workbench } = JSON.parse(
       await readFile(
         join(repoRoot, ".dev/official-runtime/current.json"),
@@ -269,7 +280,13 @@ export function createWorkbenchSupervisor(plugins, logs) {
 
   const startChild = async (port) => {
     const release = await installedRelease()
-    check(release, "尚未安装工作台服务。")
+    if (!release)
+      throw Object.assign(
+        new Error(
+          "尚未安装共享工作台服务。请在插件详情安装正式服务，或连接本地工作台服务。"
+        ),
+        { category: "config_error" }
+      )
     const standaloneEntry =
       pluginRelease?.entry ?? resolve(sharedDir, release.directory, "server.js")
     if (!(await exists(standaloneEntry)))
@@ -313,7 +330,8 @@ export function createWorkbenchSupervisor(plugins, logs) {
         {
           cwd: dirname(standaloneEntry),
           env: { ...env, MOON_BACKEND_PID: String(process.pid) },
-          stdio: ["ignore", "pipe", "pipe"],
+          // The Windows launcher uses an open stdin pipe as its lifetime signal.
+          stdio: ["pipe", "pipe", "pipe"],
           windowsHide: true,
         }
       )
@@ -620,6 +638,22 @@ export function createWorkbenchSupervisor(plugins, logs) {
       } catch (error) {
         if (error.code === "ENOENT") return ""
         throw error
+      }
+    },
+    async dependencyStatus() {
+      const installedBuildId = await this.installedBuildId()
+      const candidate = development
+      const developmentConnected = Boolean(
+        candidate && (await probeInstance(candidate.port, 5000, candidate))
+      )
+      const snapshot = this.runtimeSnapshot()[0]
+      return {
+        dataRoot: resolve(plugins, ".."),
+        ...(installedBuildId && { installedBuildId }),
+        ...(candidate && { developmentId: candidate.identity }),
+        developmentConnected,
+        running: candidate ? developmentConnected : running,
+        statusLabel: snapshot?.statusLabel ?? "已停止",
       }
     },
     async connectDevelopment(candidate) {

@@ -100,6 +100,17 @@ export const pluginSchemas = {
   WorkbenchRecoveryState: o({
     pending: { anyOf: [r("WorkbenchRecovery"), { type: "null" }] },
   }),
+  WorkbenchDependency: o(
+    {
+      dataRoot: s("本地共享工作台使用的数据根目录"),
+      installedBuildId: id,
+      developmentId: id,
+      developmentConnected: { type: "boolean" },
+      running: { type: "boolean" },
+      statusLabel: s("共享进程的当前状态"),
+    },
+    ["dataRoot", "developmentConnected", "running", "statusLabel"]
+  ),
   RuntimeSharedServiceSummary: o(
     {
       name: s("服务名"),
@@ -153,6 +164,7 @@ export const pluginSchemas = {
       revision: { type: "integer", minimum: 0 },
       generation: { type: "integer", minimum: 0 },
       webGeneration: { type: "integer", minimum: 0 },
+      workbenchModule: s("依赖共享工作台的模块"),
       development: s("关联的本地开发目录"),
       safeMode: { type: "boolean" },
       buildId: s("实际前端构建"),
@@ -217,6 +229,7 @@ export const pluginSchemas = {
       id,
       name: s("包名称"),
       directory: s("包目录"),
+      workbenchModule: s("依赖共享工作台的模块"),
     },
     ["id", "name", "directory"]
   ),
@@ -589,6 +602,15 @@ export const pluginOperations = {
     "处理共享工作台数据迁移状态",
     { action: "status" },
     "check"
+  ),
+  pluginWorkbenchDependency: op(
+    "plugins.workbenchDependency",
+    [],
+    o({}),
+    r("WorkbenchDependency"),
+    "读取共享工作台正式构建和本地开发连接",
+    {},
+    "reload"
   ),
   pluginWorkbenchDevelopment: op(
     "plugins.workbenchDevelopment",

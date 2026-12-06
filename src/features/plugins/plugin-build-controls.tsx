@@ -31,6 +31,10 @@ import type {
   RpcRequests,
 } from "@/contracts/rpc.generated"
 import { pluginWebGeneration } from "./plugin-web"
+import {
+  PluginWorkbenchDependencyPanel,
+  useWorkbenchDependency,
+} from "./plugin-workbench-link"
 
 type BuildMode = "develop" | "install"
 export type PluginBuildManagement = {
@@ -81,6 +85,19 @@ export function PluginBuildDialog({
   const [scanning, setScanning] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const needsWorkbench =
+    mode === "develop" &&
+    Boolean(
+      packages?.some(
+        (item) => item.workbenchModule && selectedIds.includes(item.id)
+      )
+    )
+  const dependency = useWorkbenchDependency(needsWorkbench)
+  const workbenchReady = Boolean(
+    dependency.status?.developmentId
+      ? dependency.status.developmentConnected
+      : dependency.status?.installedBuildId
+  )
 
   useEffect(() => {
     if (mode !== "develop") return
@@ -170,6 +187,7 @@ export function PluginBuildDialog({
         await scanDirectory(directory)
         return
       }
+      if (needsWorkbench && !workbenchReady) return
       const trimmed = directory.trim()
       setRepositories(await service.repositories("add", trimmed))
       let last: PluginDescriptor | undefined
@@ -179,14 +197,14 @@ export function PluginBuildDialog({
       for (const selected of packages.filter((item) =>
         selectedIds.includes(item.id)
       )) {
-        const plugin =
-          target ??
-          plugins.find(
-            (item) =>
-              item.id === selected.id ||
-              item.stableId === selected.id ||
-              item.source === selected.directory
-          )
+        const plugin = target
+          ? (plugins.find((item) => item.id === target.id) ?? target)
+          : plugins.find(
+              (item) =>
+                item.id === selected.id ||
+                item.stableId === selected.id ||
+                item.source === selected.directory
+            )
         try {
           last = await service.change({
             id: plugin?.id ?? selected.id,
@@ -230,7 +248,7 @@ export function PluginBuildDialog({
         if (!open && !busy) onClose()
       }}
     >
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
@@ -388,6 +406,11 @@ export function PluginBuildDialog({
                         />
                         <span className="min-w-0 flex-1 truncate">
                           {item.name}
+                          {item.workbenchModule && (
+                            <span className="ml-2 text-xs text-muted-foreground">
+                              需要共享工作台
+                            </span>
+                          )}
                         </span>
                         <span className="text-xs text-muted-foreground">
                           {item.id}
@@ -405,6 +428,13 @@ export function PluginBuildDialog({
                   })}
                 </div>
               </Field>
+            )}
+
+            {needsWorkbench && (
+              <PluginWorkbenchDependencyPanel
+                dependency={dependency}
+                disabled={pending}
+              />
             )}
 
             {mode === "develop" && packages && selectedIds.length === 1 && (
@@ -431,7 +461,9 @@ export function PluginBuildDialog({
                   </Button>
                 </div>
                 <FieldDescription>
-                  指定隔离目录可避免调试写入污染正式数据。
+                  {needsWorkbench
+                    ? "此目录用于插件自身的数据。共享工作台仍使用当前 Moon 数据集。"
+                    : "指定隔离目录可避免调试写入污染正式数据。"}
                 </FieldDescription>
               </Field>
             )}
@@ -460,6 +492,7 @@ export function PluginBuildDialog({
               disabled={
                 pending ||
                 !directory.trim() ||
+                (needsWorkbench && !workbenchReady) ||
                 (mode === "develop" && !!packages && !selectedIds.length)
               }
             >

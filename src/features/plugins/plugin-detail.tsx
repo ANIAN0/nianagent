@@ -29,8 +29,9 @@ import {
 } from "./plugin-web"
 import { PluginBuildEntrypoints } from "./plugin-build-entrypoints"
 import {
-  PluginWorkbenchLink,
+  PluginWorkbenchDependencyPanel,
   PluginWorkbenchRecoveryBanner,
+  useWorkbenchDependency,
 } from "./plugin-workbench-link"
 import {
   configurationReadable,
@@ -261,11 +262,8 @@ export function PluginDetail(props: PluginDetailProps) {
       ? plugin.businessState.trim()
       : ""
 
-  const isWorkbenchPlugin = [
-    "notes-workbench",
-    "skill-workbench",
-    "session-workbench",
-  ].includes(plugin.id)
+  const isWorkbenchPlugin = Boolean(plugin.workbenchModule)
+  const workbenchDependency = useWorkbenchDependency(isWorkbenchPlugin)
 
   return (
     <article
@@ -384,7 +382,15 @@ export function PluginDetail(props: PluginDetailProps) {
           </AlertDescription>
         </Alert>
       )}
-      {isWorkbenchPlugin && <PluginWorkbenchRecoveryBanner />}
+      {isWorkbenchPlugin && (
+        <>
+          <PluginWorkbenchRecoveryBanner />
+          <PluginWorkbenchDependencyPanel
+            dependency={workbenchDependency}
+            disabled={busy}
+          />
+        </>
+      )}
       {plugin.waitingBuild && (
         <Alert>
           <AlertTitle>新构建等待生效</AlertTitle>
@@ -723,7 +729,6 @@ export function PluginDetail(props: PluginDetailProps) {
                   </Button>
                 </>
               )}
-              {isWorkbenchPlugin && <PluginWorkbenchLink />}
               {!plugin.development && plugin.previousBuildId && (
                 <Button
                   size="sm"

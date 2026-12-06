@@ -6,6 +6,8 @@ import { check, identifier, samePath, safeError } from "./plugin-primitives.mjs"
 import { replaceJson } from "./atomic-file.mjs"
 import { fetchPinnedPlugin } from "./plugin-artifacts.mjs"
 import { readPluginBuild } from "./plugin-builds.mjs"
+import { operationError, publicFailure } from "./operation-issue.mjs"
+import { currentTraceId } from "./request-context.mjs"
 
 const moduleDir = dirname(fileURLToPath(import.meta.url))
 let cachedHostVersion
@@ -129,15 +131,78 @@ const tagPattern = /^catalog-v\d+\.\d+\.\d+$/
 const snapshot = (value) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex")
 
-async function json(url, signal) {
+async function readCatalogJson(url, signal) {
   const response = await fetch(url, {
     signal: AbortSignal.any([
       AbortSignal.timeout(30000),
       ...(signal ? [signal] : []),
     ]),
   })
-  check(response.ok, "无法读取插件集，HTTP " + response.status)
+  if (!response.ok)
+    throw Object.assign(new Error("无法读取插件集，HTTP " + response.status), {
+      code: "HTTP_" + response.status,
+    })
   return response.json()
+}
+
+function marketErrorCodes(error) {
+  const codes = new Set()
+  let cause = error
+  for (let depth = 0; cause && depth < 5; depth++, cause = cause.cause) {
+    if (["AbortError", "TimeoutError", "SyntaxError"].includes(cause.name))
+      codes.add(cause.name)
+    const errors =
+      cause instanceof AggregateError ? cause.errors.slice(0, 4) : []
+    for (const item of [cause, ...errors]) {
+      if (
+        typeof item?.code === "string" &&
+        /^[A-Z][A-Z0-9_]{1,63}$/.test(item.code)
+      )
+        codes.add(item.code)
+    }
+  }
+  return [...codes]
+}
+
+const retryableCatalogErrors = new Set([
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "EAI_AGAIN",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_SOCKET",
+  "TimeoutError",
+])
+
+async function catalogJson(url, signal) {
+  try {
+    return await readCatalogJson(url, signal)
+  } catch (error) {
+    if (
+      signal?.aborted ||
+      !marketErrorCodes(error).some((code) => retryableCatalogErrors.has(code))
+    )
+      throw error
+    try {
+      return await readCatalogJson(url, signal)
+    } catch (retryError) {
+      if (
+        signal?.aborted ||
+        !marketErrorCodes(retryError).some((code) =>
+          retryableCatalogErrors.has(code)
+        )
+      )
+        throw retryError
+      throw Object.assign(
+        operationError(
+          "plugin_market_connection",
+          "无法连接 GitHub 读取官方插件目录，请检查 Moon 的网络代理后重试。"
+        ),
+        { cause: retryError }
+      )
+    }
+  }
 }
 
 export class PublishedPlugins {
@@ -170,23 +235,70 @@ export class PublishedPlugins {
     )
   }
 
-  async catalog(signal) {
-    check(
-      (await this.sources("list")).includes(origin),
-      "请先关联官方发布仓库。"
-    )
-    await this.host.discover()
+  async marketStep(operation, name, signal, action) {
+    const start = performance.now()
+    try {
+      return await action()
+    } catch (error) {
+      const cancelled = signal?.aborted || error?.name === "AbortError"
+      const { issue } = publicFailure(error, operation, cancelled)
+      const codes = marketErrorCodes(error).slice(0, 4).join(", ")
+      try {
+        this.host.ports?.diagnostics?.append({
+          module: "plugin-market",
+          event: `${operation}.${name}`,
+          level: cancelled ? "debug" : "error",
+          traceId: currentTraceId(),
+          durationMs: performance.now() - start,
+          outcome: "unknown",
+          error: {
+            code: issue.code,
+            errorId: issue.errorId,
+            cause: [issue.summary, codes].filter(Boolean).join(" "),
+          },
+        })
+      } catch {
+        // Keep the market error if the diagnostic writer is unavailable.
+      }
+      throw error
+    }
+  }
+
+  async catalog(signal, operation = "pluginPublishedCatalog") {
+    const step = (name, action) =>
+      this.marketStep(operation, name, signal, action)
+    await step("readSources", async () => {
+      check(
+        (await this.sources("list")).includes(origin),
+        "请先关联官方发布仓库。"
+      )
+    })
+    await step("discoverLocalPlugins", () => this.host.discover())
     const api = "https://api.github.com/repos/" + repository
-    const release = await json(api + "/releases/latest", signal)
-    const tag = release.tag_name
-    check(
-      tagPattern.test(tag) && !release.draft && !release.prerelease,
-      "未找到稳定插件集。"
-    )
+    const tag = await step("readLatestRelease", async () => {
+      const release = await catalogJson(api + "/releases/latest", signal)
+      const tag = release.tag_name
+      check(
+        tagPattern.test(tag) && !release.draft && !release.prerelease,
+        "未找到稳定插件集。"
+      )
+      return tag
+    })
     const [index, ref] = await Promise.all([
-      json(origin + "/releases/download/" + tag + "/" + tag + ".json", signal),
-      json(api + "/commits/" + tag, signal),
+      step("downloadCatalogIndex", () =>
+        catalogJson(
+          origin + "/releases/download/" + tag + "/" + tag + ".json",
+          signal
+        )
+      ),
+      step("resolveTagCommit", () =>
+        catalogJson(api + "/commits/" + tag, signal)
+      ),
     ])
+    return step("assembleCatalog", () => this.catalogItems(tag, index, ref))
+  }
+
+  async catalogItems(tag, index, ref) {
     check(
       [1, 2].includes(index.schema) &&
         index.tag === tag &&
@@ -339,7 +451,7 @@ export class PublishedPlugins {
     )
     if (!metadata) {
       await mkdir(join(root, ".."), { recursive: true })
-      await fetchPinnedPlugin(pin, pin.id, root, kind)
+      await fetchPinnedPlugin(pin, pin.id, root, kind, false, signal)
     }
     const build = await readPluginBuild(root)
     check(
@@ -525,9 +637,12 @@ export class PublishedPlugins {
 
   async apply(tag, selection, signal) {
     this.host.assertLocalManagement()
+    const operation = "pluginPublishedApply"
     return this.host.queuePublication(async () => {
-      await this.recoverGroup(true)
-      const catalog = await this.catalog(signal)
+      await this.marketStep(operation, "recoverPublication", signal, () =>
+        this.recoverGroup(true)
+      )
+      const catalog = await this.catalog(signal, operation)
       check(tag === catalog.tag, "目录已更新，请刷新后选择。")
       const byId = new Map(catalog.items.map((item) => [item.id, item]))
       const requested = new Set(selection.map((item) => item.id))
@@ -583,7 +698,12 @@ export class PublishedPlugins {
           }
           for (const [kind, pin] of Object.entries(item.pins)) {
             if (pin.buildId !== item.installed[kind])
-              builds[kind] = await this.stage(pin, kind, signal)
+              builds[kind] = await this.marketStep(
+                operation,
+                `preparePackage.${id}.${kind}`,
+                signal,
+                () => this.stage(pin, kind, signal)
+              )
           }
           prepared.set(id, builds)
         } catch (error) {
@@ -600,7 +720,12 @@ export class PublishedPlugins {
         try {
           for (const { id } of pages)
             if (errors.has(id)) throw new Error(errors.get(id))
-          await this.applyGroup(service, pages, prepared, signal)
+          await this.marketStep(
+            operation,
+            "activateWorkbenchGroup",
+            signal,
+            () => this.applyGroup(service, pages, prepared, signal)
+          )
           for (const id of group)
             results.push({ id, ok: true, message: "已应用工作台组合" })
         } catch (error) {
@@ -629,18 +754,19 @@ export class PublishedPlugins {
               "关联插件准备失败，保留原共享工作台。"
             )
           const builds = prepared.get(id)
-          if (builds.backend)
-            await this.host.applyPublication(
-              builds.backend,
+          const build = builds.backend || builds.plugin
+          if (build) {
+            await this.marketStep(
+              operation,
+              `activatePackage.${id}`,
               signal,
-              builds.expectation,
-              builds.plugin
-            )
-          else if (builds.plugin) {
-            await this.host.applyPublication(
-              builds.plugin,
-              signal,
-              builds.expectation
+              () =>
+                this.host.applyPublication(
+                  build,
+                  signal,
+                  builds.expectation,
+                  builds.backend ? builds.plugin : undefined
+                )
             )
           }
           results.push({ id, ok: true, message: "已是所选构建" })

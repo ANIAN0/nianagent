@@ -65,6 +65,11 @@ import {
 import { getPluginModule, usePluginRegistry } from "./plugin-web"
 import { pluginsChanged } from "./plugin-service"
 import {
+  PluginWorkbenchDependencyPanel,
+  PluginWorkbenchRecoveryBanner,
+  useWorkbenchDependency,
+} from "./plugin-workbench-link"
+import {
   PluginBuildDialog,
   pluginBuildInput,
   type PluginBuildManagement,
@@ -404,6 +409,10 @@ export function PluginWorkbench({
   const selected = selectedId
     ? plugins.find((plugin) => plugin.id === selectedId)
     : undefined
+  const workbenchDependency = useWorkbenchDependency(
+    active && Boolean(service.builds) && !selected
+  )
+
   return (
     <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
       <div className="plugin-settings">
@@ -537,6 +546,15 @@ export function PluginWorkbench({
                 </Dialog>
               </div>
             </header>
+            {service.builds && (
+              <>
+                <PluginWorkbenchRecoveryBanner />
+                <PluginWorkbenchDependencyPanel
+                  dependency={workbenchDependency}
+                  disabled={busy}
+                />
+              </>
+            )}
             <div className="plugin-toolbar">
               <div className="plugin-search">
                 <Search className="plugin-search-icon" aria-hidden="true" />

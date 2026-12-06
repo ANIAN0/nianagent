@@ -17,6 +17,7 @@ export const transportRecoveryByOperation = {
   pluginCliStatus: "reload",
   pluginOpenStatic: "reload",
   pluginWorkbenchRecovery: "check",
+  pluginWorkbenchDependency: "reload",
   pluginWorkbenchDevelopment: "check",
   pluginImport: "check",
   pluginPackage: "check",
@@ -468,6 +469,20 @@ export type WorkbenchRecoveryState = {
   /**  */
   pending: WorkbenchRecovery | null
 }
+export type WorkbenchDependency = {
+  /** 本地共享工作台使用的数据根目录 */
+  dataRoot: string
+  /** 受信清单声明的稳定标识 */
+  installedBuildId?: string
+  /** 受信清单声明的稳定标识 */
+  developmentId?: string
+  /**  */
+  developmentConnected: boolean
+  /**  */
+  running: boolean
+  /** 共享进程的当前状态 */
+  statusLabel: string
+}
 export type RuntimeSharedServiceSummary = {
   /** 服务名 */
   name: string
@@ -541,6 +556,8 @@ export type PluginDescriptor = {
   generation: number
   /**  */
   webGeneration?: number
+  /** 依赖共享工作台的模块 */
+  workbenchModule?: string
   /** 关联的本地开发目录 */
   development?: string
   /**  */
@@ -618,6 +635,8 @@ export type PluginDevelopmentPackage = {
   name: string
   /** 包目录 */
   directory: string
+  /** 依赖共享工作台的模块 */
+  workbenchModule?: string
 }
 export type PluginStaticLocation = {
   /** 版本专属回环地址 */
@@ -2282,6 +2301,7 @@ export type RpcRequests = {
     /** 受信清单声明的稳定标识 */
     transactionId?: string
   }
+  pluginWorkbenchDependency: Record<string, never>
   pluginWorkbenchDevelopment: {
     /** 连接或断开开发者自启的 Next 服务 */
     action: "connect" | "disconnect"
@@ -3015,6 +3035,7 @@ export type RpcResults = {
   pluginCliStatus: PluginCliReceipt
   pluginOpenStatic: PluginStaticLocation
   pluginWorkbenchRecovery: WorkbenchRecoveryState
+  pluginWorkbenchDependency: WorkbenchDependency
   pluginWorkbenchDevelopment: RuntimeSharedServiceSummary[]
   pluginImport: PluginDescriptor
   pluginPackage: PluginPackageTask

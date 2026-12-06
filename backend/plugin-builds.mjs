@@ -12,6 +12,7 @@ import {
 } from "node:fs/promises"
 import { isAbsolute, join, relative, resolve, sep } from "node:path"
 import { replaceJson } from "./atomic-file.mjs"
+import { operationError } from "./operation-issue.mjs"
 import { check, identifier } from "./plugin-primitives.mjs"
 
 export const buildIdentifier = /^[a-zA-Z0-9_-]{1,100}$/
@@ -20,6 +21,7 @@ export const diagnosticFile = ".moon-build-error.json"
 const repositoryFile = "moon.plugins.json"
 const entryKinds = new Set(["web", "app", "pi", "cli", "services"])
 const supportedWebSdkMinor = 3
+const missingDevelopmentBuild = "plugin_development_build_missing"
 
 async function json(path, optional = false) {
   try {
@@ -95,8 +97,14 @@ export async function developmentPackages(source) {
       if (frontend) {
         frontend.webDirectory = frontend.directory
         frontend.directory = directory
+        frontend.workbenchModule = moon.workbenchModule
       } else {
-        result.push({ id: moon.id, name, directory })
+        result.push({
+          id: moon.id,
+          name,
+          directory,
+          workbenchModule: moon.workbenchModule,
+        })
       }
     }
   }
@@ -109,7 +117,7 @@ export async function readDevelopmentBuild(record, restore = false) {
       development: true,
       pinned: restore ? record.applied : undefined,
     })
-  const [app, web] = await Promise.all([
+  const [appResult, webResult] = await Promise.allSettled([
     readPluginBuild(record.directory, {
       development: true,
       pinned: restore ? record.applied?.app : undefined,
@@ -119,6 +127,20 @@ export async function readDevelopmentBuild(record, restore = false) {
       pinned: restore ? record.applied?.web : undefined,
     }),
   ])
+  if (
+    appResult.status === "rejected" &&
+    webResult.status === "rejected" &&
+    appResult.reason?.issue?.code === missingDevelopmentBuild &&
+    webResult.reason?.issue?.code === missingDevelopmentBuild
+  )
+    throw operationError(
+      missingDevelopmentBuild,
+      `${webResult.reason.issue.summary}${appResult.reason.issue.summary}`
+    )
+  if (appResult.status === "rejected") throw appResult.reason
+  if (webResult.status === "rejected") throw webResult.reason
+  const app = appResult.value
+  const web = webResult.value
   check(
     app.id === web.id &&
       web.manifest.frontendOnly === true &&
@@ -292,6 +314,18 @@ async function packageMetadata(directory) {
     if (moon.appStartup !== undefined) {
       check(moon.appStartup === "eager", "按需应用启动策略无效。")
     }
+    if (moon.desktopActivation !== undefined) {
+      check(
+        moon.desktopActivation === "host" &&
+          !moon.appStartup &&
+          moon.appRuntime === "on-demand-process" &&
+          Array.isArray(moon.desktopCapabilities) &&
+          moon.desktopCapabilities.some((cap) =>
+            ["translation", "screenPin"].includes(cap)
+          ),
+        "宿主桌面开关要求按需进程和已声明的桌面能力。"
+      )
+    }
     if (moon.desktopCapabilities !== undefined) {
       check(
         Array.isArray(moon.desktopCapabilities) &&
@@ -321,9 +355,21 @@ export async function readPluginBuild(
   { development = false, pinned } = {}
 ) {
   const root = await realpath(directory)
-  const marker = pinned ?? (await json(join(root, readyFile), !development))
-  if (development) check(marker, "开发包尚无已完成的构建。")
+  const marker = pinned ?? (await json(join(root, readyFile), true))
   const { metadata, moon } = await packageMetadata(root)
+  if (development && !marker) {
+    const instructions = [
+      ["build:web", "前端"],
+      ["build:app", "后端"],
+    ].filter(([script]) => typeof metadata.scripts?.[script] === "string")
+    const [script, target] = instructions.length === 1 ? instructions[0] : []
+    throw operationError(
+      missingDevelopmentBuild,
+      script
+        ? `插件「${moon.id}」缺少${target}构建完成记录（${readyFile}）。请在对应子包运行 pnpm run ${script}，构建成功后重试。`
+        : `插件「${moon.id}」缺少开发构建完成记录（${readyFile}）。请先按该子包的开发说明完成构建，再重试。`
+    )
+  }
   const buildId = marker?.buildId ?? moon.buildId
   check(
     typeof buildId === "string" && buildIdentifier.test(buildId),

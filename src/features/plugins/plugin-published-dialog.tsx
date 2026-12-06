@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { RefreshCw, Search, X } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -13,26 +13,30 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { notifyToast } from "@/components/ui/notification-toast"
 import { Skeleton } from "@/components/ui/skeleton"
+import { feedbackFromError } from "@/lib/operation-issue"
 import { rpcCall } from "@/lib/rpc/client"
 import type { RpcResults } from "@/contracts/rpc.generated"
 
 export function PublishedPluginDialog({
+  selectWorkbench = false,
   onClose,
   onApplied,
 }: {
+  selectWorkbench?: boolean
   onClose(): void
   onApplied(): void
 }) {
+  const dialog = useRef<HTMLDivElement>(null)
   const [catalog, setCatalog] = useState<RpcResults["pluginPublishedCatalog"]>()
-  const [selection, setSelection] = useState<string[]>([])
+  const [selection, setSelection] = useState<string[]>(
+    selectWorkbench ? ["moon-workbench"] : []
+  )
   const [query, setQuery] = useState("")
   const [loading, setLoading] = useState(true)
   const [applying, setApplying] = useState(false)
-  const [error, setError] = useState("")
-  const [results, setResults] = useState<
-    { id: string; ok: boolean; message: string }[]
-  >([])
+  const [catalogError, setCatalogError] = useState("")
 
   const fetchCatalog = useCallback(
     (signal?: AbortSignal) =>
@@ -40,15 +44,13 @@ export function PublishedPluginDialog({
         (next) => {
           if (signal?.aborted) return
           setCatalog(next)
-          setError("")
+          setCatalogError("")
           setLoading(false)
         },
         (failure: unknown) => {
           if (signal?.aborted) return
-          setError(
-            failure instanceof Error
-              ? failure.message
-              : "无法读取官方插件目录，请检查网络连接后重试。"
+          setCatalogError(
+            feedbackFromError(failure, "请检查网络连接后重试。").message
           )
           setLoading(false)
         }
@@ -58,7 +60,7 @@ export function PublishedPluginDialog({
 
   const loadCatalog = useCallback(async () => {
     setLoading(true)
-    setError("")
+    setCatalogError("")
     await fetchCatalog()
   }, [fetchCatalog])
 
@@ -70,7 +72,14 @@ export function PublishedPluginDialog({
 
   const items = useMemo(() => catalog?.items ?? [], [catalog])
   const selected = useMemo(() => {
-    const next = new Set(selection)
+    const next = new Set(
+      items
+        .filter(
+          (item) =>
+            item.update && item.compatible && selection.includes(item.id)
+        )
+        .map((item) => item.id)
+    )
     for (const item of items) {
       if (!next.has(item.id)) continue
       for (const dep of item.dependencies) {
@@ -100,20 +109,17 @@ export function PublishedPluginDialog({
   const actionable = useMemo(
     () =>
       items.filter(
-        (item) => item.update && item.compatible && item.id !== "moon-workbench"
+        (item) =>
+          item.update &&
+          item.compatible &&
+          (selectWorkbench || item.id !== "moon-workbench")
       ),
-    [items]
+    [items, selectWorkbench]
   )
 
   const filtered = useMemo(() => {
     const text = query.trim().toLowerCase()
     const visible = items.filter((item) => {
-      if (
-        item.id === "moon-workbench" &&
-        !selected.has(item.id) &&
-        !item.installed
-      )
-        return false
       if (!text) return true
       return (
         item.name.toLowerCase().includes(text) ||
@@ -122,11 +128,13 @@ export function PublishedPluginDialog({
       )
     })
     return visible.sort((a, b) => {
+      if (selectWorkbench && a.id === "moon-workbench") return -1
+      if (selectWorkbench && b.id === "moon-workbench") return 1
       if (a.id === "moon-workbench") return 1
       if (b.id === "moon-workbench") return -1
       return Number(b.update) - Number(a.update)
     })
-  }, [items, query, selected])
+  }, [items, query, selectWorkbench])
 
   const toggleAll = () => {
     const allSelected =
@@ -138,8 +146,6 @@ export function PublishedPluginDialog({
   const applySelected = async () => {
     if (!catalog || !selected.size) return
     setApplying(true)
-    setError("")
-    setResults([])
     try {
       const applied = await rpcCall("pluginPublishedApply", {
         tag: catalog.tag,
@@ -147,23 +153,45 @@ export function PublishedPluginDialog({
           .filter((item) => selected.has(item.id))
           .map(({ id, state }) => ({ id, state })),
       })
-      setResults(applied)
-      setSelection([])
+      const failures = applied.filter((item) => !item.ok)
+      const failedIds = new Set(failures.map((item) => item.id))
+      const succeeded = applied.length - failures.length
+      setSelection((current) => current.filter((id) => failedIds.has(id)))
+      if (failures.length) {
+        const names = new Map(items.map((item) => [item.id, item.name]))
+        notifyToast(succeeded ? "部分插件未能安装或更新" : "安装或更新失败", {
+          tone: succeeded ? "warning" : "error",
+          anchor: dialog.current,
+          actions: (
+            <ul className="mt-1 max-h-32 overflow-y-auto text-xs">
+              {failures.map((item) => (
+                <li key={item.id}>
+                  {names.get(item.id) ?? item.id}：{item.message}
+                </li>
+              ))}
+            </ul>
+          ),
+        })
+      } else if (succeeded) {
+        notifyToast(`已安装或更新 ${succeeded} 个插件`, {
+          tone: "success",
+          anchor: dialog.current,
+        })
+      }
       onApplied()
       await loadCatalog()
     } catch (failure) {
-      setError(
-        failure instanceof Error ? failure.message : "安装或更新未能完成。"
-      )
+      const feedback = feedbackFromError(failure, "请稍后重试。")
+      notifyToast("安装或更新未能完成", {
+        tone: "error",
+        anchor: dialog.current,
+        actions: feedback.message,
+      })
     } finally {
       setApplying(false)
     }
   }
 
-  const nameById = useMemo(
-    () => new Map(items.map((item) => [item.id, item.name])),
-    [items]
-  )
   const busy = loading || applying
 
   return (
@@ -173,7 +201,10 @@ export function PublishedPluginDialog({
         if (!open && !applying) onClose()
       }}
     >
-      <DialogContent className="flex max-h-[85vh] flex-col gap-4 sm:max-w-xl">
+      <DialogContent
+        ref={dialog}
+        className="flex max-h-[85vh] flex-col gap-4 sm:max-w-xl"
+      >
         <DialogHeader>
           <div className="flex items-center justify-between gap-2 pr-6">
             <DialogTitle>官方插件市场</DialogTitle>
@@ -184,7 +215,9 @@ export function PublishedPluginDialog({
             )}
           </div>
           <DialogDescription>
-            按需安装或升级官方插件，安装后即刻生效。
+            {selectWorkbench
+              ? "安装共享工作台服务后，关闭此窗口即可继续原操作。"
+              : "按需安装或升级官方插件，安装后即刻生效。"}
           </DialogDescription>
         </DialogHeader>
 
@@ -237,11 +270,11 @@ export function PublishedPluginDialog({
           </Button>
         </div>
 
-        {error && (
+        {catalogError && (
           <Alert>
-            <AlertTitle>目录读取或安装受阻</AlertTitle>
+            <AlertTitle>无法读取官方插件目录</AlertTitle>
             <AlertDescription className="flex flex-col gap-2">
-              <span className="break-words">{error}</span>
+              <span className="break-words">{catalogError}</span>
               <div>
                 <Button
                   type="button"
@@ -253,27 +286,6 @@ export function PublishedPluginDialog({
                   重试
                 </Button>
               </div>
-            </AlertDescription>
-          </Alert>
-        )}
-
-        {results.length > 0 && (
-          <Alert>
-            <AlertTitle>
-              {results.every((item) => item.ok)
-                ? "所选插件已应用"
-                : "部分插件未能应用"}
-            </AlertTitle>
-            <AlertDescription className="space-y-1 text-xs">
-              {results.map((item) => (
-                <div key={item.id} className="flex items-center gap-1.5">
-                  <span
-                    className={item.ok ? "text-foreground" : "text-destructive"}
-                  >
-                    {nameById.get(item.id) || item.id}：{item.message}
-                  </span>
-                </div>
-              ))}
             </AlertDescription>
           </Alert>
         )}
