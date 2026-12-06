@@ -1,3 +1,4 @@
+#![deny(unreachable_patterns)]
 use crate::translation_text::{self, wide};
 use std::{
     ffi::c_void,
@@ -24,7 +25,7 @@ use windows_sys::Win32::{
         Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
         Threading::GetCurrentThreadId,
     },
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
 const RESULT: u32 = WM_APP + 70;
@@ -190,20 +191,22 @@ fn copy_text_to_clipboard(owner: HWND, text: &str) -> bool {
             return false;
         }
         let ok = (|| {
-            if EmptyClipboard() == 0 {
-                return false;
-            }
             let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes);
             if hmem.is_null() {
                 return false;
             }
             let ptr = GlobalLock(hmem) as *mut u16;
             if ptr.is_null() {
+                GlobalFree(hmem);
                 return false;
             }
             copy_nonoverlapping(utf16.as_ptr(), ptr, utf16.len());
             GlobalUnlock(hmem);
-            !SetClipboardData(CF_UNICODETEXT_ID, hmem as _).is_null()
+            if EmptyClipboard() == 0 || SetClipboardData(CF_UNICODETEXT_ID, hmem as _).is_null() {
+                GlobalFree(hmem);
+                return false;
+            }
+            true
         })();
         CloseClipboard();
         ok
@@ -301,7 +304,7 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
                 let mut client = RECT::default();
                 unsafe { GetClientRect(hwnd, &mut client) };
                 let (copy_text, hit_close) = {
-                    let mut state = mutex.lock().unwrap();
+                    let state = mutex.lock().unwrap();
                     if state.can_copy && pt_in_rect(&state.copy_rect(hwnd, client.right), x, y) {
                         (Some(state.body_text.clone()), false)
                     } else if pt_in_rect(&state.close_rect(hwnd, client.right), x, y) {
@@ -762,14 +765,12 @@ impl Popup {
                 (state.edit, src_bottom, body_h)
             };
 
-            let desired_h =
-                (src_bottom + body_h + pad_bottom).clamp(dpi_scale(self.window, 104), max_h);
+            let desired_h = (src_bottom + body_h + pad_bottom)
+                .clamp(dpi_scale(self.window, 104).min(max_h), max_h);
             let avail_body_h =
                 (desired_h - src_bottom - pad_bottom).max(dpi_scale(self.window, 24));
             let need_scroll = body_h > avail_body_h;
 
-            let mut style = GetWindowLongW(self.window, GWL_STYLE);
-            let _ = &mut style;
             let edit_style = GetWindowLongW(edit, GWL_STYLE) as u32;
             let next_edit_style = if need_scroll {
                 edit_style | WS_VSCROLL
@@ -836,16 +837,8 @@ impl Popup {
             let mut state = unsafe { (*self.state).lock().unwrap() };
             state.lang_label = detect_lang_pair(source).into();
             state.source_text = source.trim().replace(['\r', '\n'], " ");
-            state.body_text = "正在翻译…".into();
-            state.body_tone = BodyTone::Muted;
-            state.can_copy = false;
-            state.copied = false;
-            unsafe {
-                KillTimer(self.window, COPY_DONE_TIMER);
-                SetWindowTextW(state.edit, wide("正在翻译…").as_ptr());
-            }
         }
-        self.layout(true);
+        self.update_body("正在翻译…", BodyTone::Muted, true);
     }
 
     fn show_error(&self, error: &str) {
@@ -853,41 +846,40 @@ impl Popup {
             let mut state = unsafe { (*self.state).lock().unwrap() };
             state.lang_label = "划词翻译".into();
             state.source_text.clear();
-            state.body_text = error.into();
-            state.body_tone = BodyTone::Error;
-            state.can_copy = false;
-            state.copied = false;
-            unsafe {
-                KillTimer(self.window, COPY_DONE_TIMER);
-                SetWindowTextW(
-                    state.edit,
-                    wide(&error.replace("\r\n", "\n").replace('\n', "\r\n")).as_ptr(),
-                );
-            }
         }
-        self.layout(true);
+        self.update_body(error, BodyTone::Error, true);
     }
 
     fn set_result(&self, text: &str, is_error: bool) {
-        {
-            let mut state = unsafe { (*self.state).lock().unwrap() };
-            state.body_text = text.into();
-            state.body_tone = if is_error {
+        self.update_body(
+            text,
+            if is_error {
                 BodyTone::Error
             } else {
                 BodyTone::Normal
-            };
-            state.can_copy = !is_error && !text.trim().is_empty();
+            },
+            false,
+        );
+    }
+
+    fn update_body(&self, text: &str, tone: BodyTone, activate: bool) {
+        let edit = {
+            let mut state = unsafe { (*self.state).lock().unwrap() };
+            state.can_copy = matches!(tone, BodyTone::Normal) && !text.trim().is_empty();
+            state.body_tone = tone;
+            state.body_text = text.into();
             state.copied = false;
-            unsafe {
-                KillTimer(self.window, COPY_DONE_TIMER);
-                SetWindowTextW(
-                    state.edit,
-                    wide(&text.replace("\r\n", "\n").replace('\n', "\r\n")).as_ptr(),
-                );
-            }
+            state.edit
+        };
+        // Setting a child control's text can synchronously re-enter its parent's window procedure.
+        unsafe {
+            KillTimer(self.window, COPY_DONE_TIMER);
+            SetWindowTextW(
+                edit,
+                wide(&text.replace("\r\n", "\n").replace('\n', "\r\n")).as_ptr(),
+            );
         }
-        self.layout(false);
+        self.layout(activate);
     }
 }
 
@@ -983,4 +975,14 @@ fn event_loop(ready: &mpsc::SyncSender<Result<u32, String>>) -> Result<(), Strin
     alive.store(false, Ordering::Release);
     current.fetch_add(1, Ordering::AcqRel);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Popup;
+
+    #[test]
+    fn translation_popup_accepts_native_window_creation() {
+        let _popup = Popup::new().expect("translation popup must handle WM_NCCREATE");
+    }
 }
