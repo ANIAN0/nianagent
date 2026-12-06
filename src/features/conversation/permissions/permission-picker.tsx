@@ -55,7 +55,7 @@ export const permissionModes = [
     value: "workspace",
     label: "工作区内修改",
     icon: ShieldHalf,
-    description: "工作区文件可修改；命令、外部文件及扩展逐次审批",
+    description: "工作区文件可修改；命令、外部文件及插件工具逐次审批",
   },
   {
     value: "full-access",
@@ -174,7 +174,7 @@ export function PermissionPicker({
           <DialogHeader>
             <DialogTitle>允许完全权限</DialogTitle>
             <DialogDescription>
-              此会话的工具可访问工作区外文件、执行命令并连接网络，无需逐次审批。已启用的扩展同样拥有宿主进程权限。
+              此会话的工具可访问工作区外文件、执行命令并连接网络，无需逐次审批。已启用的插件同样拥有宿主进程权限。
             </DialogDescription>
           </DialogHeader>
           <Field orientation="horizontal">

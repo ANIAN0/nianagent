@@ -37,33 +37,6 @@ function annotateBuiltinFileDelivery(pi, event) {
   }
 }
 
-/** @param {import("./extensions.mjs").ExtensionService | undefined} extensions
- * @param {() => Awaited<ReturnType<import("./extensions.mjs").ExtensionService["sessionSnapshot"]>>} snapshot
- * @param {string} cwd
- * @param {boolean} persistent
- * @param {Set<() => Promise<void>>} closers
- * @returns {import("@earendil-works/pi-coding-agent").InlineExtension[]}
- */
-function moduleFactories(extensions, snapshot, cwd, persistent, closers) {
-  if (!extensions) return []
-  return snapshot().entries.map(({ descriptor }) => ({
-    name: `moon-ext-${descriptor.id}`,
-    factory: (pi) => {
-      const entry = snapshot().entries.find(
-        (candidate) => candidate.descriptor.id === descriptor.id
-      )
-      if (entry)
-        for (const factory of extensions.factories(
-          { entries: [entry] },
-          cwd,
-          persistent,
-          closers
-        ))
-          factory.factory(pi)
-    },
-  }))
-}
-
 /** Collect factory-registered Pi tool definitions with runtime precedence.
  * Lifecycle registrations belong to bound sessions.
  * @param {Pick<import("./sessions.mjs").SessionService, "agentDir" | "models" | "measure">} ports
@@ -72,13 +45,7 @@ function moduleFactories(extensions, snapshot, cwd, persistent, closers) {
  * @param {AbortSignal} [signal]
  */
 export async function readPiToolDefinitions(ports, sdk, cwd, signal) {
-  const { extensions, plugins } = ports.models
-  const snapshot = await ports.measure("catalog.extensions", async () =>
-    extensions
-      ? await extensions.sessionSnapshot()
-      : { entries: [], descriptors: [], fingerprint: "" }
-  )
-  signal?.throwIfAborted()
+  const { plugins } = ports.models
   const additionalExtensionPaths = (await plugins?.extensionPaths()) || []
   const pluginFactories = (await plugins?.factories(cwd, {})) || []
   signal?.throwIfAborted()
@@ -92,10 +59,7 @@ export async function readPiToolDefinitions(ports, sdk, cwd, signal) {
     noThemes: true,
     noContextFiles: true,
     additionalExtensionPaths,
-    extensionFactories: [
-      ...pluginFactories,
-      ...moduleFactories(extensions, () => snapshot, cwd, false, new Set()),
-    ],
+    extensionFactories: pluginFactories,
   })
   await ports.measure("catalog.resources", () => resources.reload())
   signal?.throwIfAborted()
@@ -146,7 +110,7 @@ export async function readPiToolDefinitions(ports, sdk, cwd, signal) {
         },
       })
     }
-  return { registered: [...registered.values()], snapshot }
+  return [...registered.values()]
 }
 
 /** SDK 构建、绑定和恢复只在此边界处理，不承担配置 CAS。 */
@@ -199,11 +163,6 @@ export async function createPiSession(
   const mcpTools = mcp
     ? await ports.measure("create.mcpCatalog", () => mcp.catalog(cwd))
     : []
-  const extensionSnapshot = ports.models.extensions
-    ? await ports.measure("create.extensions", () =>
-        ports.models.extensions.sessionSnapshot(toolIds)
-      )
-    : { entries: [], descriptors: [], fingerprint: "" }
   const instructionState = {
     cwd,
     files: instructions,
@@ -214,8 +173,6 @@ export async function createPiSession(
     mcpAvailable: new Set(
       mcpTools.filter((tool) => tool.available).map((tool) => tool.id)
     ),
-    extensionSnapshot,
-    extensionClosers: new Set(),
     transports: new Set(),
     disposed: false,
     generation: 0,
@@ -262,13 +219,6 @@ export async function createPiSession(
           cwd,
           options.pluginScope || {}
         )) || []),
-        ...moduleFactories(
-          ports.models.extensions,
-          () => instructionState.extensionSnapshot,
-          cwd,
-          mcpEnabled,
-          instructionState.extensionClosers
-        ),
         ...(mcpEnabled
           ? [
               {
@@ -430,7 +380,6 @@ export async function createPiSession(
     isClosed: () => ports.closed,
     unregister: () => mcp?.runtime.delete(owner),
     ownClosing: (closing) => {
-      ports.models.extensions?.ownClosing(closing)
       ports.closing.add(closing)
       void closing.finally(() => ports.closing.delete(closing))
     },
@@ -465,7 +414,7 @@ export async function createPiSession(
             ]).has(error.event)
               ? error.event
               : "extension",
-            message: "会话扩展未完成操作，请核对会话配置和待处理消息状态。",
+            message: "会话插件未完成操作，请核对会话配置和待处理消息状态。",
             occurredAt: new Date().toISOString(),
           }
           instructionState.extensionError = diagnostic

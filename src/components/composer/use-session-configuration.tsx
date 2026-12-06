@@ -4,7 +4,6 @@ import { useRemoteConnectionRevision } from "@/lib/rpc/use-remote-connection"
 import { notifyComposer } from "@/components/composer/composer-notification"
 
 import {
-  ExtensionManagerContext,
   SessionServiceContext,
   type SessionService,
 } from "@/lib/composer/session-config-port"
@@ -73,7 +72,6 @@ function copyOptions(value: SessionOptions): SessionOptions {
 }
 /** 页面状态与异步所有权在此维护，视图只组合正式组件。 */
 export function useSessionConfiguration({
-  renderExtensionManager: suppliedExtensionManager,
   sessionId,
   tools,
   value,
@@ -83,10 +81,6 @@ export function useSessionConfiguration({
   const service = useContext(SessionServiceContext)
   const connectionRevision = useRemoteConnectionRevision()
   const observedConnection = useRef(connectionRevision)
-  const contextExtensionManager = useContext(ExtensionManagerContext)
-  const renderExtensionManager =
-    suppliedExtensionManager ?? contextExtensionManager
-  const [extensionOpen, setExtensionOpen] = useState(false)
   const [activeTab, setActiveTab] = useState("tools")
   const toolPicker = useRef<ToolPickerHandle>(null)
   const navigation = useNavigationBoundary()
@@ -535,10 +529,10 @@ export function useSessionConfiguration({
     setOpen(next)
   }
   function preventDismiss(event: { preventDefault: () => void }) {
-    if (extensionOpen || releaseNavigation.current) event.preventDefault()
+    if (releaseNavigation.current) event.preventDefault()
   }
   function handleEscape(event: { preventDefault: () => void }) {
-    if (extensionOpen || releaseNavigation.current) {
+    if (releaseNavigation.current) {
       event.preventDefault()
       return
     }
@@ -556,11 +550,8 @@ export function useSessionConfiguration({
     selectTab: setActiveTab,
     finalFocus,
     requestBusy,
-    extensionOpen,
     activeTab,
     toolPicker,
-    renderExtensionManager,
-    setExtensionOpen,
     reloadCandidate,
     refreshCapabilities,
     phase,

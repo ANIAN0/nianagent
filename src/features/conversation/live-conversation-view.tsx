@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button"
 import type { ComposerData, ComposerDraft } from "@/lib/composer/types"
 import type {
   ConversationSnapshot,
-  ExtensionPresentation,
+  PluginDelivery,
 } from "@/contracts/rpc.generated"
 import { ConversationPage } from "./conversation-page"
 import type { ConversationReadingPosition } from "./conversation-list"
@@ -120,7 +120,7 @@ export type LiveConversationViewProps = {
   captureNavigation?: () => () => boolean
   controlService?: ConversationControlService
   headerActions?: ReactNode
-  renderTurnDeliveries?: (records: ExtensionPresentation[]) => ReactNode
+  renderTurnDeliveries?: (records: PluginDelivery[]) => ReactNode
   status?: LiveConversationStatusProps
   queue?: LiveConversationQueueProps
   actions: LiveConversationActionProps

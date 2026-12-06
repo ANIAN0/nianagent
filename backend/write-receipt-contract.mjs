@@ -1,11 +1,5 @@
 // Pure contract metadata is consumed by the API catalog in the browser.
-export const writeOperations = [
-  "save",
-  "remove",
-  "mcpSave",
-  "mcpRemove",
-  "extensionConfigure",
-]
+export const writeOperations = ["save", "remove", "mcpSave", "mcpRemove"]
 const string = (description, extra = {}) => ({
   type: "string",
   description,

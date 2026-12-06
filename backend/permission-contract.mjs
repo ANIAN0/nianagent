@@ -42,7 +42,7 @@ export const permissionSchemas = {
   ConversationApproval: obj(
     {
       id,
-      runId: str("所属运行，扩展空闲命令为空"),
+      runId: str("所属运行，插件空闲命令为空"),
       kind: str("请求类型", { enum: ["tool", "confirm", "select", "input"] }),
       title: str("请求标题"),
       message: str("请求说明"),
@@ -86,7 +86,7 @@ export const permissionOperations = {
     input: ["sessionId", "mode", "revision"],
     condition: "仅空闲，原子保存，相同模式重复设置幂等。",
     effect:
-      "只读允许工作区读取；工作区允许文件修改，命令、外部文件与扩展逐次审批；完全访问取消范围审批但仍尊重工具启用状态。",
+      "只读允许工作区读取；工作区允许文件修改，命令、外部文件与插件工具逐次审批；完全访问取消范围审批但仍尊重工具启用状态。",
     example: { sessionId: "sample-session", mode: "workspace", revision: 0 },
   },
   conversationApprovalReply: {
@@ -104,7 +104,7 @@ export const permissionOperations = {
     }),
     response: { type: "null" },
     result: "null",
-    title: "回答审批或扩展提示",
+    title: "回答审批或插件交互提示",
     input: ["sessionId", "approvalId", "runId", "value"],
     condition:
       "仅精确当前请求，同一答案重复幂等，冲突或过期拒绝。停止和到期自动拒绝。",

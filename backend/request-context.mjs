@@ -110,7 +110,7 @@ export async function restoreRequestContext(origin) {
   return Object.freeze({
     traceId: newTraceId(),
     source: "local",
-    clientId: "legacy-queue",
+    clientId: "historical-queue",
     foreground: false,
     legacyQueue: true,
   })

@@ -21,9 +21,3 @@ export const descriptions = {
 export const check = (condition, message) => {
   if (!condition) throw new Error(message)
 }
-export const extensionSnapshotTools = (snapshot, registered) => {
-  const names = new Set(registered.map((tool) => tool.name))
-  return (snapshot?.descriptors || []).flatMap((descriptor) =>
-    descriptor.tools.filter((tool) => !names.has(tool.id))
-  )
-}

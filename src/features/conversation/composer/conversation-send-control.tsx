@@ -47,7 +47,7 @@ export function ConversationSendControl({
             ? "补充当前工作"
             : "排队发送"
           : command === "extension"
-            ? "执行扩展命令"
+            ? "执行插件命令"
             : "发送"
   const primaryStops = action === "stop" || action === "stopping"
   const primaryDisabled =

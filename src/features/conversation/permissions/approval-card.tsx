@@ -22,7 +22,7 @@ import "./approval-card.css"
 const approvalSources = {
   builtin: "Pi 内置工具",
   plugin: "moon 插件",
-  extension: "Pi 扩展",
+  extension: "插件交互",
   unknown: "来源未确认",
 }
 export function ApprovalCard({

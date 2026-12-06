@@ -30,10 +30,10 @@ export function CommandRecoveryFeedback({
         command.receipt?.status === "started"
           ? `正在执行 /${command.receipt.name}`
           : command.receipt?.status === "failed"
-            ? "扩展命令未完成"
-            : "扩展命令待核对"
+            ? "插件命令未完成"
+            : "插件命令待核对"
       }
-      message={`扩展命令${command.receipt?.name ? ` /${command.receipt.name}` : ""}：${
+      message={`插件命令${command.receipt?.name ? ` /${command.receipt.name}` : ""}：${
         command.issue?.message ??
         command.receipt?.issue?.summary ??
         "原命令与参数已保留；核对不会重复执行。"
@@ -147,7 +147,7 @@ export function ConversationRecoveryBanner({
             density="compact"
             title={
               snapshot.notice.kind === "input-handled"
-                ? "扩展已处理输入"
+                ? "插件已处理输入"
                 : "上下文压缩未完成"
             }
             message={snapshot.notice.message}

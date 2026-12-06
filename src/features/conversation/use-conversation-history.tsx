@@ -1,7 +1,7 @@
 import type {
   ConversationControlOperation,
   ConversationRuntime,
-  ExtensionPresentation,
+  PluginDelivery,
   OperationIssue,
 } from "@/contracts/rpc.generated"
 
@@ -74,7 +74,7 @@ export function useConversationHistory({
   cwd: string
   receiptUnknown: boolean | undefined
   onReconcile: (() => void) | undefined
-  renderTurnDeliveries?: (records: ExtensionPresentation[]) => React.ReactNode
+  renderTurnDeliveries?: (records: PluginDelivery[]) => React.ReactNode
 }) {
   const [projectTurns] = useState(createConversationTurnProjector)
   const turns = useMemo(

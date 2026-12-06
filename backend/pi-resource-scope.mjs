@@ -1,14 +1,12 @@
 // @ts-check
-/** @typedef {{transports:Set<{close:()=>unknown}>,extensionClosers:Set<()=>unknown>,disposed:boolean,generation:number,closing?:Promise<void>}} PiResourceScope */
+/** @typedef {{transports:Set<{close:()=>unknown}>,disposed:boolean,generation:number,closing?:Promise<void>}} PiResourceScope */
 /** 每一代 SDK 资源成对释放；尚未初始化完的 transport 也属于宿主。 */
 /** @param {PiResourceScope} resources */
 export async function closePiResources(resources) {
-  const closers = [
-    ...[...resources.transports].map((transport) => () => transport.close()),
-    ...resources.extensionClosers,
-  ]
   await Promise.allSettled(
-    closers.map((close) => Promise.resolve().then(close))
+    [...resources.transports].map((transport) =>
+      Promise.resolve().then(() => transport.close())
+    )
   )
 }
 

@@ -72,7 +72,7 @@ const tool = obj(
     details: ref("ConversationToolDetails"),
     images: arr(ref("MaterialReference")),
     artifact: ref("ConversationFileArtifact"),
-    presentation: ref("ExtensionPresentation"),
+    presentation: ref("PluginDelivery"),
   },
   ["id", "name", "source", "status", "input", "result"]
 )
@@ -85,7 +85,7 @@ export const conversationRequestReceiptStorageSchema = obj(
       pattern: "^[a-f0-9]{64}$",
     }),
     status: str(
-      "preparing尚未提交启动；started与启动摘要原子提交；rejected明确未接受；handled由Pi公开回调确认已由扩展处理，不代表保存user消息",
+      "preparing尚未提交启动；started与启动摘要原子提交；rejected明确未接受；handled由Pi公开回调确认已由插件处理，不代表保存user消息",
       { enum: ["preparing", "started", "rejected", "handled"] }
     ),
     ownerEpoch: str("登记准备的宿主身份；冷恢复不继续未完成准备", {
@@ -110,7 +110,7 @@ export const conversationSchemas = {
       sessionId: id,
       clientRequestId: id,
       state: str(
-        "仅原请求的结论；accepted由正式Pi输入或已存队列证明，handled由明确保存的扩展处理回执证明；started缺权威证据始终unknown，不重发",
+        "仅原请求的结论；accepted由正式Pi输入或已存队列证明，handled由明确保存的插件处理回执证明；started缺权威证据始终unknown，不重发",
         { enum: ["accepted", "handled", "rejected", "unknown"] }
       ),
       issue: ref("OperationIssue"),
@@ -274,10 +274,10 @@ export const conversationSchemas = {
         inputAccepted: {
           type: "boolean",
           description:
-            "仅在 Pi 持久化方法成功返回后确认本次用户消息（或继续指令）已接受；消息事件本身不代表保存成功。false不推断拒绝，须核对原回执；handled表示扩展领取输入，仍不伪造user保存。相同标识不重复执行。",
+            "仅在 Pi 持久化方法成功返回后确认本次用户消息（或继续指令）已接受；消息事件本身不代表保存成功。false不推断拒绝，须核对原回执；handled表示插件领取输入，仍不伪造user保存。相同标识不重复执行。",
         },
         inputDisposition: str(
-          "handled表示Pi公开入口确认扩展已处理本次输入；没有本次user接受证据，不能声称执行成功或重复提交",
+          "handled表示Pi公开入口确认插件已处理本次输入；没有本次user接受证据，不能声称执行成功或重复提交",
           { enum: ["handled"] }
         ),
         runId: str("本次或最后一次运行标识"),
@@ -322,7 +322,7 @@ export const conversationSchemas = {
         extensionNotifications: arr(
           obj({
             id,
-            message: str("扩展提示"),
+            message: str("插件交互提示"),
             severity: str("提示等级", { enum: ["info", "warning", "error"] }),
           })
         ),
@@ -428,7 +428,7 @@ export const conversationOperations = {
     condition:
       "按原sessionId/clientRequestId核对，不要求会话摘要已创建；同会话锁等待准备结束，不激活Pi或重发输入。没有登记的请求、未能保存明确拒绝的当前preparing、损坏/缺失的权威历史保持unknown；started摘要本身不表示accepted或rejected。",
     effect:
-      "index的preparing先于昂贵准备，started与启动摘要原子提交；明确拒绝及公开Pi入口的handled按本request单独保存。handled仅确认扩展领取本次输入，不代表命令成功或保存user。旧宿主的preparing证明未启动；accepted须有正式Pi用户输入/可见继续指令或持久队列证明，已接受的历史身份不随当前分支变化而消失。started无本次accepted/handled/rejected权威证据始终unknown，包括已有历史、缺首文件和handled保存失败，原ID不重执行。只返回身份与安全结论，不返回输入、材料或fingerprint，不改写历史或回执。",
+      "index的preparing先于昂贵准备，started与启动摘要原子提交；明确拒绝及公开Pi入口的handled按本request单独保存。handled仅确认插件领取本次输入，不代表命令成功或保存user。旧宿主的preparing证明未启动；accepted须有正式Pi用户输入/可见继续指令或持久队列证明，已接受的历史身份不随当前分支变化而消失。started无本次accepted/handled/rejected权威证据始终unknown，包括已有历史、缺首文件和handled保存失败，原ID不重执行。只返回身份与安全结论，不返回输入、材料或fingerprint，不改写历史或回执。",
     errors:
       "回执索引或正式历史损坏、存储不可访问、请求已取消；错误不确认拒绝，不自动重复外部效果。",
     example: { sessionId: "sample-session", clientRequestId: "sample-request" },

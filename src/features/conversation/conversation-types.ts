@@ -45,7 +45,7 @@ export type ConversationToolCall = {
   resultTruncated?: boolean
   resultLength?: number
   details?: { diff?: string; patch?: string; firstChangedLine?: number }
-  presentation?: import("@/contracts/rpc.generated").ExtensionPresentation
+  presentation?: import("@/contracts/rpc.generated").PluginDelivery
   images?: MaterialReference[]
   artifact?: {
     path: string

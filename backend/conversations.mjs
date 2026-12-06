@@ -160,14 +160,6 @@ export class ConversationService {
       models: {
         plugins: this.models.plugins,
         mcp: { toolSource: this.models.mcp.toolSource.bind(this.models.mcp) },
-        extensions: {
-          toolSource: this.models.extensions.toolSource.bind(
-            this.models.extensions
-          ),
-          presentation: this.models.extensions.presentation.bind(
-            this.models.extensions
-          ),
-        },
       },
     })
 
@@ -521,7 +513,7 @@ export class ConversationService {
     return {
       kind: "input-handled",
       message:
-        "扩展已处理此次输入，未生成本次用户消息。请查看扩展反馈；不要重复发送。",
+        "插件已处理此次输入，未生成本次用户消息。请查看插件反馈；不要重复发送。",
       occurredAt,
       runId,
     }

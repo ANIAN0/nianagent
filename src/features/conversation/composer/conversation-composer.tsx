@@ -1,6 +1,5 @@
 import { useComposerAnchor } from "@/lib/composer/use-composer-anchor"
 import { type ComposerEditorElement } from "@/components/composer/composer-editor-contract"
-import { StageDraftButton } from "@/components/composer/stage-draft-button"
 import { effectiveThinking } from "@/lib/composer/model-thinking"
 import "./composer.css"
 import {
@@ -220,7 +219,7 @@ export function ConversationComposer({
         : compactBlockedReason ||
           eligibility.reason ||
           (extensionCommand && draft.materials.length > 0
-            ? "扩展命令不能同时附带材料，请移除材料后执行。"
+            ? "插件命令不能同时附带材料，请移除材料后执行。"
             : undefined)
       : undefined
   function submit(alternate = false) {
@@ -409,9 +408,6 @@ export function ConversationComposer({
                       : undefined
                   }
                   choosingMaterials={materialController.choosing}
-                  extraActions={
-                    <StageDraftButton text={draft.text} anchorRef={anchorRef} />
-                  }
                   sendControl={
                     <ConversationSendControl
                       allowQueue={allowQueue}

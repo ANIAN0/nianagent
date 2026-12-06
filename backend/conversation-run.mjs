@@ -159,7 +159,7 @@ export class ConversationRun {
             )
             requireValue(
               !restored.commandRunning,
-              "当前扩展命令结束后才能发送消息。"
+              "当前插件命令结束后才能发送消息。"
             )
             const unresolvedControl =
               this.ports.controls.unresolvedReason(restored)
@@ -802,7 +802,7 @@ export class ConversationRun {
                 ...publicFailure(error, "conversationReceiptRead").issue,
                 code: "result_unknown",
                 summary:
-                  "扩展输入的处理回执未能保存，请核对原回执；不要重复发送。",
+                  "插件输入的处理回执未能保存，请核对原回执；不要重复发送。",
                 recovery: "check",
               }
             : storageIssue(

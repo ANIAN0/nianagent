@@ -267,7 +267,7 @@ export class ConversationPermissions {
               ? "访问工作区外文件"
               : ["bash", "powershell"].includes(name)
                 ? "执行命令"
-                : "运行扩展工具",
+                : "运行插件工具",
             toolName: name,
             ...(typeof event.toolCallId === "string"
               ? { toolCallId: event.toolCallId }

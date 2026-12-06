@@ -456,9 +456,10 @@ export class ConversationTranscript {
             const target = toolTarget(part, state.record.cwd)
             const details = projectedDetails(result)
             const artifact = fileArtifact(part, target, status)
-            const presentation =
-              this.ports.models.extensions?.presentation(result, part.name) ||
-              this.ports.models.plugins?.presentation(result, part.name)
+            const presentation = this.ports.models.plugins?.presentation(
+              result,
+              part.name
+            )
             const images = (
               Array.isArray(result?.content) ? result.content : []
             )
@@ -473,7 +474,6 @@ export class ConversationTranscript {
               name: part.name,
               source:
                 this.ports.models.mcp?.toolSource(part.name) ||
-                this.ports.models.extensions?.toolSource(part.name, result) ||
                 this.ports.models.plugins?.toolSource(part.name, result) ||
                 "Pi",
               status,

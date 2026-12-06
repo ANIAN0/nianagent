@@ -13,7 +13,6 @@ import { removeComposerMaterial } from "@/components/composer/composer-material-
 import { Field, FieldGroup } from "@/components/ui/field"
 import { WorkspacePicker } from "@/components/composer/workspace-picker"
 import { PromptInput } from "@/components/composer/prompt-input"
-import { StageDraftButton } from "@/components/composer/stage-draft-button"
 import { ComposerToolbar } from "@/components/composer/composer-toolbar"
 import { SelectedMaterials } from "@/components/composer/selected-materials"
 
@@ -281,12 +280,6 @@ function HomeComposerView({
                     }}
                   />
                   <ComposerToolbar
-                    extraActions={
-                      <StageDraftButton
-                        text={draft.text}
-                        anchorRef={anchorRef}
-                      />
-                    }
                     disabled={acceptedSubmission || inactive}
                     configurationDisabled={
                       submitting || unknownSubmission || acceptedSubmission

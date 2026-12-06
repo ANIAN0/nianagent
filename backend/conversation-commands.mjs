@@ -40,7 +40,7 @@ export class ConversationCommands {
         )
         .map((command) => ({
           name: command.invocationName,
-          description: command.description || "执行扩展命令",
+          description: command.description || "执行插件命令",
           kind: "extension",
           available,
           ...(!available ? { reason } : {}),
@@ -103,7 +103,7 @@ export class ConversationCommands {
       try {
         await owner.initializeStore()
         const record = await owner.store.get(sessionId, signal)
-        check(record, "发送首条消息后可执行扩展命令。")
+        check(record, "发送首条消息后可执行插件命令。")
         state = await owner.restore(record, undefined, signal)
         check(
           !state.entry.busy && !state.controlBusy,

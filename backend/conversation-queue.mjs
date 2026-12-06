@@ -877,7 +877,7 @@ export class ConversationQueue {
           )
           check(
             disposition === "queued",
-            "消息未进入 Pi 队列，请检查已启用扩展。"
+            "消息未进入 Pi 队列，请检查已启用的插件。"
           )
         } catch {
           state.session.clearQueue()

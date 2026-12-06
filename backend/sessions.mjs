@@ -6,12 +6,7 @@ import {
   createPiSession,
   readPiToolDefinitions,
 } from "./pi-session-adapter.mjs"
-import {
-  names,
-  descriptions,
-  check,
-  extensionSnapshotTools,
-} from "./session-core.mjs"
+import { names, descriptions, check } from "./session-core.mjs"
 import { mkdir, readFile, stat, realpath } from "node:fs/promises"
 import { join, dirname, isAbsolute, resolve, delimiter } from "node:path"
 import { existsSync } from "node:fs"
@@ -319,7 +314,6 @@ export class SessionService {
         tool.sourceInfo?.source === "builtin" ||
         tool.exposure === "hidden" ||
         tool.name.startsWith("mcp__") ||
-        tool.name.startsWith("moon_ext__") ||
         ["codemode", "tool_search"].includes(tool.name)
       )
         return []
@@ -328,19 +322,8 @@ export class SessionService {
       return actual?.entry ? [{ tool, definition }] : []
     })
   }
-  projectCatalog(
-    cwd,
-    instructions,
-    mcpTools,
-    { registered, snapshot },
-    dynamic
-  ) {
+  projectCatalog(cwd, instructions, mcpTools, registered, dynamic) {
     const toolIds = []
-    const titles = new Map(
-      snapshot.descriptors.flatMap(({ tools }) =>
-        tools.map(({ id, name }) => [id, name])
-      )
-    )
     const loadedIds = new Set(registered.map(({ tool }) => tool.name))
     const definitions = [
       ...registered,
@@ -362,16 +345,11 @@ export class SessionService {
       return {
         id: tool.name,
         name:
-          (actual ? actual.definition?.label : names[tool.name]) ||
-          titles.get(tool.name) ||
-          tool.name,
+          (actual ? actual.definition?.label : names[tool.name]) || tool.name,
         description: actual
           ? tool.description
           : descriptions[tool.name] || tool.description,
-        group:
-          actual?.source ||
-          this.models.extensions?.toolSource(tool.name) ||
-          "Pi 内置工具",
+        group: actual?.source || "Pi 内置工具",
         detail: tool.description,
         available: !unavailableReason,
         unavailableReason,
@@ -382,14 +360,7 @@ export class SessionService {
     )
     return {
       cwd,
-      tools: [
-        ...tools,
-        ...mcpTools,
-        ...extensionSnapshotTools(
-          snapshot,
-          definitions.map(({ tool }) => tool)
-        ),
-      ],
+      tools: [...tools, ...mcpTools],
       instructions,
       defaults: { toolIds, instructionScope: "all" },
     }
@@ -531,16 +502,6 @@ export class SessionService {
     const tools = new Map(
       live.session.getAllTools().map((tool) => [tool.name, tool])
     )
-    const extensions = await this.models.extensions?.sessionSnapshot(toolIds)
-    if (
-      extensions &&
-      (extensions.fingerprint !== resource.extensionSnapshot.fingerprint ||
-        !isDeepStrictEqual(
-          extensions.entries.map((entry) => entry.toolIds),
-          resource.extensionSnapshot.entries.map((entry) => entry.toolIds)
-        ))
-    )
-      return false
     const mcp = await this.models.mcp?.sessionEntries(toolIds, resource.cwd)
     if (mcp?.fingerprint !== resource.mcpSnapshot.fingerprint) return false
     const mcpTools = await this.models.mcp?.catalog(resource.cwd)
@@ -554,9 +515,7 @@ export class SessionService {
       return (
         tool &&
         tool.exposure !== "hidden" &&
-        (tool.sourceInfo?.source === "builtin" ||
-          pluginIds.has(id) ||
-          id.startsWith("moon_ext__")) &&
+        (tool.sourceInfo?.source === "builtin" || pluginIds.has(id)) &&
         !this.toolAvailability(id, tool, live.session.getToolDefinition(id))
       )
     })
@@ -621,7 +580,6 @@ export class SessionService {
       let oldSelection
       let oldMcp
       let oldAvailable
-      let oldExtensions
       let useLiveTools = false
 
       return withCleanup(
@@ -711,7 +669,6 @@ export class SessionService {
             oldSelection = resource.toolIds
             oldMcp = resource.mcpSnapshot
             oldAvailable = resource.mcpAvailable
-            oldExtensions = resource.extensionSnapshot
             resource.toolIds = [...toolIds]
             resource.mcpSnapshot = await this.models.mcp.sessionEntries(
               toolIds,
@@ -723,9 +680,6 @@ export class SessionService {
                 .map((tool) => tool.id)
             )
             resource.files = instructions
-            if (this.models.extensions)
-              resource.extensionSnapshot =
-                await this.models.extensions.sessionSnapshot(toolIds)
             await live.session.reload()
             live.session.setActiveToolsByName([
               ...toolIds.filter((name) => !name.startsWith("mcp__")),
@@ -771,8 +725,6 @@ export class SessionService {
                     this.resources.get(live.session).toolIds = oldSelection
                     this.resources.get(live.session).mcpSnapshot = oldMcp
                     this.resources.get(live.session).mcpAvailable = oldAvailable
-                    this.resources.get(live.session).extensionSnapshot =
-                      oldExtensions
                     await live.session.reload()
                     live.session.setActiveToolsByName(oldTools)
                   }
@@ -798,14 +750,6 @@ export class SessionService {
         .filter((tool) => tool.available)
         .map((tool) => tool.id)
     )
-    const extensions = this.models.extensions
-      ? await this.models.extensions.sessionSnapshot(resource.toolIds)
-      : resource.extensionSnapshot
-    const extensionAvailable = new Set(
-      (extensions?.descriptors || []).flatMap((descriptor) =>
-        descriptor.tools.filter((tool) => tool.available).map((tool) => tool.id)
-      )
-    )
     const unavailableTools = () => {
       const registered = new Set(
         live.session.getAllTools().map((tool) => tool.name)
@@ -818,17 +762,14 @@ export class SessionService {
     }
     if (
       snapshot.fingerprint !== resource.mcpSnapshot.fingerprint ||
-      extensions?.fingerprint !== resource.extensionSnapshot?.fingerprint ||
       (this.models.plugins?.fingerprint(resource.toolIds) || "") !==
         resource.pluginFingerprint
     ) {
       const previous = resource.mcpSnapshot
       const oldAvailable = resource.mcpAvailable
       const oldTools = live.session.getActiveToolNames()
-      const previousExtensions = resource.extensionSnapshot
       resource.mcpSnapshot = snapshot
       resource.mcpAvailable = available
-      resource.extensionSnapshot = extensions
       try {
         // Reload first: deleted/disabled services must close even when their old
         // selection now blocks sending. The user selection remains unchanged.
@@ -837,10 +778,7 @@ export class SessionService {
         const unavailable = unavailableTools()
         live.session.setActiveToolsByName([
           ...(resource.toolIds || []).filter(
-            (name) =>
-              !name.startsWith("mcp__") &&
-              !unavailable.includes(name) &&
-              (!name.startsWith("moon_ext__") || extensionAvailable.has(name))
+            (name) => !name.startsWith("mcp__") && !unavailable.includes(name)
           ),
           ...((resource.toolIds || []).some(
             (name) => name.startsWith("mcp__") && available.has(name)
@@ -851,7 +789,6 @@ export class SessionService {
       } catch (error) {
         resource.mcpSnapshot = previous
         resource.mcpAvailable = oldAvailable
-        resource.extensionSnapshot = previousExtensions
         await live.session.reload()
         live.session.setActiveToolsByName(oldTools)
         throw error
@@ -859,7 +796,7 @@ export class SessionService {
     }
     check(
       !unavailableTools().length,
-      "已选择的 MCP 或扩展工具已停用、删除或失效，请在会话配置中取消后重试。"
+      "已选择的 MCP 或插件工具已停用、删除或失效，请在会话配置中取消后重试。"
     )
   }
   async close({ strict = false } = {}) {

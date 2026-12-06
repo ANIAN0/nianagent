@@ -21,7 +21,7 @@ import { MessageAttachments } from "./message-attachments"
 import { MessageActions } from "./message-actions"
 import type {
   ConversationStatistics,
-  ExtensionPresentation,
+  PluginDelivery,
 } from "@/contracts/rpc.generated"
 import { useMessageEnvironment } from "./message-environment"
 
@@ -64,7 +64,7 @@ export const ConversationTurnView = memo(function ConversationTurnView({
   onRetry?: () => void
   onOpenAttachment?: (attachment: MessageAttachment) => void
   workspacePath?: string
-  renderTurnDeliveries?: (records: ExtensionPresentation[]) => ReactNode
+  renderTurnDeliveries?: (records: PluginDelivery[]) => ReactNode
 }) {
   const tail = turn.tail
   const running = tail?.status === "streaming"

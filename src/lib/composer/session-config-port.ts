@@ -25,16 +25,6 @@ export const SessionServiceContext = createContext<SessionService | undefined>(
   undefined
 )
 
-export type ExtensionManagerSlotProps = {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  onConfigured: () => void
-}
-
-export const ExtensionManagerContext = createContext<
-  ((props: ExtensionManagerSlotProps) => ReactNode) | null
->(null)
-
 export type PermissionControlSlotProps = {
   sessionId?: string
   disabled?: boolean
