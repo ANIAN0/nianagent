@@ -44,6 +44,11 @@ const fixture = `
           return { exit: await proc.done, error: await rejectedWrite("{}\\n") };
         } },
       },
+      async quiesce() {
+        await write({ type: "request", data: "flush" });
+        const reply = JSON.parse((await lines.next()).value);
+        if (reply.data !== "flush") throw new Error("child did not acknowledge flush");
+      },
       async close() { await proc.stop(); host.emit("closed", proc.pid); },
     };
   }
@@ -101,6 +106,17 @@ test(
     assert.match(result.error, /已关闭/)
   }
 )
+
+test("maintenance drains a running plugin worker before stopping its process", async (t) => {
+  const { app, runtime } = await setup(t)
+  await app.operations.exchange.execute({ text: "before update" })
+  runtime.beginFreeze()
+  await runtime.freeze(app)
+  runtime.finishFreeze()
+  await runtime.resume(app)
+  const result = await app.operations.exchange.execute({ text: "after resume" })
+  assert.equal(result.reply.data, "after resume")
+})
 
 test(
   "disabling the plugin stops the worker and supervised child",

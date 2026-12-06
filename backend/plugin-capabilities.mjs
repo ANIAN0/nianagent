@@ -117,13 +117,15 @@ export function createPluginRuntime(entry, common, privileged) {
       if (scope.isClosed()) return
       await bounded(
         settle(
-          [
-            () => application?.quiesce?.(),
-            () => lifecycle.run("quiesce"),
-            () => tasks.stop(false),
-            () => processes.stop(false),
-          ],
+          [() => application?.quiesce?.(), () => lifecycle.run("quiesce")],
           "插件维护准备失败。"
+        )
+      )
+      // Keep the worker channel and children alive until quiesce acknowledges its flush.
+      await bounded(
+        settle(
+          [() => tasks.stop(false), () => processes.stop(false)],
+          "插件后台暂停失败。"
         )
       )
     },
