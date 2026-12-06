@@ -13,7 +13,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -58,6 +57,20 @@ export function useWorkbenchDependency(enabled: boolean) {
   return { status, error, refresh: () => setRevision((value) => value + 1) }
 }
 
+export function hasWorkbenchDependencyIssue(
+  dependency: ReturnType<typeof useWorkbenchDependency>,
+  requireService = true
+) {
+  const { status, error } = dependency
+  if (error) return true
+  if (!status) return false
+  if (status.developmentId && !status.developmentConnected) return true
+  if (requireService && !status.installedBuildId && !status.developmentId) {
+    return true
+  }
+  return false
+}
+
 export function PluginWorkbenchDependencyPanel({
   dependency: { status, error, refresh },
   disabled,
@@ -74,12 +87,12 @@ export function PluginWorkbenchDependencyPanel({
       ? "本地开发服务无法连接。重新连接，或断开开发连接以切回正式服务。"
       : "本地开发服务无法连接。重新连接，或断开开发连接后安装正式服务。"
   else if (status?.developmentConnected)
-    summary = "已连接本地开发服务。笔记、Skill 与会话工作台共用此连接。"
+    summary = "笔记、Skill 与会话工作台共用此开发连接。"
   else if (status?.installedBuildId)
     summary = "笔记、Skill 与会话工作台共用此服务，打开工作台时按需启动。"
   else if (status)
     summary =
-      "笔记、Skill 与会话工作台共用一个服务。可安装正式服务，或启动并连接本地 Next 开发服务。"
+      "笔记、Skill 与会话工作台共用此服务。安装正式服务或连接本地开发服务后即可使用。"
   return (
     <Alert>
       <AlertTitle>共享工作台服务</AlertTitle>
@@ -237,11 +250,13 @@ export function PluginWorkbenchRecoveryBanner() {
   )
 }
 
-function PluginWorkbenchLink({
-  disabled,
+export function PluginWorkbenchLinkDialog({
+  open,
+  onOpenChange,
   dataRoot,
 }: {
-  disabled?: boolean
+  open: boolean
+  onOpenChange: (open: boolean) => void
   dataRoot?: string
 }) {
   const fieldId = useId()
@@ -250,7 +265,6 @@ function PluginWorkbenchLink({
   const [token, setToken] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  const [open, setOpen] = useState(false)
 
   const setConnection = async (connect: boolean) => {
     setBusy(true)
@@ -268,7 +282,7 @@ function PluginWorkbenchLink({
           : { action: "disconnect" }
       )
       setToken("")
-      setOpen(false)
+      onOpenChange(false)
       pluginsChanged()
     } catch (failure) {
       setError(
@@ -284,19 +298,12 @@ function PluginWorkbenchLink({
       open={open}
       onOpenChange={(next) => {
         if (!busy) {
-          setOpen(next)
+          onOpenChange(next)
           setError("")
           if (!next) setToken("")
         }
       }}
     >
-      <DialogTrigger
-        render={
-          <Button type="button" variant="outline" size="sm" disabled={disabled}>
-            连接本地工作台服务
-          </Button>
-        }
-      />
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>本机 Next 开发服务</DialogTitle>
@@ -385,5 +392,33 @@ function PluginWorkbenchLink({
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+export function PluginWorkbenchLink({
+  disabled,
+  dataRoot,
+}: {
+  disabled?: boolean
+  dataRoot?: string
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={disabled}
+        onClick={() => setOpen(true)}
+      >
+        连接本地工作台服务
+      </Button>
+      <PluginWorkbenchLinkDialog
+        open={open}
+        onOpenChange={setOpen}
+        dataRoot={dataRoot}
+      />
+    </>
   )
 }

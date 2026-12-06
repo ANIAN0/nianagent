@@ -65,7 +65,9 @@ import {
 import { getPluginModule, usePluginRegistry } from "./plugin-web"
 import { pluginsChanged } from "./plugin-service"
 import {
+  hasWorkbenchDependencyIssue,
   PluginWorkbenchDependencyPanel,
+  PluginWorkbenchLinkDialog,
   PluginWorkbenchRecoveryBanner,
   useWorkbenchDependency,
 } from "./plugin-workbench-link"
@@ -219,6 +221,7 @@ export function PluginWorkbench({
   const [source, setSource] = useState("")
   const [importOpen, setImportOpen] = useState(false)
   const [publishedOpen, setPublishedOpen] = useState(false)
+  const [workbenchLinkOpen, setWorkbenchLinkOpen] = useState(false)
   const [buildDialog, setBuildDialog] = useState<{
     mode: "develop" | "install"
     target?: PluginDescriptor
@@ -412,6 +415,13 @@ export function PluginWorkbench({
   const workbenchDependency = useWorkbenchDependency(
     active && Boolean(service.builds) && !selected
   )
+  const hasEnabledWorkbenchPlugin = plugins.some(
+    (plugin) => plugin.workbenchModule && plugin.enabled
+  )
+  const showWorkbenchIssue = hasWorkbenchDependencyIssue(
+    workbenchDependency,
+    hasEnabledWorkbenchPlugin
+  )
 
   return (
     <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
@@ -489,6 +499,11 @@ export function PluginWorkbench({
                         >
                           关联本地开发目录…
                         </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => setWorkbenchLinkOpen(true)}
+                        >
+                          连接本地工作台服务…
+                        </DropdownMenuItem>
                       </>
                     )}
                   </DropdownMenuContent>
@@ -549,10 +564,12 @@ export function PluginWorkbench({
             {service.builds && (
               <>
                 <PluginWorkbenchRecoveryBanner />
-                <PluginWorkbenchDependencyPanel
-                  dependency={workbenchDependency}
-                  disabled={busy}
-                />
+                {showWorkbenchIssue && (
+                  <PluginWorkbenchDependencyPanel
+                    dependency={workbenchDependency}
+                    disabled={busy}
+                  />
+                )}
               </>
             )}
             <div className="plugin-toolbar">
@@ -959,6 +976,13 @@ export function PluginWorkbench({
           <PublishedPluginDialog
             onClose={() => setPublishedOpen(false)}
             onApplied={pluginsChanged}
+          />
+        )}
+        {service.builds && (
+          <PluginWorkbenchLinkDialog
+            open={workbenchLinkOpen}
+            onOpenChange={setWorkbenchLinkOpen}
+            dataRoot={workbenchDependency.status?.dataRoot}
           />
         )}
         {buildDialog && service.builds && (

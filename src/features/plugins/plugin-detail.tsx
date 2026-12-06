@@ -29,7 +29,9 @@ import {
 } from "./plugin-web"
 import { PluginBuildEntrypoints } from "./plugin-build-entrypoints"
 import {
+  hasWorkbenchDependencyIssue,
   PluginWorkbenchDependencyPanel,
+  PluginWorkbenchLink,
   PluginWorkbenchRecoveryBanner,
   useWorkbenchDependency,
 } from "./plugin-workbench-link"
@@ -264,6 +266,7 @@ export function PluginDetail(props: PluginDetailProps) {
 
   const isWorkbenchPlugin = Boolean(plugin.workbenchModule)
   const workbenchDependency = useWorkbenchDependency(isWorkbenchPlugin)
+  const showWorkbenchIssue = hasWorkbenchDependencyIssue(workbenchDependency)
 
   return (
     <article
@@ -385,10 +388,12 @@ export function PluginDetail(props: PluginDetailProps) {
       {isWorkbenchPlugin && (
         <>
           <PluginWorkbenchRecoveryBanner />
-          <PluginWorkbenchDependencyPanel
-            dependency={workbenchDependency}
-            disabled={busy}
-          />
+          {showWorkbenchIssue && (
+            <PluginWorkbenchDependencyPanel
+              dependency={workbenchDependency}
+              disabled={busy}
+            />
+          )}
         </>
       )}
       {plugin.waitingBuild && (
@@ -728,6 +733,12 @@ export function PluginDetail(props: PluginDetailProps) {
                     解除开发关联
                   </Button>
                 </>
+              )}
+              {isWorkbenchPlugin && !showWorkbenchIssue && (
+                <PluginWorkbenchLink
+                  disabled={busy}
+                  dataRoot={workbenchDependency.status?.dataRoot}
+                />
               )}
               {!plugin.development && plugin.previousBuildId && (
                 <Button
