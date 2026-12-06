@@ -54,6 +54,8 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           pnpm contract:check
           pnpm typecheck
+          pnpm boundary:check
+          node --test backend/governance.test.mjs
           pnpm lint --max-warnings 0
           pnpm format:check
           cargo fmt --manifest-path src-tauri/Cargo.toml --check

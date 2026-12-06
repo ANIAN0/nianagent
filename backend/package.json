@@ -1,6 +1,6 @@
 {
   "name": "@moon/backend",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "private": true,
   "files": [
     "*.mjs",
@@ -9,9 +9,6 @@
     "plugin-sdk/**/*.mjs",
     "plugin-sdk/**/*.d.mts",
     "!plugin-sdk/**/*.test.mjs",
-    "extensions/**/*.mjs",
-    "extensions/**/*.d.mts",
-    "!extensions/**/*.test.mjs",
     "remote-access/**/*.mjs",
     "remote-access/**/*.d.mts",
     "!remote-access/**/*.test.mjs"
@@ -27,6 +24,7 @@
     "cross-spawn": "7.0.6",
     "noise-handshake": "4.2.0",
     "proper-lockfile": "4.1.2",
+    "semver": "7.8.5",
     "smol-toml": "1.9.1",
     "undici": "7.30.2",
     "ws": "8.22.0"
