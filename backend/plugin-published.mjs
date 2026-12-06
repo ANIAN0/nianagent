@@ -370,10 +370,16 @@ export class PublishedPlugins {
       const unsatisfiedVersion = requiredVersions.find(
         (minimum) => !satisfiesMinVersion(hostVersion, minimum)
       )
-      const compatible = !unsatisfiedVersion
+      const hostPlatform = `${process.platform}-${process.arch}`
+      const incompatiblePin = Object.values(pins).find(
+        (pin) => pin.platform !== "any" && pin.platform !== hostPlatform
+      )
+      const compatible = !unsatisfiedVersion && !incompatiblePin
       const incompatibleReason = unsatisfiedVersion
         ? `需要 Moon ${unsatisfiedVersion} 及以上版本（当前 ${hostVersion}）`
-        : ""
+        : incompatiblePin
+          ? `此制品需要 ${incompatiblePin.platform}（当前 ${hostPlatform}）。`
+          : ""
       const displayName = firstText(
         primaryPin?.name,
         entry?.manifest?.name,
