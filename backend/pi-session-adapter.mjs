@@ -13,6 +13,30 @@ import {
 } from "./mcp.mjs"
 import { check } from "./session-core.mjs"
 
+function annotateBuiltinFileDelivery(pi, event) {
+  if (
+    event.isError ||
+    event.details?.moonDelivery ||
+    !["write", "edit"].includes(event.toolName) ||
+    typeof event.input?.path !== "string"
+  )
+    return
+  const tool = pi.getAllTools().find((item) => item.name === event.toolName)
+  if (tool?.sourceInfo?.source !== "builtin") return
+  const path = event.input.path
+  return {
+    details: {
+      ...event.details,
+      moonDelivery: {
+        kind: "file-change",
+        version: 1,
+        summary: `${event.toolName === "write" ? "写入" : "修改"}：${path}`,
+        payload: JSON.stringify({ path, name: path.split(/[\\/]/).at(-1) }),
+      },
+    },
+  }
+}
+
 /** @param {import("./extensions.mjs").ExtensionService | undefined} extensions
  * @param {() => Awaited<ReturnType<import("./extensions.mjs").ExtensionService["sessionSnapshot"]>>} snapshot
  * @param {string} cwd
@@ -209,14 +233,15 @@ export async function createPiSession(
         return { block: true, reason: "此工具未在当前会话中启用。" }
     })
     pi.on("session_shutdown", () => instructionState.mcpStatuses.clear())
-    pi.on("tool_result", (event, ctx) =>
+    pi.on("tool_result", (event, ctx) => {
       recordNestedMcpResult(
         pi,
         event,
         ctx,
         mcp?.toolSource(event.toolName) || "MCP"
       )
-    )
+      return annotateBuiltinFileDelivery(pi, event)
+    })
   }
   const loadResources = async () =>
     new DefaultResourceLoader({
