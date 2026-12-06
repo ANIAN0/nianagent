@@ -941,11 +941,16 @@ export function PluginWorkbench({
         >
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>移除{removeTarget?.name}</DialogTitle>
+              <DialogTitle>
+                {removeTarget?.removableBuild ? "卸载" : "移除"}
+                {removeTarget?.name}
+              </DialogTitle>
               <DialogDescription>
-                {removeTarget?.sourceKind === "local"
-                  ? "本地来源仅解除引用，源目录文件不受影响。"
-                  : "将卸载已安装的插件包并解除引用，此操作不可撤销。"}
+                {removeTarget?.removableBuild
+                  ? "将停用插件、解除开发关联并移除已安装构建。保留配置、业务数据和开发源码；随应用提供的版本仍可使用。"
+                  : removeTarget?.sourceKind === "local"
+                    ? "本地来源仅解除引用，源目录文件不受影响。"
+                    : "将卸载已安装的插件包并解除引用，此操作不可撤销。"}
               </DialogDescription>
             </DialogHeader>
             {error && <p role="alert">{error}</p>}
@@ -963,11 +968,16 @@ export function PluginWorkbench({
                 onClick={() => {
                   const target = removeTarget
                   setRemoveTarget(null)
-                  if (target)
-                    void run(() => service.package(target.id, "remove"))
+                  if (!target) return
+                  if (target.removableBuild && service.builds) {
+                    const builds = service.builds
+                    void run(() =>
+                      builds.change(pluginBuildInput(target, "uninstall"))
+                    )
+                  } else void run(() => service.package(target.id, "remove"))
                 }}
               >
-                移除
+                {removeTarget?.removableBuild ? "卸载" : "移除"}
               </Button>
             </div>
           </DialogContent>

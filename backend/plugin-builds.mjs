@@ -615,6 +615,10 @@ export class PluginBuildStore {
     return join(this.root, id, "current.json")
   }
 
+  async removeSelection(id) {
+    await rm(this.pointer(id), { force: true })
+  }
+
   async selections() {
     const directories = await readdir(this.root, { withFileTypes: true }).catch(
       (error) => {

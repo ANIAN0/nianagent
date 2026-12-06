@@ -591,6 +591,11 @@ export class PluginHost {
     for (const [id, record] of Object.entries(configuration.development)) {
       const entry = this.entries.get(id) || this.managedEntry(id)
       this.rememberBase(entry)
+      if (record.inactive) {
+        entry.savedDevelopment = record
+        this.entries.set(id, entry)
+        continue
+      }
       entry.development = record
       entry.declaredId = record.id
       this.entries.set(id, entry)
@@ -848,14 +853,41 @@ export class PluginHost {
     } else {
       check(entry, "未找到插件。")
       this.checkBuildExpectation(entry, generation, webGeneration)
-      if (action === "detach") {
+      if (action === "uninstall") {
+        return this.queuePublication(() =>
+          this.uninstallBuild(entry, input, signal)
+        )
+      }
+      if (action === "develop") {
+        const record = entry.savedDevelopment
+        check(record && !this.safeMode, "没有可启用的本地开发关联。")
+        const build = await readDevelopmentBuild(record)
+        await this.applyDevelopment(
+          entry,
+          { ...record, inactive: false, applied: build.marker },
+          build,
+          input,
+          signal
+        )
+        this.watchDevelopment(entry)
+      } else if (action === "detach" && entry.savedDevelopment) {
+        await this.mutate((document) => {
+          this.checkBuildExpectation(entry, generation, webGeneration)
+          delete document.development[entry.id]
+        }, signal)
+        entry.savedDevelopment = undefined
+      } else if (action === "detach" || action === "market") {
+        if (action === "market")
+          check(this.baseBuild(entry), "请先安装正式版。")
         check(entry.development, "插件没有关联开发目录。")
         await this.applyDevelopment(
           entry,
           undefined,
           this.baseBuild(entry),
           input,
-          signal
+          signal,
+          entry.development,
+          action === "market"
         )
         this.buildWatchers.get(`development:${entry.id}`)?.()
         this.buildWatchers.get(`development-web:${entry.id}`)?.()
@@ -901,6 +933,90 @@ export class PluginHost {
       }
     }
     this.notifyBuildChange()
+    return this.descriptor(entry)
+  }
+
+  async uninstallBuild(entry, expectation, signal) {
+    const id = entry.declaredId || entry.id
+    const standalone = id === "moon-workbench"
+    await this.published.recoverGroup(true)
+    await this.mutate(
+      async (document) => {
+        this.checkBuildExpectation(
+          this.entries.get(entry.id),
+          expectation.generation,
+          expectation.webGeneration
+        )
+        check(
+          entry.publishedBuild || entry.publishedFrontendBuild,
+          "没有可卸载的已安装构建。"
+        )
+        check(!this.published.isBlocked(entry), "请先完成工作台恢复。")
+        const reason = this.buildWaitReason(entry)
+        check(!reason, reason)
+        check(
+          ![...this.cli.running.values()].some(
+            (item) => item.pluginId === entry.id
+          ),
+          "请等待插件命令结束。"
+        )
+        if (standalone) {
+          const modules = [...this.entries.values()].filter(
+            (item) =>
+              item !== entry &&
+              (item.manifest?.workbenchModule ||
+                item.publishedBuild?.manifest.workbenchModule)
+          )
+          check(
+            !modules.length,
+            "以下插件仍依赖共享工作台：" +
+              modules.map((item) => item.id).join("、")
+          )
+          await this.workbench.assertGroupIdle()
+          check(
+            !(await this.builds.selection(id)).pendingTarget,
+            "请先完成工作台迁移。"
+          )
+        }
+        await this.stop(entry)
+        await this.staticServices.retire(entry.id)
+        if (standalone) await this.workbench.removeInstalledRelease()
+        delete document.development[entry.id]
+        document.entries[entry.id] = {
+          enabled: false,
+          revision: entry.revision + 1,
+          configuration: entry.configuration,
+        }
+      },
+      signal,
+      true,
+      async () => {
+        // Persist the disabled state first. A failed removal can then be retried safely.
+        entry.enabled = false
+        entry.revision++
+        this.buildWatchers.get(`development:${entry.id}`)?.()
+        this.buildWatchers.get(`development-web:${entry.id}`)?.()
+        entry.development = undefined
+        entry.savedDevelopment = undefined
+        try {
+          await this.builds.removeSelection(id)
+          entry.publishedBuild = undefined
+          entry.publishedFrontendBuild = undefined
+          entry.previousBuildId = undefined
+          entry.previousFrontendBuildId = undefined
+          entry.lastPublication = undefined
+          entry.candidateBuildId = undefined
+          entry.waitingBuild = undefined
+          entry.buildError = ""
+        } finally {
+          this.useBackendBuild(entry, this.baseBuild(entry))
+          this.useWebBuild(entry, this.baseWebBuild(entry))
+          if (!entry.installed) this.entries.delete(entry.id)
+          this.notifyBuildChange()
+        }
+        await this.builds.pruneReleases(id, [])
+      }
+    )
     return this.descriptor(entry)
   }
 
@@ -962,7 +1078,8 @@ export class PluginHost {
     build,
     expectation,
     signal,
-    previous = entry.development
+    previous = entry.development,
+    rememberDirectory = false
   ) {
     if (build)
       this.validateBuild(build, {
@@ -997,8 +1114,10 @@ export class PluginHost {
         build.changedEntries?.length === 1 &&
         build.changedEntries[0] === "web" &&
         (build.manifest.frontendOnly === true ||
-          (Boolean(build.manifest.entries.app) ===
-            Boolean(entry.manifest.entries.app) &&
+          (previous &&
+            samePath(previous.directory, record.directory) &&
+            Boolean(build.manifest.entries.app) ===
+              Boolean(entry.manifest.entries.app) &&
             Boolean(build.manifest.entries.pi) ===
               Boolean(entry.manifest.entries.pi)))) ||
         (!record &&
@@ -1008,14 +1127,13 @@ export class PluginHost {
     const hot =
       !purelyWeb &&
       !restart &&
-      !!record &&
       entry.state === "active" &&
       build?.manifest.appRuntime === "on-demand-process"
     if (hot) {
       const reason = this.buildWaitReason(entry)
       if (reason) {
         check(
-          previous && samePath(previous.directory, record.directory),
+          previous && record && samePath(previous.directory, record.directory),
           reason
         )
         entry.waitingBuild = reason
@@ -1058,6 +1176,8 @@ export class PluginHost {
           if (record) {
             document.development[entry.id] = record
             if (record.id !== entry.id) document.aliases[record.id] = entry.id
+          } else if (rememberDirectory) {
+            document.development[entry.id] = { ...previous, inactive: true }
           } else delete document.development[entry.id]
           if (!this.baseBuild(entry) && !record) {
             document.entries[entry.id] = {
@@ -1104,6 +1224,7 @@ export class PluginHost {
     } finally {
       entry.switching = false
     }
+    entry.savedDevelopment = rememberDirectory ? previous : undefined
     entry.development = record
     if (record) entry.declaredId = record.id
     entry.waitingBuild = undefined
@@ -1401,7 +1522,12 @@ export class PluginHost {
       )
       this.validateBuild(pairedWeb)
     }
-    const entry = this.entryForIdentity(build.id) || this.managedEntry(build.id)
+    const existing = this.entryForIdentity(build.id)
+    const entry = existing || this.managedEntry(build.id)
+    if (!existing) {
+      const saved = (await this.document()).entries[entry.id]
+      if (saved) Object.assign(entry, saved)
+    }
     this.validateBuild(build, entry)
     this.rememberBase(entry)
     if (build.manifest.frontendOnly === true)
@@ -1552,7 +1678,7 @@ export class PluginHost {
         entry.candidateBuildId = build.buildId
         entry.buildError = "原生 Pi 或进程内入口将在重启 Moon 后应用。"
       } else {
-        if (!entry.manifest)
+        if (!entry.manifest && entry.revision === 0)
           entry.configuration = JSON.stringify(
             build.manifest.defaultConfiguration ?? {}
           )
@@ -2238,6 +2364,13 @@ export class PluginHost {
               requestContext().source === "local"
                 ? entry.development?.directory
                 : undefined,
+            savedDevelopment:
+              requestContext().source === "local"
+                ? entry.savedDevelopment?.directory
+                : undefined,
+            removableBuild: !!(
+              entry.publishedBuild || entry.publishedFrontendBuild
+            ),
             safeMode: this.safeMode,
             buildId:
               entry.webBuild?.buildId ||
@@ -2408,7 +2541,7 @@ export class PluginHost {
     )
     return { ...context, targets: Object.fromEntries(targets) }
   }
-  async mutate(action, signal, idle = true) {
+  async mutate(action, signal, idle = true, afterCommit) {
     check(
       requestContext().source === "local",
       "forbidden：插件管理仅本机可用。"
@@ -2431,6 +2564,7 @@ export class PluginHost {
         const result = await action(document)
         await replaceJson(this.file, document, { signal })
         committed()
+        await afterCommit?.()
         return result
       })
     } finally {

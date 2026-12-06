@@ -558,8 +558,12 @@ export type PluginDescriptor = {
   webGeneration?: number
   /** 依赖共享工作台的模块 */
   workbenchModule?: string
-  /** 关联的本地开发目录 */
+  /** 当前选择的本地开发目录 */
   development?: string
+  /** 可切回的本地开发目录 */
+  savedDevelopment?: string
+  /**  */
+  removableBuild?: boolean
   /**  */
   safeMode?: boolean
   /** 实际前端构建 */
@@ -2252,8 +2256,16 @@ export type RpcRequests = {
   }
   pluginPickBuildDirectory: Record<string, never>
   pluginChangeBuild: {
-    /** 关联、解除、重新加载、回滚或取消等待 */
-    action: "attach" | "detach" | "reload" | "rollback" | "cancel"
+    /** 关联开发目录、切换开发或安装版、解除关联、卸载安装版或管理构建 */
+    action:
+      | "attach"
+      | "detach"
+      | "market"
+      | "develop"
+      | "uninstall"
+      | "reload"
+      | "rollback"
+      | "cancel"
     /** 受信清单声明的稳定标识 */
     id: string
     /**  */

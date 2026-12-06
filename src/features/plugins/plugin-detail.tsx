@@ -71,7 +71,9 @@ type PluginDetailProps = {
   targetPage?: { pageId: string }
   webError?: string
   onAttachBuild?: () => void
-  onChangeBuild?: (action: "detach" | "reload" | "rollback" | "cancel") => void
+  onChangeBuild?: (
+    action: "detach" | "reload" | "rollback" | "cancel" | "market" | "develop"
+  ) => void
 }
 
 function ConfigurationEditor({
@@ -414,6 +416,53 @@ export function PluginDetail(props: PluginDetailProps) {
           </AlertDescription>
         </Alert>
       )}
+      {props.onChangeBuild && plugin.sourceKind !== "legacy" && (
+        <div
+          className="flex flex-wrap items-center gap-2"
+          aria-label="插件版本来源"
+        >
+          <span className="text-sm font-medium">版本来源</span>
+          {plugin.development && !plugin.safeMode ? (
+            <Badge variant="secondary">本地开发版</Badge>
+          ) : plugin.removableBuild ? (
+            <Badge variant="secondary">已安装正式版</Badge>
+          ) : null}
+          {plugin.development && plugin.installedBuildId && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => props.onChangeBuild?.("market")}
+            >
+              切换到已安装版本
+            </Button>
+          )}
+          {!plugin.development && props.onAttachBuild && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || plugin.safeMode}
+              onClick={
+                plugin.savedDevelopment
+                  ? () => props.onChangeBuild?.("develop")
+                  : props.onAttachBuild
+              }
+            >
+              切换到本地开发版
+            </Button>
+          )}
+          {plugin.removableBuild && (
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={busy}
+              onClick={() => onRemoveRequest(plugin)}
+            >
+              卸载安装版
+            </Button>
+          )}
+        </div>
+      )}
       {plugin.development && props.onChangeBuild && (
         <div
           className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-xs"
@@ -702,18 +751,16 @@ export function PluginDetail(props: PluginDetailProps) {
               )}
             </div>
             <div className="flex flex-wrap gap-2">
-              {!plugin.development &&
-                props.onAttachBuild &&
-                plugin.sourceKind !== "legacy" && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={busy || plugin.safeMode}
-                    onClick={props.onAttachBuild}
-                  >
-                    关联开发目录
-                  </Button>
-                )}
+              {plugin.savedDevelopment && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => props.onChangeBuild?.("detach")}
+                >
+                  忘记开发目录
+                </Button>
+              )}
               {plugin.development && (
                 <>
                   <Button

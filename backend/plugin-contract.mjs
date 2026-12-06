@@ -165,7 +165,9 @@ export const pluginSchemas = {
       generation: { type: "integer", minimum: 0 },
       webGeneration: { type: "integer", minimum: 0 },
       workbenchModule: s("依赖共享工作台的模块"),
-      development: s("关联的本地开发目录"),
+      development: s("当前选择的本地开发目录"),
+      savedDevelopment: s("可切回的本地开发目录"),
+      removableBuild: { type: "boolean" },
       safeMode: { type: "boolean" },
       buildId: s("实际前端构建"),
       backendBuildId: s("实际后端构建"),
@@ -495,9 +497,21 @@ export const pluginOperations = {
     ],
     o(
       {
-        action: s("关联、解除、重新加载、回滚或取消等待", {
-          enum: ["attach", "detach", "reload", "rollback", "cancel"],
-        }),
+        action: s(
+          "关联开发目录、切换开发或安装版、解除关联、卸载安装版或管理构建",
+          {
+            enum: [
+              "attach",
+              "detach",
+              "market",
+              "develop",
+              "uninstall",
+              "reload",
+              "rollback",
+              "cancel",
+            ],
+          }
+        ),
         id,
         generation: { type: "integer", minimum: 0 },
         webGeneration: { type: "integer", minimum: 0 },

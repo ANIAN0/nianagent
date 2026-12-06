@@ -50,7 +50,7 @@ export type PluginBuildManagement = {
 
 export function pluginBuildInput(
   plugin: PluginDescriptor | undefined,
-  action: "detach" | "reload" | "rollback" | "cancel"
+  action: Exclude<RpcRequests["pluginChangeBuild"]["action"], "attach">
 ) {
   if (!plugin) throw new Error("请先选择插件。")
   return {

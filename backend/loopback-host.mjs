@@ -673,6 +673,13 @@ export function createWorkbenchSupervisor(plugins, logs) {
         issue = ""
       })
     },
+    async removeInstalledRelease() {
+      await change(async () => {
+        check(!recovery && !unverifiedData, "请先完成共享工作台迁移恢复。")
+        if (child) await stopChild()
+        pickRelease(null)
+      })
+    },
     async selectRelease(
       release,
       { startup = false, journal = undefined, group = undefined } = {}
