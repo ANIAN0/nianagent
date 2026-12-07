@@ -49,12 +49,16 @@ export function overlayPanel(action, params = {}) {
       "approvals.open",
       "hotkeys.enable",
       "hotkeys.disable",
+      "bubble.update",
+      "bubble.hide",
     ].includes(action)
   )
     throw new Error("未知的桌面浮窗操作。")
   return requestOverlay(
     { action, params },
-    action === "destroy" || action === "hotkeys.disable"
+    action === "destroy" ||
+      action === "hotkeys.disable" ||
+      action === "bubble.hide"
   )
 }
 

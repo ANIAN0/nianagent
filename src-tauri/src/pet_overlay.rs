@@ -13,8 +13,11 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 pub const PANEL_LABEL: &str = "pet-overlay-panel";
+pub const BUBBLE_LABEL: &str = "pet-overlay-bubble";
 const PANEL_WIDTH: f64 = 384.0;
 const PANEL_HEIGHT: f64 = 420.0;
+const BUBBLE_WIDTH: f64 = 304.0;
+const BUBBLE_HEIGHT: f64 = 126.0;
 
 struct CpuSample {
     kernel_plus_user_100ns: u64,
@@ -29,6 +32,7 @@ pub struct OverlayRuntime {
     panel_focused: AtomicBool,
     owner_generation: Mutex<u64>,
     hide_sequence: AtomicU64,
+    last_bubble: Mutex<Option<serde_json::Value>>,
 }
 
 impl OverlayRuntime {
@@ -41,6 +45,7 @@ impl OverlayRuntime {
             panel_focused: AtomicBool::new(false),
             owner_generation: Mutex::new(0),
             hide_sequence: AtomicU64::new(0),
+            last_bubble: Mutex::new(None),
         }
     }
 
@@ -265,6 +270,13 @@ pub fn disable_if_owner(app: &AppHandle, generation: u64) -> Result<(), String> 
 
 fn destroy_panel(app: &AppHandle, runtime: &OverlayRuntime) -> Result<(), String> {
     runtime.hide_sequence.fetch_add(1, Ordering::AcqRel);
+    *runtime
+        .last_bubble
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+    if let Some(bubble) = app.get_webview_window(BUBBLE_LABEL) {
+        let _ = bubble.destroy();
+    }
     if let Some(panel) = app.get_webview_window(PANEL_LABEL) {
         #[cfg(windows)]
         crate::pet_clipboard::stop(&panel);
@@ -332,6 +344,8 @@ pub fn control_panel(
             Ok(())
         }
         Some("toggle") => toggle_panel(app, &runtime, params, generation),
+        Some("bubble.update") => update_bubble(app, &runtime, params),
+        Some("bubble.hide") => hide_bubble(app, &runtime),
         _ => Err("未知的桌面浮窗操作。".into()),
     }
 }
@@ -650,6 +664,183 @@ pub fn pet_overlay_action(
 #[tauri::command]
 pub fn pet_overlay_show_main(app: AppHandle) -> Result<(), String> {
     crate::window_lifecycle::show_main(&app)
+}
+
+fn update_bubble(
+    app: &AppHandle,
+    runtime: &OverlayRuntime,
+    params: &serde_json::Value,
+) -> Result<(), String> {
+    let bubble_payload = params
+        .get("bubble")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    if bubble_payload.is_null() {
+        return hide_bubble(app, runtime);
+    }
+    *runtime
+        .last_bubble
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(bubble_payload.clone());
+
+    let anchor = &params["anchor"];
+    let x = anchor["anchorX"]
+        .as_i64()
+        .and_then(|value| i32::try_from(value).ok())
+        .unwrap_or(0);
+    let y = anchor["anchorY"]
+        .as_i64()
+        .and_then(|value| i32::try_from(value).ok())
+        .unwrap_or(0);
+    let scale = anchor["monitorScale"]
+        .as_f64()
+        .filter(|value| (0.5..=8.0).contains(value))
+        .unwrap_or(1.0);
+    let pet_height = anchor["petHeight"]
+        .as_i64()
+        .and_then(|value| i32::try_from(value).ok())
+        .unwrap_or((110.0 * scale).round() as i32);
+
+    let monitors = app
+        .available_monitors()
+        .map_err(|error| error.to_string())?;
+    let monitor = monitors
+        .iter()
+        .find(|monitor| {
+            let position = monitor.position();
+            let size = monitor.size();
+            x >= position.x
+                && x < position.x.saturating_add(size.width as i32)
+                && y >= position.y
+                && y < position.y.saturating_add(size.height as i32)
+        })
+        .or_else(|| monitors.first())
+        .ok_or("气泡锚点所在的显示器不可用。")?;
+    let work = monitor.work_area();
+    let width = ((BUBBLE_WIDTH * scale).round() as i32).min(work.size.width as i32);
+    let height = ((BUBBLE_HEIGHT * scale).round() as i32).min(work.size.height as i32);
+    let gap = (6.0 * scale).round() as i32;
+    let left = (x - width / 2).clamp(
+        work.position.x,
+        work.position.x + work.size.width as i32 - width,
+    );
+    let pet_top = y - pet_height / 2;
+    let preferred_top = pet_top - height - gap;
+    let top = if preferred_top >= work.position.y {
+        preferred_top
+    } else {
+        (y + pet_height / 2 + gap).clamp(
+            work.position.y,
+            work.position.y + work.size.height as i32 - height,
+        )
+    };
+
+    let bubble = if let Some(existing) = app.get_webview_window(BUBBLE_LABEL) {
+        existing
+    } else {
+        let created = WebviewWindowBuilder::new(app, BUBBLE_LABEL, overlay_url(app))
+            .title("Moon 桌面浮窗气泡")
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .focused(false)
+            .visible(false)
+            .data_directory(runtime.webview_dir.clone())
+            .build()
+            .map_err(|error| error.to_string())?;
+        #[cfg(target_os = "windows")]
+        if let Ok(hwnd) = created.hwnd() {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW,
+            };
+            unsafe {
+                let raw = hwnd.0.cast();
+                let style = GetWindowLongPtrW(raw, GWL_EXSTYLE);
+                SetWindowLongPtrW(
+                    raw,
+                    GWL_EXSTYLE,
+                    style | (WS_EX_NOACTIVATE as isize) | (WS_EX_TOOLWINDOW as isize),
+                );
+            }
+        }
+        created
+    };
+
+    bubble
+        .set_position(tauri::PhysicalPosition::new(left, top))
+        .map_err(|error| error.to_string())?;
+    bubble
+        .set_size(tauri::PhysicalSize::new(width as u32, height as u32))
+        .map_err(|error| error.to_string())?;
+    let _ = bubble.emit("moon://pet-bubble-update", &bubble_payload);
+
+    #[cfg(target_os = "windows")]
+    {
+        if !bubble.is_visible().unwrap_or(false) {
+            if let Ok(hwnd) = bubble.hwnd() {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, ShowWindow};
+                unsafe {
+                    ShowWindow(hwnd.0.cast(), SW_SHOWNOACTIVATE);
+                }
+            } else {
+                bubble.show().map_err(|error| error.to_string())?;
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if !bubble.is_visible().unwrap_or(false) {
+            bubble.show().map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn hide_bubble(app: &AppHandle, runtime: &OverlayRuntime) -> Result<(), String> {
+    *runtime
+        .last_bubble
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+    if let Some(bubble) = app.get_webview_window(BUBBLE_LABEL) {
+        let _ = bubble.emit("moon://pet-bubble-update", serde_json::Value::Null);
+        if bubble.is_visible().unwrap_or(false) {
+            bubble.hide().map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn pet_bubble_state(runtime: tauri::State<'_, OverlayRuntime>) -> Option<serde_json::Value> {
+    runtime
+        .last_bubble
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+#[tauri::command]
+pub fn pet_bubble_action(
+    window: tauri::WebviewWindow,
+    backend: tauri::State<'_, crate::models::ModelBackend>,
+    payload: serde_json::Value,
+) -> Result<(), String> {
+    if window.label() != BUBBLE_LABEL {
+        return Err("该窗口不是桌面浮窗气泡。".into());
+    }
+    let mut body = match payload {
+        serde_json::Value::Object(map) => map,
+        _ => serde_json::Map::new(),
+    };
+    body.insert(
+        "operation".into(),
+        serde_json::Value::String("$petOverlayAction".into()),
+    );
+    backend.send_host_notification(&serde_json::Value::Object(body))
 }
 
 #[cfg(test)]

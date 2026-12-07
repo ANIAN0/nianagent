@@ -115,6 +115,8 @@ pub fn run() -> Result<(), String> {
             pet_overlay::pet_overlay_show_main,
             pet_overlay::pet_panel_hide,
             pet_overlay::pet_panel_library,
+            pet_overlay::pet_bubble_state,
+            pet_overlay::pet_bubble_action,
             #[cfg(windows)]
             pet_clipboard::pet_clipboard_watch,
             #[cfg(windows)]
@@ -151,10 +153,13 @@ pub fn run() -> Result<(), String> {
                     | "pet_clipboard_clear"
                     | "pet_clipboard_copy"
             );
+            let bubble_command = matches!(name, "pet_bubble_state" | "pet_bubble_action");
             let allowed = (label == "main"
                 && (!overlay_command || name == "pet_clipboard_copy")
+                && !bubble_command
                 && (backend_ready || boot_command))
-                || (label == pet_overlay::PANEL_LABEL && overlay_command && backend_ready);
+                || (label == pet_overlay::PANEL_LABEL && overlay_command && backend_ready)
+                || (label == pet_overlay::BUBBLE_LABEL && bubble_command && backend_ready);
             if !allowed {
                 invoke.resolver.reject(desktop_runtime::issue(
                     desktop_contract_generated::IssueCode::Unavailable,

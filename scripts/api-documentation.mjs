@@ -608,6 +608,18 @@ export function createApiDocumentation() {
     )
   const epoch = { type: "integer", minimum: 1 }
   const panelCommands = {
+    pet_bubble_state: [
+      "读取当前桌宠气泡",
+      empty,
+      { anyOf: [{ type: "object" }, nullValue] },
+      "读取当前气泡的显示内容。",
+    ],
+    pet_bubble_action: [
+      "处理桌宠气泡点击",
+      object({ payload: { type: "object" } }),
+      nullValue,
+      "将气泡窗口的点击动作发送给浮窗插件。",
+    ],
     pet_panel_hide: [
       "收起效率面板",
       empty,
