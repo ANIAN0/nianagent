@@ -75,14 +75,11 @@ impl Drop for Runtime {
     }
 }
 
-// Synthetic Ctrl+C cannot attach an exclusion marker to a different app's
-// write. Use it only when neither history provider can observe the write.
+// Synthetic Ctrl+C holds TRANSLATION_COPY so Moon's own clipboard history watcher
+// ignores the transient copy, and selection_translate restores the previous
+// clipboard contents immediately afterward.
 pub fn translation_copy() -> Result<MutexGuard<'static, ()>, String> {
-    let guard = TRANSLATION_COPY.lock().unwrap_or_else(|e| e.into_inner());
-    if ACTIVE.load(Ordering::Acquire) != 0 || !matches!(Clipboard::IsHistoryEnabled(), Ok(false)) {
-        return Err("此应用未提供可直接读取的选区。为避免写入剪贴板历史，请在支持读取选区的应用中使用划词翻译。".into());
-    }
-    Ok(guard)
+    Ok(TRANSLATION_COPY.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 fn register(name: &str) -> u32 {
