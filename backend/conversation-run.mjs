@@ -395,7 +395,7 @@ export class ConversationRun {
             }
             state.entry.busy = false
             this.ports.touch(state)
-            this.ports.publishRunFinished(runId, "cancelled")
+            this.ports.publishRunFinished(runId, "cancelled", state)
             reserved = undefined
             return state
           }
@@ -444,7 +444,7 @@ export class ConversationRun {
               state.error = state.issue.summary
               state.entry.busy = false
               this.ports.touch(state)
-              this.ports.publishRunFinished(runId, "failed")
+              this.ports.publishRunFinished(runId, "failed", state)
             })
             .finally(() => {
               state.entry.busy = false
@@ -482,7 +482,11 @@ export class ConversationRun {
                 reserved.issue = issue
                 reserved.error = issue.summary
                 this.ports.touch(reserved)
-                this.ports.publishRunFinished(reserved.record.runId, "failed")
+                this.ports.publishRunFinished(
+                  reserved.record.runId,
+                  "failed",
+                  reserved
+                )
               } else
                 receipt = await this.ports.store.rejectRequest(
                   input.sessionId,
@@ -527,6 +531,7 @@ export class ConversationRun {
   }
   async run(state, input) {
     let failure
+    let assistantContent
     let failureEntryId
     const manager = state.manager
     const before = [manager.getHeader(), ...manager.getEntries()]
@@ -609,6 +614,7 @@ export class ConversationRun {
             !beforeEntryIds.has(entry.id)
         )
       const last = lastEntry?.message
+      assistantContent = last?.content
       if (last?.stopReason === "error") {
         failure =
           this.ports.persistence
@@ -849,7 +855,9 @@ export class ConversationRun {
             ? "succeeded"
             : state.phase === "interrupted"
               ? "cancelled"
-              : "failed"
+              : "failed",
+          state,
+          assistantContent
         )
       })
       state.acceptedResolve?.()

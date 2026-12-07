@@ -1117,15 +1117,50 @@ export class ConversationService {
     return false
   }
 
-  /** 桌面浮窗只读活动摘要：不含正文、路径或敏感字段。 */
-  /** @param {string} runId @param {"succeeded" | "failed" | "cancelled"} outcome */
-  publishRunFinished(runId, outcome) {
+  /** 桌面浮窗只读活动摘要。 */
+  /** @param {string} runId @param {"succeeded" | "failed" | "cancelled"} outcome @param {any} [state] @param {any} [content] */
+  publishRunFinished(runId, outcome, state, content) {
     if (!this.runFinishedListeners.size) return
+    const raw =
+      typeof content === "string"
+        ? content
+        : Array.isArray(content)
+          ? content
+              .filter(
+                (block) =>
+                  block?.type === "text" && typeof block.text === "string"
+              )
+              .map((block) => block.text)
+              .join("\n")
+          : ""
+    const cleaned = raw
+      .replace(/```[\s\S]*?```/g, "[代码]")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/[#>*_~]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+    const lastAssistantPreview =
+      outcome !== "succeeded"
+        ? ""
+        : cleaned.length > 240
+          ? cleaned.slice(0, 239) + "…"
+          : cleaned
+    const nativeSessionId = state?.record?.id || undefined
     const event = Object.freeze({
       eventId: randomUUID(),
       runId,
       outcome,
       finishedAt: Date.now(),
+      ...(nativeSessionId
+        ? {
+            sessionId: `moon:${nativeSessionId}`,
+            nativeSessionId,
+          }
+        : {}),
+      ...(state?.record?.title ? { title: String(state.record.title) } : {}),
+      ...(state?.record?.cwd ? { cwd: String(state.record.cwd) } : {}),
+      ...(lastAssistantPreview ? { lastAssistantPreview } : {}),
     })
     for (const listener of this.runFinishedListeners) {
       try {
@@ -1194,6 +1229,7 @@ export class ConversationService {
     let runningTools = 0
     let pendingApprovals = 0
     let failedRuns = 0
+    const activeSessions = []
     for (const state of this.active.values()) {
       const pending = this.permissions.pendingFor(state.record?.id).length
       pendingApprovals += pending
@@ -1202,14 +1238,36 @@ export class ConversationService {
         Boolean(state.controlBusy) ||
         state.phase === "running" ||
         state.phase === "stopping"
-      if (busy) activeRuns += 1
-      if (state.phase === "failed") failedRuns += 1
+      let sessionRunningTools = 0
       if (state.toolProgress) {
         for (const progress of state.toolProgress.values()) {
-          if (progress?.status === "running") runningTools += 1
+          if (progress?.status === "running") {
+            runningTools += 1
+            sessionRunningTools += 1
+          }
         }
       }
+      if (busy) {
+        activeRuns += 1
+        if (state.record?.id) {
+          activeSessions.push({
+            sessionId: `moon:${state.record.id}`,
+            nativeSessionId: state.record.id,
+            title: state.record.title || "",
+            cwd: state.record.cwd || "",
+            phase:
+              pending > 0
+                ? "attention"
+                : sessionRunningTools > 0
+                  ? "working"
+                  : "thinking",
+            updatedAt: Number(state.record.updatedAt || 0),
+          })
+        }
+      }
+      if (state.phase === "failed") failedRuns += 1
     }
+    activeSessions.sort((a, b) => b.updatedAt - a.updatedAt)
     const phase =
       pendingApprovals > 0
         ? "attention"
@@ -1220,7 +1278,7 @@ export class ConversationService {
             : failedRuns > 0
               ? "error"
               : "idle"
-    return { phase, activeRuns, runningTools, pendingApprovals }
+    return { phase, activeRuns, runningTools, pendingApprovals, activeSessions }
   }
 
   maintenanceActivities() {

@@ -2093,7 +2093,12 @@ export class PluginHost {
             onOverlayAction,
             agentActivitySummary: () =>
               this.petActivity(this.ports.agentActivitySummary()),
-            onAgentRunFinished: this.ports.onAgentRunFinished,
+            onAgentRunFinished: (listener) =>
+              this.ports.onAgentRunFinished?.((event) => {
+                void this.petRunFinished(event)
+                  .then((value) => listener(value))
+                  .catch(() => listener(event))
+              }),
             onAgentActivityChange: (listener) => {
               let revision = 0
               const stop = this.ports.onAgentActivityChange?.((summary) => {
@@ -2111,6 +2116,23 @@ export class PluginHost {
             },
             overlayPanel: process.env.MOON_DESKTOP_PID
               ? async (action, params) => {
+                  if (action === "main.open" && params?.route === "project") {
+                    const project = await this.petProjectForTarget(
+                      params.projectId,
+                      params.cwd
+                    )
+                    return overlayPanel(
+                      "main.open",
+                      project
+                        ? {
+                            route: "plugin-page",
+                            alias: project.alias,
+                            pluginId: project.pluginId,
+                            ...(project.id ? { projectId: project.id } : {}),
+                          }
+                        : { route: "main" }
+                    )
+                  }
                   if (
                     action !== "main.open" ||
                     params?.route !== "active-project"
@@ -2497,29 +2519,48 @@ export class PluginHost {
       sharedServices: this.workbench.runtimeSnapshot(),
     }
   }
+  petProjectManagerPlugin() {
+    const entry = [...this.entries.values()].find(
+      (item) =>
+        item.enabled &&
+        item.state === "active" &&
+        item.manifest?.capabilities?.backend?.includes("projects.write") &&
+        item.manifest.contributionRecords?.some(
+          (page) => page.kind === "page" && page.deepLinkAliases?.length
+        )
+    )
+    if (!entry || this.descriptor(entry).state !== "active") return
+    const alias = entry.manifest.contributionRecords.find(
+      (page) => page.kind === "page" && page.deepLinkAliases?.length
+    ).deepLinkAliases[0]
+    return { pluginId: entry.id, alias }
+  }
+
+  async petProjectForTarget(projectId, cwd) {
+    try {
+      const targetPlugin = this.petProjectManagerPlugin()
+      if (!targetPlugin) return
+      if (projectId) {
+        return { id: String(projectId), ...targetPlugin }
+      }
+      if (cwd) {
+        const matched = await this.projects.match(cwd)
+        if (matched) return { ...matched, ...targetPlugin }
+      }
+      return targetPlugin
+    } catch {
+      return undefined
+    }
+  }
+
   async petProject(recent) {
     try {
-      const entry = [...this.entries.values()].find(
-        (item) =>
-          item.enabled &&
-          item.state === "active" &&
-          item.manifest?.capabilities?.backend?.includes("projects.write") &&
-          item.manifest.contributionRecords?.some(
-            (page) => page.kind === "page" && page.deepLinkAliases?.length
-          )
-      )
-      if (!entry) return
-      const alias = entry.manifest.contributionRecords.find(
-        (page) => page.kind === "page" && page.deepLinkAliases?.length
-      ).deepLinkAliases[0]
+      const targetPlugin = this.petProjectManagerPlugin()
+      if (!targetPlugin) return
       const directory = await this.ports.petProjectDirectory?.(recent)
       const project = directory && (await this.projects.match(directory))
-      if (
-        project &&
-        entry.enabled &&
-        this.descriptor(entry).state === "active"
-      ) {
-        return { ...project, pluginId: entry.id, alias }
+      if (project) {
+        return { ...project, ...targetPlugin }
       }
     } catch {
       // Desktop activation still works if a project was removed or is inaccessible.
@@ -2528,7 +2569,49 @@ export class PluginHost {
 
   async petActivity(summary) {
     const project = await this.petProject(false)
-    return project ? { ...summary, activeProjectName: project.name } : summary
+    const activeSessions = Array.isArray(summary?.activeSessions)
+      ? await Promise.all(
+          summary.activeSessions.map(async (item) => {
+            try {
+              const matched = item.cwd && (await this.projects.match(item.cwd))
+              if (matched) {
+                return {
+                  ...item,
+                  projectId: matched.id,
+                  projectName: matched.name,
+                }
+              }
+            } catch {
+              // ignore unmatched cwd
+            }
+            return item
+          })
+        )
+      : []
+    return {
+      ...summary,
+      activeSessions,
+      ...(project
+        ? { activeProjectName: project.name, activeProjectId: project.id }
+        : {}),
+    }
+  }
+
+  async petRunFinished(event) {
+    if (!event?.cwd) return event
+    try {
+      const matched = await this.projects.match(event.cwd)
+      if (matched) {
+        return {
+          ...event,
+          projectId: matched.id,
+          projectName: matched.name,
+        }
+      }
+    } catch {
+      // ignore unmatched cwd
+    }
+    return event
   }
 
   async list(signal) {
