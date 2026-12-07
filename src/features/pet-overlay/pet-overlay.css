@@ -27,7 +27,6 @@
   --pet-muted: #5b6574;
   --pet-primary: #536947;
   --pet-destructive: #b4232a;
-  --pet-shadow: 0 1px 2px rgb(45 42 32 / 12%);
 
   font-family:
     "Source Han Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
@@ -44,21 +43,15 @@
     --pet-muted: #9aa5b6;
     --pet-primary: #627a57;
     --pet-destructive: #f58a8d;
-    --pet-shadow: 0 1px 2px rgb(0 0 0 / 24%);
   }
 }
 
 .pet-panel {
   width: 100%;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  border-radius: 16px;
-  background: var(--pet-surface);
-  border: 1px solid var(--pet-border);
-  color: var(--pet-foreground);
-  box-shadow: var(--pet-shadow);
-  backdrop-filter: blur(18px) saturate(1.25);
   overflow: hidden;
 }
 
@@ -73,7 +66,8 @@
   width: 100vw;
   height: 100vh;
   color: var(--pet-foreground);
-  background: var(--pet-surface-strong);
+  /* The native window clips the entire surface, including status messages. */
+  background: var(--pet-surface);
 }
 
 .pet-panel-scroll::-webkit-scrollbar {
