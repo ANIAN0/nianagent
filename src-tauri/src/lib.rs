@@ -16,6 +16,8 @@ mod pet_clipboard;
 mod pet_overlay;
 mod profile;
 #[cfg(windows)]
+mod screenshot_ocr;
+#[cfg(windows)]
 mod selection_translate;
 mod storage;
 #[cfg(windows)]

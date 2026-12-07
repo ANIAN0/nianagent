@@ -31,7 +31,7 @@ struct Spec {
     default: Option<&'static str>,
 }
 
-const SPECS: [Spec; 8] = [
+const SPECS: [Spec; 9] = [
     Spec {
         id: "main.toggle",
         label: "显示 / 隐藏 Moon",
@@ -79,6 +79,12 @@ const SPECS: [Spec; 8] = [
         label: "切换按钮 / 桌宠形态",
         group: Group::Overlay,
         default: None,
+    },
+    Spec {
+        id: "translate.screenshot",
+        label: "截图翻译",
+        group: Group::Translation,
+        default: Some("Alt+2"),
     },
 ];
 
@@ -280,7 +286,7 @@ impl Registry {
         }
         if enabled {
             if group == Group::Translation {
-                self.translation.configure(true)?;
+                self.translation.configure(true, Some(self.app.clone()))?;
             }
             self.active_groups.insert(group, generation);
             for (i, _) in SPECS
@@ -293,7 +299,7 @@ impl Registry {
         } else {
             self.active_groups.remove(&group);
             if group == Group::Translation {
-                self.translation.configure(false)?;
+                self.translation.configure(false, None)?;
             }
         }
         self.reconcile();
@@ -415,7 +421,13 @@ impl Registry {
                     }
                 });
             }
-            Group::Translation => self.translation.trigger(),
+            Group::Translation => {
+                if SPECS[i].id == "translate.screenshot" {
+                    self.translation.trigger_screenshot();
+                } else {
+                    self.translation.trigger();
+                }
+            }
             Group::Capture | Group::Overlay => {
                 let payload = if SPECS[i].group == Group::Capture {
                     serde_json::json!({ "operation": "$screenPinHotkey", "action": i - 1 })
@@ -510,6 +522,10 @@ impl Hotkeys {
 
     pub fn configure(&self, group: Group, enabled: bool, generation: u64) -> Result<(), String> {
         self.run(move |registry| registry.group(group, enabled, generation))?
+    }
+
+    pub fn deliver_translation_result(&self, id: u64, result: Result<String, String>) {
+        let _ = self.run(move |registry| registry.translation.deliver_result(id, result));
     }
 
     pub fn stop_owner(&self, generation: u64) {

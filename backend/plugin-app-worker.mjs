@@ -187,6 +187,37 @@ async function activate(options) {
         ...(grants.desktop.setTranslationEnabled
           ? { setTranslationEnabled: grants.desktop.setTranslationEnabled }
           : {}),
+        ...(grants.desktop.subscribeTranslationRequest
+          ? {
+              onTranslationRequest: (handler) => {
+                const sub = subscribeHostEvent(
+                  "translationRequest",
+                  grants.desktop.subscribeTranslationRequest
+                )
+                return sub((request) => {
+                  void Promise.resolve()
+                    .then(() => handler(request))
+                    .then(
+                      (translated) =>
+                        grants.desktop.replyTranslation?.(request.id, {
+                          translated:
+                            typeof translated === "string"
+                              ? translated
+                              : String(translated?.translated ?? ""),
+                        }),
+                      (error) =>
+                        grants.desktop.replyTranslation?.(request.id, {
+                          error:
+                            error instanceof Error
+                              ? error.message
+                              : String(error),
+                        })
+                    )
+                    .catch(() => {})
+                })
+              },
+            }
+          : {}),
         ...(grants.desktop.setScreenPinHotkeysEnabled
           ? {
               setScreenPinHotkeysEnabled:

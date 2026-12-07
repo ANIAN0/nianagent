@@ -79,6 +79,8 @@ export function createPluginRuntime(entry, common, privileged) {
     ...(has("diagnostics.write") && { diagnostics: privileged.diagnostics }),
     ...(has("desktop.translation") && {
       setTranslationEnabled: privileged.setTranslationEnabled,
+      onTranslationRequest: privileged.onTranslationRequest,
+      replyTranslation: privileged.replyTranslation,
     }),
     ...(has("desktop.screenPin") && {
       setScreenPinHotkeysEnabled: privileged.setScreenPinHotkeysEnabled,

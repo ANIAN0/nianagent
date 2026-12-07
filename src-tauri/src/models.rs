@@ -444,6 +444,25 @@ impl ModelBackend {
                             }
                             continue;
                         }
+                        if value["operation"] == "$translationResult" {
+                            #[cfg(windows)]
+                            if let Some(id) = value["id"].as_u64() {
+                                let result = match value["error"].as_str() {
+                                    Some(error) if !error.is_empty() => Err(error.to_owned()),
+                                    _ => Ok(value["translated"]
+                                        .as_str()
+                                        .unwrap_or_default()
+                                        .to_owned()),
+                                };
+                                if let Some(hotkeys) = host_app
+                                    .as_ref()
+                                    .and_then(|app| app.try_state::<crate::hotkeys::Hotkeys>())
+                                {
+                                    hotkeys.deliver_translation_result(id, result);
+                                }
+                            }
+                            continue;
+                        }
                         if value["operation"] == "$petOverlay" {
                             let id = value["id"].clone();
                             // This reader runs off the UI thread. Keep window operations in

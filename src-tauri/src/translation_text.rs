@@ -1,7 +1,5 @@
-use serde_json::Value;
 use std::{
     ffi::c_void,
-    ptr::{null, null_mut},
     thread,
     time::{Duration, Instant},
 };
@@ -14,7 +12,6 @@ use windows::Win32::{
 use windows_sys::Win32::{
     Foundation::{GlobalFree, HWND},
     Graphics::Gdi::DeleteObject,
-    Networking::WinInet::*,
     System::{DataExchange::*, Memory::*},
     UI::{
         Input::KeyboardAndMouse::*,
@@ -255,152 +252,4 @@ pub fn selection(owner: HWND) -> Result<String, String> {
         return Err(format!("一次最多翻译 {LIMIT} 个字符，请缩小选区。"));
     }
     Ok(text.to_owned())
-}
-
-struct Internet(*mut c_void);
-impl Drop for Internet {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                InternetCloseHandle(self.0);
-            }
-        }
-    }
-}
-pub fn translate(text: &str) -> Result<String, String> {
-    let chinese = text.chars().any(
-        |c| matches!(c,'\u{3400}'..='\u{9fff}'|'\u{f900}'..='\u{faff}'|'\u{20000}'..='\u{323af}'),
-    );
-    let (from, to) = if chinese {
-        ("zh-CN", "en")
-    } else {
-        ("en", "zh-CN")
-    };
-    let body = url::form_urlencoded::Serializer::new(String::new())
-        .extend_pairs([("sl", from), ("tl", to), ("q", text)])
-        .finish();
-    let problem = || "无法连接 Google 翻译，请检查网络后重试划词翻译。".to_string();
-    let settings = crate::app_proxy::active();
-    let (access_type, proxy) = match settings.mode {
-        crate::desktop_contract_generated::ProxyMode::System => {
-            (INTERNET_OPEN_TYPE_PRECONFIG, None)
-        }
-        crate::desktop_contract_generated::ProxyMode::Direct => (INTERNET_OPEN_TYPE_DIRECT, None),
-        crate::desktop_contract_generated::ProxyMode::Manual => {
-            let url = tauri::Url::parse(&settings.url).map_err(|_| problem())?;
-            let host = url.host_str().ok_or_else(problem)?;
-            let address = format!("{host}:{}", url.port_or_known_default().unwrap_or(80));
-            (INTERNET_OPEN_TYPE_PROXY, Some(wide(&address)))
-        }
-    };
-    unsafe {
-        let session = Internet(InternetOpenW(
-            wide("Moon").as_ptr(),
-            access_type,
-            proxy.as_ref().map_or(null(), |proxy| proxy.as_ptr()),
-            null(),
-            0,
-        ));
-        if session.0.is_null() {
-            return Err(problem());
-        }
-        let timeout = 6500u32;
-        for option in [
-            INTERNET_OPTION_CONNECT_TIMEOUT,
-            INTERNET_OPTION_SEND_TIMEOUT,
-            INTERNET_OPTION_RECEIVE_TIMEOUT,
-        ] {
-            InternetSetOptionW(session.0, option, (&timeout as *const u32).cast(), 4);
-        }
-        let connect = Internet(InternetConnectW(
-            session.0,
-            wide("translate.google.com").as_ptr(),
-            443,
-            null(),
-            null(),
-            INTERNET_SERVICE_HTTP,
-            0,
-            0,
-        ));
-        if connect.0.is_null() {
-            return Err(problem());
-        }
-        let request = Internet(HttpOpenRequestW(
-            connect.0,
-            wide("POST").as_ptr(),
-            wide("/translate_a/single?client=gtx&dt=t").as_ptr(),
-            null(),
-            null(),
-            null_mut(),
-            INTERNET_FLAG_SECURE
-                | INTERNET_FLAG_NO_COOKIES
-                | INTERNET_FLAG_NO_CACHE_WRITE
-                | INTERNET_FLAG_RELOAD
-                | INTERNET_FLAG_NO_UI
-                | INTERNET_FLAG_NO_AUTO_REDIRECT,
-            0,
-        ));
-        if request.0.is_null() {
-            return Err(problem());
-        }
-        let headers = wide("Content-Type: application/x-www-form-urlencoded; charset=utf-8\r\n");
-        if HttpSendRequestW(
-            request.0,
-            headers.as_ptr(),
-            (headers.len() - 1) as u32,
-            body.as_ptr().cast_mut().cast(),
-            body.len() as u32,
-        ) == 0
-        {
-            return Err(problem());
-        }
-        let mut status = 0u32;
-        let mut size = 4;
-        if HttpQueryInfoW(
-            request.0,
-            HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER,
-            (&mut status as *mut u32).cast(),
-            &mut size,
-            null_mut(),
-        ) == 0
-        {
-            return Err(problem());
-        }
-        if status != 200 {
-            return Err(format!("Google 翻译返回 HTTP {status}，请稍后重试。"));
-        }
-        let mut data = Vec::new();
-        let mut buf = [0u8; 8192];
-        loop {
-            let mut count = 0;
-            if InternetReadFile(
-                request.0,
-                buf.as_mut_ptr().cast(),
-                buf.len() as u32,
-                &mut count,
-            ) == 0
-            {
-                return Err(problem());
-            }
-            if count == 0 {
-                break;
-            }
-            data.extend_from_slice(&buf[..count as usize]);
-            if data.len() > 512 * 1024 {
-                return Err("翻译响应过大。".into());
-            }
-        }
-        let json: Value =
-            serde_json::from_slice(&data).map_err(|_| "Google 翻译响应格式已变化。")?;
-        let result: String = json[0]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|segment| segment[0].as_str())
-            .collect();
-        if result.trim().is_empty() {
-            return Err("Google 未返回译文，请重新选词。".into());
-        }
-        Ok(result)
-    }
 }

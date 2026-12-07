@@ -5,11 +5,12 @@ use std::{
     ptr::{copy_nonoverlapping, null, null_mut},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
         mpsc,
     },
     thread,
 };
+use tauri::{AppHandle, Manager};
 use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows_sys::Win32::{
     Foundation::*,
@@ -30,30 +31,52 @@ use windows_sys::Win32::{
 
 const RESULT: u32 = WM_APP + 70;
 const TRIGGER: u32 = WM_APP + 71;
+const SCREENSHOT_TRIGGER: u32 = WM_APP + 72;
 const COPY_DONE_TIMER: usize = 1;
 const CF_UNICODETEXT_ID: u32 = 13;
 
 #[derive(Default)]
 pub struct Listener {
-    worker: Option<(u32, thread::JoinHandle<()>)>,
+    worker: Option<(
+        u32,
+        thread::JoinHandle<()>,
+        mpsc::Sender<(u64, Result<String, String>)>,
+    )>,
 }
 impl Listener {
     pub fn trigger(&self) {
-        if let Some((id, _)) = self.worker.as_ref() {
+        if let Some((id, _, _)) = self.worker.as_ref() {
             unsafe { PostThreadMessageW(*id, TRIGGER, 0, 0) };
         }
     }
 
-    pub fn configure(&mut self, enabled: bool) -> Result<(), String> {
+    pub fn trigger_screenshot(&self) {
+        if let Some((id, _, _)) = self.worker.as_ref() {
+            unsafe { PostThreadMessageW(*id, SCREENSHOT_TRIGGER, 0, 0) };
+        }
+    }
+
+    pub fn deliver_result(&self, id: u64, result: Result<String, String>) {
+        if let Some((thread_id, _, results)) = self.worker.as_ref()
+            && results.send((id, result)).is_ok()
+        {
+            unsafe { PostThreadMessageW(*thread_id, RESULT, 0, 0) };
+        }
+    }
+
+    pub fn configure(&mut self, enabled: bool, app: Option<AppHandle>) -> Result<(), String> {
         if enabled && self.worker.is_none() {
+            let app = app.ok_or_else(|| "桌面宿主未就绪。".to_string())?;
             let (tx, rx) = mpsc::sync_channel(1);
+            let (results, updates) = mpsc::channel::<(u64, Result<String, String>)>();
+            let worker_results = results.clone();
             let worker = thread::Builder::new()
                 .name("moon-selection".into())
-                .spawn(move || run(tx))
+                .spawn(move || run(tx, app, worker_results, updates))
                 .map_err(|_| "无法创建快捷键线程。")?;
             let id = rx.recv().map_err(|_| "划词窗口初始化失败。")??;
-            self.worker = Some((id, worker));
-        } else if !enabled && let Some((id, worker)) = self.worker.take() {
+            self.worker = Some((id, worker, results));
+        } else if !enabled && let Some((id, worker, _)) = self.worker.take() {
             unsafe {
                 PostThreadMessageW(id, WM_QUIT, 0, 0);
             }
@@ -64,7 +87,7 @@ impl Listener {
 }
 impl Drop for Listener {
     fn drop(&mut self) {
-        let _ = self.configure(false);
+        let _ = self.configure(false, None);
     }
 }
 
@@ -898,12 +921,17 @@ impl Drop for Popup {
     }
 }
 
-fn run(ready: mpsc::SyncSender<Result<u32, String>>) {
+fn run(
+    ready: mpsc::SyncSender<Result<u32, String>>,
+    app: AppHandle,
+    results: mpsc::Sender<(u64, Result<String, String>)>,
+    updates: mpsc::Receiver<(u64, Result<String, String>)>,
+) {
     if unsafe { OleInitialize(None) }.is_err() {
         let _ = ready.send(Err("无法初始化系统取词接口。".into()));
         return;
     }
-    let result = event_loop(&ready);
+    let result = event_loop(&ready, app, results, updates);
     if let Err(error) = result {
         let _ = ready.send(Err(error));
     }
@@ -912,32 +940,42 @@ fn run(ready: mpsc::SyncSender<Result<u32, String>>) {
     }
 }
 
-fn event_loop(ready: &mpsc::SyncSender<Result<u32, String>>) -> Result<(), String> {
-    let popup = Popup::new()?;
-    let thread_id = unsafe { GetCurrentThreadId() };
-    let (jobs, requests) = mpsc::channel::<(u64, String)>();
-    let (results, updates) = mpsc::channel::<(u64, Result<String, String>)>();
-    let current = Arc::new(AtomicU64::new(0));
-    let alive = Arc::new(AtomicBool::new(true));
-    let latest = current.clone();
-    let worker_alive = alive.clone();
-    // One request in flight. Rapid selections supersede older queued text.
-    thread::spawn(move || {
-        while let Ok((id, text)) = requests.recv() {
-            if !worker_alive.load(Ordering::Acquire) || latest.load(Ordering::Acquire) != id {
-                continue;
-            }
-            let answer = translation_text::translate(&text);
-            if worker_alive.load(Ordering::Acquire)
-                && latest.load(Ordering::Acquire) == id
-                && results.send((id, answer)).is_ok()
-            {
-                unsafe {
-                    PostThreadMessageW(thread_id, RESULT, 0, 0);
-                }
-            }
+fn dispatch_translation(
+    app: &AppHandle,
+    thread_id: u32,
+    results: &mpsc::Sender<(u64, Result<String, String>)>,
+    id: u64,
+    text: String,
+) {
+    let payload = serde_json::json!({
+        "operation": "$translationRequest",
+        "id": id,
+        "text": text,
+    });
+    let app = app.clone();
+    let results = results.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(error) = app
+            .state::<crate::models::ModelBackend>()
+            .send_host_notification(&payload)
+            && results
+                .send((id, Err(format!("无法调用翻译插件：{error}"))))
+                .is_ok()
+        {
+            unsafe { PostThreadMessageW(thread_id, RESULT, 0, 0) };
         }
     });
+}
+
+fn event_loop(
+    ready: &mpsc::SyncSender<Result<u32, String>>,
+    app: AppHandle,
+    results: mpsc::Sender<(u64, Result<String, String>)>,
+    updates: mpsc::Receiver<(u64, Result<String, String>)>,
+) -> Result<(), String> {
+    let popup = Popup::new()?;
+    let thread_id = unsafe { GetCurrentThreadId() };
+    let current = Arc::new(AtomicU64::new(0));
     if ready.send(Ok(thread_id)).is_ok() {
         let mut msg = MSG::default();
         while unsafe { GetMessageW(&mut msg, null_mut(), 0, 0) } > 0 {
@@ -947,8 +985,19 @@ fn event_loop(ready: &mpsc::SyncSender<Result<u32, String>>) -> Result<(), Strin
                     match translation_text::selection(popup.window) {
                         Ok(text) => {
                             popup.show_loading(&text);
-                            let _ = jobs.send((id, text));
+                            dispatch_translation(&app, thread_id, &results, id, text);
                         }
+                        Err(error) => popup.show_error(&error),
+                    }
+                }
+                SCREENSHOT_TRIGGER => {
+                    let id = current.fetch_add(1, Ordering::AcqRel) + 1;
+                    match crate::screenshot_ocr::capture_and_ocr() {
+                        Ok(Some(text)) => {
+                            popup.show_loading(&text);
+                            dispatch_translation(&app, thread_id, &results, id, text);
+                        }
+                        Ok(None) => {}
                         Err(error) => popup.show_error(&error),
                     }
                 }
@@ -972,7 +1021,6 @@ fn event_loop(ready: &mpsc::SyncSender<Result<u32, String>>) -> Result<(), Strin
             }
         }
     }
-    alive.store(false, Ordering::Release);
     current.fetch_add(1, Ordering::AcqRel);
     Ok(())
 }

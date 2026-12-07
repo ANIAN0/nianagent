@@ -5,7 +5,12 @@ import {
 import { createProcessApplication } from "./plugin-app-process.mjs"
 import { bounded } from "./plugin-scope.mjs"
 import { createProjectRegistry } from "./project-registry.mjs"
-import { setTranslationEnabled } from "./native-translation.mjs"
+import {
+  setTranslationEnabled,
+  onTranslationRequest,
+  sendTranslationResult,
+  createTranslationDelivery,
+} from "./native-translation.mjs"
 import {
   setScreenPinHotkeysEnabled,
   onScreenPinHotkey,
@@ -2070,10 +2075,17 @@ export class PluginHost {
             hostDesktop && capabilities.backend?.includes("desktop.screenPin")
               ? createScreenPinDelivery()
               : undefined
+          const translationDelivery =
+            hostDesktop && capabilities.backend?.includes("desktop.translation")
+              ? createTranslationDelivery()
+              : undefined
           entry.runtime = createPluginRuntime(entry, common, {
             setTranslationEnabled: hostDesktop
               ? undefined
               : setTranslationEnabled,
+            onTranslationRequest:
+              translationDelivery?.subscribe ?? onTranslationRequest,
+            replyTranslation: sendTranslationResult,
             setScreenPinHotkeysEnabled: hostDesktop
               ? undefined
               : setScreenPinHotkeysEnabled,
@@ -2145,11 +2157,37 @@ export class PluginHost {
               const scope = entry.runtime.scope
               const switches = this.ports.switchControl
               const owner = switches.createSwitchOwner(entry.id, generation)
-              if (capabilities.backend?.includes("desktop.translation")) {
+              if (translationDelivery) {
+                const available = () =>
+                  entry.enabled &&
+                  entry.generation === generation &&
+                  scope.phase === "active" &&
+                  !this.closed &&
+                  !this.frozen
+                const deliver = (request) =>
+                  translationDelivery.deliver(
+                    request,
+                    () => application.warm(),
+                    available
+                  )
+                const configureTranslation = (enabled) => {
+                  if (enabled) {
+                    scope.onDispose(
+                      onTranslationRequest((request) => {
+                        void deliver(request).catch((error) => {
+                          sendTranslationResult(request.id, {
+                            error: safeError(error),
+                          })
+                        })
+                      })
+                    )
+                  }
+                  return setTranslationEnabled(enabled)
+                }
                 await switches.enablePluginSwitch(
                   "setTranslationEnabled",
                   owner,
-                  setTranslationEnabled,
+                  configureTranslation,
                   scope
                 )
               }

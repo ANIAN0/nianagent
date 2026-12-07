@@ -29,6 +29,8 @@ const allowed = {
   workbench: new Set(["connection", "status", "quiesce", "resume", "close"]),
   desktop: new Set([
     "setTranslationEnabled",
+    "subscribeTranslationRequest",
+    "replyTranslation",
     "setScreenPinHotkeysEnabled",
     "subscribeScreenPinHotkey",
     "subscribeOverlayAction",
@@ -43,6 +45,8 @@ const allowed = {
 
 const desktopCapabilityKey = {
   setTranslationEnabled: "setTranslationEnabled",
+  subscribeTranslationRequest: "onTranslationRequest",
+  replyTranslation: "replyTranslation",
   setScreenPinHotkeysEnabled: "setScreenPinHotkeysEnabled",
   subscribeScreenPinHotkey: "onScreenPinHotkey",
   subscribeOverlayAction: "onOverlayAction",
@@ -59,6 +63,7 @@ const desktopSwitches = new Set([
 ])
 
 const desktopEvents = {
+  subscribeTranslationRequest: "translationRequest",
   subscribeScreenPinHotkey: "screenPinHotkey",
   subscribeOverlayAction: "overlayAction",
   subscribeAgentRunFinished: "agentRunFinished",
