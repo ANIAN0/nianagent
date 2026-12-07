@@ -258,6 +258,7 @@
   "src-tauri/src/pet_clipboard.rs": "按需读取 Windows 剪贴板历史并管理本地监听和隐私排除格式。",
   "src-tauri/src/pet_overlay.rs": "管理 Tauri 按需面板生命周期、进程树性能采样与面板专属命令。",
   "src-tauri/src/profile.rs": "管理桌面 profile、前端偏好与恢复所需本地状态。",
+  "src-tauri/src/screenshot_ocr.rs": "框选 Windows 桌面区域并使用系统 OCR 识别文字。",
   "src-tauri/src/selection_translate.rs": "消费统一快捷键中心的划词动作并显示原生译文。",
   "src-tauri/src/storage.rs": "解析安装与开发数据路径、数据集标记及相关本机存储边界。",
   "src-tauri/src/storage/windows_acl.rs": "使用 Win32 核验受保护存储目录的所有权、DACL 与实际写入权限。",
