@@ -137,7 +137,7 @@ const pluginClasses = [
   ],
   [
     "B 类 · 轻量按需进程型（外部插件）",
-    "全部从插件仓库独立构建并按需拉起，空闲自动回收，不进入主仓。例：example-note、board、file-workbench、git-repos、project-manager、agents-md、memos、filebrowser、keydex。",
+    "全部从插件仓库独立构建并按需拉起，空闲自动回收，不进入主仓。例：board、file-workbench、git-repos、project-manager、agents-md、memos、filebrowser、keydex。",
   ],
   [
     "C 类 · 重型隔离服务型（外部插件）",

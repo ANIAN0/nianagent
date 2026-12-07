@@ -808,8 +808,8 @@ export const pluginOperations = {
     "修改实际使用的插件构建",
     {
       action: "attach",
-      id: "example-note",
-      directory: "H:/plugins/example-note",
+      id: "board",
+      directory: "H:/plugins/board",
       generation: 0,
       webGeneration: 0,
     },
@@ -823,7 +823,7 @@ export const pluginOperations = {
     }),
     r("PluginDescriptor"),
     "安装本机插件产物",
-    { directory: "H:/releases/example-note" },
+    { directory: "H:/releases/board" },
     "check"
   ),
   pluginRunCli: op(
@@ -852,7 +852,7 @@ export const pluginOperations = {
     r("PluginCliReceipt"),
     "按调用代次执行本机插件 CLI",
     {
-      id: "example-note",
+      id: "board",
       command: "preview",
       args: [],
       callId: "f5d46ea1-65fa-4ec1-9e30-4c25a5544d28",

@@ -398,14 +398,22 @@ function PluginInstalledRow({
     plugin.enabled && plugin.state === "active"
       ? defaultPluginPage(plugin)
       : undefined
+  const busy = !!pending || !!taskLabel(task)
   const badge = resolveRowStatus(plugin, task, updateAvailable, developerMode)
   const summary = plugin.ui?.summary || plugin.description
+  const handleRowClick = () => {
+    if (page) {
+      if (!busy) onOpen()
+      return
+    }
+    onConfig()
+  }
 
   return (
     <article
       className="group flex cursor-pointer items-center justify-between gap-4 px-4 py-3 transition-colors hover:bg-muted/40"
       aria-label={plugin.name}
-      onClick={onConfig}
+      onClick={handleRowClick}
     >
       <div className="flex min-w-0 flex-1 items-center gap-3">
         <PluginIcon icon={plugin.ui?.icon} plugin={plugin} />
