@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react"
-import { Check, ExternalLink, LoaderCircle, RefreshCw } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { Check, ExternalLink, LoaderCircle, RefreshCw, X } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -23,9 +23,9 @@ import type { RpcResults } from "@/contracts/rpc.generated"
 import { PluginIcon, PluginSearch, PluginStatusTag } from "./plugin-manager-ui"
 import {
   changePluginView,
-  refreshBrowserPlugins,
+  dismissPublishedInstall,
+  followPublishedInstall,
   refreshPluginMarket,
-  runPluginActions,
   usePluginStore,
 } from "./plugin-store"
 import { repositoryUrl } from "./plugin-settings-state"
@@ -67,6 +67,8 @@ export function PluginMarket() {
     marketCatalog: catalog,
     marketLoading: loading,
     marketError,
+    marketInstall: install,
+    marketInstallError: statusError,
     marketQuery: query,
     marketCategory: category,
     pendingByPluginId,
@@ -76,7 +78,10 @@ export function PluginMarket() {
   const [errors, setErrors] = useState<Record<string, string>>({})
   useEffect(() => {
     void refreshPluginMarket()
+    void followPublishedInstall()
   }, [])
+  const [starting, setStarting] = useState(false)
+  const phase = install?.phase
 
   const items = catalog?.items ?? emptyCatalog
   const byId = new Map(items.map((item) => [item.id, item]))
@@ -96,39 +101,25 @@ export function PluginMarket() {
   const labelFor = (id: string) =>
     byId.get(id)?.name ?? pluginsById[id]?.name ?? id
 
+  const prevInstallRef = useRef<typeof install>(null)
+  useEffect(() => {
+    const prev = prevInstallRef.current
+    prevInstallRef.current = install
+    if (prev?.phase === "running" && install?.phase === "done") {
+      notifyToast(`已完成：${install.ids.map(labelFor).join("、")}`, {
+        tone: "success",
+      })
+    }
+  }, [install])
+
   const apply = async (target: MarketItem, plan: MarketItem[]) => {
     if (!catalog) return
     setErrors((current) => ({ ...current, [target.id]: "" }))
     try {
       const selection = plan.map(({ id, state }) => ({ id, state }))
-      await runPluginActions(
-        plan.map(({ id, installed }) => ({
-          id,
-          action: installed ? "update" : "install",
-        })),
-        async () => {
-          const results = await rpcCall("pluginPublishedApply", {
-            tag: catalog.tag,
-            selection,
-          })
-          const failures = results.filter((item) => !item.ok)
-          const own = results.find(({ id }) => id === target.id)
-          if (own?.ok)
-            notifyToast(
-              `${target.name}已${target.installed ? "更新" : "安装"}`,
-              { tone: "success" }
-            )
-          if (!own || failures.length)
-            setErrors((current) => ({
-              ...current,
-              [target.id]:
-                failures
-                  .map(({ id, message }) => `${labelFor(id)}：${message}`)
-                  .join("；") || "未收到安装结果，请刷新目录确认。",
-            }))
-          refreshBrowserPlugins()
-          await refreshPluginMarket()
-        }
+      setStarting(true)
+      void followPublishedInstall(
+        await rpcCall("pluginPublishedInstall", { tag: catalog.tag, selection })
       )
     } catch (error) {
       setErrors((current) => ({
@@ -136,6 +127,9 @@ export function PluginMarket() {
         [target.id]: feedbackFromError(error).message,
       }))
       await refreshPluginMarket()
+      void followPublishedInstall()
+    } finally {
+      setStarting(false)
     }
   }
 
@@ -176,6 +170,77 @@ export function PluginMarket() {
           <RefreshCw className={loading ? "animate-spin" : ""} />
         </Button>
       </div>
+      {statusError && (
+        <Alert>
+          <AlertTitle>无法读取插件安装状态</AlertTitle>
+          <AlertDescription className="break-words">
+            {statusError}
+          </AlertDescription>
+        </Alert>
+      )}
+      {install && (
+        <div className="grid gap-2 rounded-xl border p-3 text-sm">
+          {install.phase === "running" ? (
+            <>
+              <span>
+                {install.plugin ? labelFor(install.plugin) + " · " : ""}
+                {install.stage}
+                {install.total > 0 &&
+                  ` · ${(install.received / 1048576).toFixed(1)} / ${(install.total / 1048576).toFixed(1)} MiB`}
+              </span>
+              {install.total > 0 && (
+                <progress
+                  className="w-full"
+                  aria-label="下载进度"
+                  value={install.received}
+                  max={install.total}
+                />
+              )}
+              {install.stage !== "应用构建" && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="justify-self-start"
+                  onClick={() =>
+                    void rpcCall("pluginPublishedInstallCancel", {
+                      taskId: install.taskId,
+                    }).catch((error) =>
+                      notifyToast(feedbackFromError(error).message, {
+                        tone: "error",
+                      })
+                    )
+                  }
+                >
+                  取消安装
+                </Button>
+              )}
+            </>
+          ) : (
+            <div className="flex items-start justify-between gap-2">
+              <span role="status">
+                {install.phase === "done"
+                  ? `已完成：${install.ids.map(labelFor).join("、")}`
+                  : install.error ||
+                    install.results
+                      .filter((item) => !item.ok)
+                      .map((item) => labelFor(item.id) + "：" + item.message)
+                      .join("；")}
+              </span>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                className="size-6 shrink-0"
+                aria-label="关闭安装状态"
+                title="关闭"
+                onClick={dismissPublishedInstall}
+              >
+                <X className="size-4" />
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
       {marketError && (
         <Alert>
           <AlertTitle>无法读取官方插件目录</AlertTitle>
@@ -323,7 +388,13 @@ export function PluginMarket() {
                       type="button"
                       variant={item.installed ? "default" : "outline"}
                       size="sm"
-                      disabled={!!missing || !!incompatible || relatedPending}
+                      disabled={
+                        starting ||
+                        phase === "running" ||
+                        !!missing ||
+                        !!incompatible ||
+                        relatedPending
+                      }
                       aria-busy={busy || undefined}
                       onClick={() => void apply(item, plan)}
                     >

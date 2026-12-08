@@ -76,6 +76,8 @@ const initialState = {
   marketQuery: "",
   marketCategory: "all",
   marketCatalog: undefined as RpcResults["pluginPublishedCatalog"] | undefined,
+  marketInstall: null as RpcResults["pluginPublishedInstallStatus"],
+  marketInstallError: "",
   marketLoading: false,
   marketError: "",
   developerMode: false,
@@ -479,6 +481,76 @@ export async function runPluginActions<T>(
     const pendingByPluginId = byId(snapshot.pendingByPluginId)
     for (const { id } of actions) delete pendingByPluginId[id]
     update({ pendingByPluginId })
+  }
+}
+
+// Follow a market installation across settings tabs. Refreshing the window
+// reconnects to the host-owned task using the same status endpoint.
+const marketPending = new Set<string>()
+let installWatch = 0
+let watchingInstall = false
+let dismissedInstallTaskId = ""
+
+export function dismissPublishedInstall() {
+  dismissedInstallTaskId = snapshot.marketInstall?.taskId ?? ""
+  update({ marketInstall: null, marketInstallError: "" })
+}
+
+export async function followPublishedInstall(
+  initial?: RpcResults["pluginPublishedInstall"]
+) {
+  if (!initial && watchingInstall) return
+  watchingInstall = true
+  const watch = ++installWatch
+  let next = initial
+  let retryDelay = 1000
+  try {
+    while (!lifetime.signal.aborted && watch === installWatch) {
+      try {
+        const task =
+          next ??
+          (await rpcCall("pluginPublishedInstallStatus", {}, lifetime.signal))
+        if (watch !== installWatch || lifetime.signal.aborted) return
+        const pending = byId(snapshot.pendingByPluginId)
+        for (const id of marketPending) delete pending[id]
+        marketPending.clear()
+        if (task?.phase === "running") {
+          dismissedInstallTaskId = ""
+          for (const id of task.ids) {
+            if (pending[id]) continue
+            marketPending.add(id)
+            pending[id] = snapshot.pluginsById[id] ? "update" : "install"
+          }
+        }
+        const dismissed =
+          Boolean(task) &&
+          task?.phase !== "running" &&
+          task?.taskId === dismissedInstallTaskId
+        update({
+          marketInstall: dismissed ? null : task,
+          marketInstallError: "",
+          pendingByPluginId: pending,
+        })
+        if (dismissed) return
+        if (task?.phase !== "running") {
+          if (task) {
+            refreshBrowserPlugins()
+            void refreshPluginMarket()
+          }
+          return
+        }
+        next = undefined
+        retryDelay = 1000
+      } catch (error) {
+        if (watch !== installWatch || lifetime.signal.aborted) return
+        update({ marketInstallError: feedbackFromError(error).message })
+        if (!snapshot.marketInstall) return
+        retryDelay = Math.min(8000, retryDelay * 2)
+      }
+      await new Promise((resolve) => setTimeout(resolve, retryDelay))
+    }
+  } finally {
+    if (watch === installWatch) watchingInstall = false
   }
 }
 
