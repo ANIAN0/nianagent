@@ -204,6 +204,46 @@ export class PublishedPlugins {
       )
     })
     await step("discoverLocalPlugins", () => this.host.discover())
+    signal?.throwIfAborted()
+    const cached = this.releaseCatalog
+    const fresh = cached && Date.now() < cached.expiresAt
+    const { tag, index, ref } = fresh
+      ? cached
+      : await this.loadReleaseCatalog(step, signal)
+    const catalog = await step("assembleCatalog", () =>
+      this.catalogItems(tag, index, ref)
+    )
+    // Cache only successfully validated release data. Local pointers, compatibility
+    // and requested state are recomputed for every catalog and apply operation.
+    if (!fresh)
+      this.releaseCatalog = {
+        tag,
+        index,
+        ref,
+        expiresAt: Date.now() + 5 * 60_000,
+      }
+    if (operation === "pluginPublishedCatalog") {
+      await Promise.all(
+        catalog.items.map(async ({ pins, view, manifestDirectory }) => {
+          const pin = pins.plugin || pins.backend
+          const installed = this.host.entryForIdentity(view.id)?.manifest?.ui
+          const published =
+            pin?.schemaVersion === 2
+              ? await this.publishedMetadata(pin, manifestDirectory, signal)
+              : undefined
+          const ui = published ?? installed
+          for (const field of ["category", "icon", "repository"]) {
+            if (typeof ui?.[field] === "string" && ui[field])
+              view[field] = ui[field]
+          }
+        })
+      )
+      signal?.throwIfAborted()
+    }
+    return catalog
+  }
+
+  async loadReleaseCatalog(step, signal) {
     const api = "https://api.github.com/repos/" + repository
     const tag = await step("readLatestRelease", async () => {
       const release = await catalogJson(api + "/releases/latest", signal)
@@ -225,28 +265,7 @@ export class PublishedPlugins {
         catalogJson(api + "/commits/" + tag, signal)
       ),
     ])
-    const catalog = await step("assembleCatalog", () =>
-      this.catalogItems(tag, index, ref)
-    )
-    if (operation === "pluginPublishedCatalog") {
-      await Promise.all(
-        catalog.items.map(async ({ pins, view, manifestDirectory }) => {
-          const pin = pins.plugin || pins.backend
-          const installed = this.host.entryForIdentity(view.id)?.manifest?.ui
-          const published =
-            pin?.schemaVersion === 2
-              ? await this.publishedMetadata(pin, manifestDirectory, signal)
-              : undefined
-          const ui = published ?? installed
-          for (const field of ["category", "icon", "repository"]) {
-            if (typeof ui?.[field] === "string" && ui[field])
-              view[field] = ui[field]
-          }
-        })
-      )
-      signal?.throwIfAborted()
-    }
-    return catalog
+    return { tag, index, ref }
   }
 
   async publishedMetadata(pin, directory, signal) {
