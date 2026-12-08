@@ -676,6 +676,29 @@ pub fn pet_overlay_show_main(app: AppHandle) -> Result<(), String> {
     crate::window_lifecycle::show_main(&app)
 }
 
+#[cfg(windows)]
+fn native_pet_bounds() -> Option<(i32, i32, i32, i32)> {
+    use windows_sys::Win32::{
+        Foundation::RECT,
+        UI::WindowsAndMessaging::{FindWindowW, GetWindowRect},
+    };
+    let mut rect = RECT::default();
+    unsafe {
+        let hwnd = FindWindowW(
+            windows_sys::core::w!("MoonPetOverlayV1"),
+            windows_sys::core::w!("Moon 桌面浮窗"),
+        );
+        if hwnd.is_null()
+            || GetWindowRect(hwnd, &mut rect) == 0
+            || rect.right <= rect.left
+            || rect.bottom <= rect.top
+        {
+            return None;
+        }
+    }
+    Some((rect.left, rect.top, rect.right, rect.bottom))
+}
+
 fn update_bubble(
     app: &AppHandle,
     runtime: &OverlayRuntime,
@@ -701,11 +724,6 @@ fn update_bubble(
     if bubble_payload.is_null() {
         return hide_bubble(app, runtime);
     }
-    *runtime
-        .last_bubble
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = Some(bubble_payload.clone());
-
     let anchor = &params["anchor"];
     let x = anchor["anchorX"]
         .as_i64()
@@ -715,14 +733,15 @@ fn update_bubble(
         .as_i64()
         .and_then(|value| i32::try_from(value).ok())
         .unwrap_or(0);
-    let scale = anchor["monitorScale"]
-        .as_f64()
-        .filter(|value| (0.5..=8.0).contains(value))
-        .unwrap_or(1.0);
-    let pet_height = anchor["petHeight"]
+    let height_hint = anchor["petHeight"]
         .as_i64()
-        .and_then(|value| i32::try_from(value).ok())
-        .unwrap_or((110.0 * scale).round() as i32);
+        .and_then(|v| i32::try_from(v).ok());
+    // Saved anchors can predate a drag, a DPI change, or the pet's initial placement.
+    #[cfg(windows)]
+    let bounds = native_pet_bounds();
+    #[cfg(not(windows))]
+    let bounds: Option<(i32, i32, i32, i32)> = None;
+    let (x, y) = bounds.map_or((x, y), |(l, t, r, b)| (l + (r - l) / 2, t + (b - t) / 2));
 
     let monitors = app
         .available_monitors()
@@ -740,6 +759,7 @@ fn update_bubble(
         .or_else(|| monitors.first())
         .ok_or("气泡锚点所在的显示器不可用。")?;
     let work = monitor.work_area();
+    let scale = monitor.scale_factor();
     let width = ((BUBBLE_WIDTH * scale).round() as i32).min(work.size.width as i32);
     let height = ((BUBBLE_HEIGHT * scale).round() as i32).min(work.size.height as i32);
     let gap = (6.0 * scale).round() as i32;
@@ -747,16 +767,24 @@ fn update_bubble(
         work.position.x,
         work.position.x + work.size.width as i32 - width,
     );
-    let pet_top = y - pet_height / 2;
-    let preferred_top = pet_top - height - gap;
-    let top = if preferred_top >= work.position.y {
-        preferred_top
+    let half = height_hint.unwrap_or((110.0 * scale).round() as i32) / 2;
+    let (_, pet_top, _, pet_bottom) = bounds.unwrap_or((x, y - half, x, y + half));
+    let work_bottom = work.position.y + work.size.height as i32;
+    let above_space = pet_top - work.position.y;
+    let below_space = work_bottom - pet_bottom;
+    let above = above_space >= height + gap || above_space >= below_space;
+    let top = (if above {
+        pet_top - height - gap
     } else {
-        (y + pet_height / 2 + gap).clamp(
-            work.position.y,
-            work.position.y + work.size.height as i32 - height,
-        )
-    };
+        pet_bottom + gap
+    })
+    .clamp(work.position.y, work_bottom - height);
+    bubble_payload["placement"] = (if above { "above" } else { "below" }).into();
+    bubble_payload["anchorOffset"] = (f64::from(x - left) / scale).into();
+    *runtime
+        .last_bubble
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(bubble_payload.clone());
 
     let bubble = if let Some(existing) = app.get_webview_window(BUBBLE_LABEL) {
         existing

@@ -125,3 +125,101 @@
   background: var(--pet-surface-subtle);
   text-align: left;
 }
+
+.pet-speech {
+  --speech-fill: var(--pet-surface-strong);
+  height: 100%;
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  color: var(--pet-foreground);
+  background: transparent;
+}
+.pet-speech[data-side="below"] {
+  justify-content: flex-start;
+}
+.pet-speech-row {
+  position: relative;
+  display: flex;
+  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 22%));
+}
+.pet-speech-card {
+  position: relative;
+  min-width: 28px;
+  max-width: 100%;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--speech-fill);
+  font-size: 13px;
+  line-height: 18px;
+}
+.pet-speech-card:not([data-kind="typing"]) {
+  width: 100%;
+}
+.pet-speech-tip {
+  position: absolute;
+  bottom: -5px;
+  width: 12px;
+  height: 6px;
+  transform: translateX(-50%);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  background: var(--speech-fill);
+}
+.pet-speech[data-side="below"] .pet-speech-tip {
+  top: -5px;
+  transform: translateX(-50%) rotate(180deg);
+}
+.pet-speech-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.pet-speech button {
+  cursor: pointer;
+}
+.pet-speech-project,
+.pet-speech-reply {
+  display: block;
+  width: 100%;
+  text-align: left;
+}
+.pet-speech strong {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pet-speech small {
+  color: var(--pet-muted);
+}
+.pet-speech i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  background: #729565;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+.pet-speech i[data-attention="true"] {
+  background: #c08230;
+}
+.pet-speech-reply strong {
+  padding-right: 20px;
+  color: var(--pet-muted);
+  font-size: 11px;
+}
+.pet-speech-reply .pet-speech-text {
+  -webkit-line-clamp: 2;
+}
+.pet-speech-close {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  width: 23px;
+  height: 23px;
+  color: var(--pet-muted);
+}
