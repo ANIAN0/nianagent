@@ -50,6 +50,8 @@ export function PetBubbleWindow() {
   const [bubble, setBubble] = useState<BubblePayload>(null)
 
   useEffect(() => {
+    // Keep the native canvas transparent even when the cards use dark theme colors.
+    document.documentElement.style.colorScheme = "only light"
     document.documentElement.style.background = "transparent"
     document.body.style.background = "transparent"
     let active = true
