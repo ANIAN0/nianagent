@@ -201,6 +201,17 @@ const json = s(
   { maxLength: 16777216 }
 )
 export const pluginSchemas = {
+  PublishedInstall: o({
+    taskId: id,
+    phase: s("任务状态", { enum: ["running", "done", "failed", "cancelled"] }),
+    ids: a(id),
+    plugin: s("当前插件"),
+    stage: s("安装阶段"),
+    received: { type: "integer", minimum: 0 },
+    total: { type: "integer", minimum: 0 },
+    error: s("任务错误"),
+    results: a(o({ id, ok: { type: "boolean" }, message: s("应用结果") })),
+  }),
   PluginDelivery: o(
     {
       originId: s("所属真实工具调用位置，跟随会话分支恢复"),
@@ -720,13 +731,30 @@ export const pluginOperations = {
     "读取可选插件及更新",
     {}
   ),
-  pluginPublishedApply: op(
-    "plugins.publishedApply",
-    ["tag", "selection", "$signal"],
+  pluginPublishedInstall: op(
+    "plugins.publishedInstall",
+    ["tag", "selection"],
     o({ tag: s("目录版本"), selection: a(o({ id, state: id })) }),
-    a(o({ id, ok: { type: "boolean" }, message: s("应用结果") })),
-    "安装选中的发布构建",
+    r("PublishedInstall"),
+    "启动官方插件安装任务",
     { tag: "catalog-v1.0.0", selection: [] },
+    "check"
+  ),
+  pluginPublishedInstallStatus: op(
+    "plugins.publishedInstallStatus",
+    [],
+    o({}),
+    { anyOf: [r("PublishedInstall"), { type: "null" }] },
+    "读取最近的官方插件安装任务",
+    {}
+  ),
+  pluginPublishedInstallCancel: op(
+    "plugins.publishedInstallCancel",
+    ["taskId"],
+    o({ taskId: id }),
+    { anyOf: [r("PublishedInstall"), { type: "null" }] },
+    "取消正在准备的官方插件安装任务",
+    { taskId: "task" },
     "check"
   ),
   pluginDevelopmentRepositories: op(

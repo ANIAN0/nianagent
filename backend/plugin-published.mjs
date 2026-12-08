@@ -1,7 +1,7 @@
 import { assertPluginPair } from "./plugin-contract.mjs"
 import { mkdir, readFile, rm } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { fileURLToPath } from "node:url"
 import { check, identifier, samePath, safeError } from "./plugin-primitives.mjs"
 import { replaceJson } from "./atomic-file.mjs"
@@ -177,7 +177,7 @@ export class PublishedPlugins {
         this.host.ports?.diagnostics?.append({
           module: "plugin-market",
           event: `${operation}.${name}`,
-          level: cancelled ? "debug" : "error",
+          level: cancelled ? "info" : "error",
           traceId: currentTraceId(),
           durationMs: performance.now() - start,
           outcome: "unknown",
@@ -431,7 +431,7 @@ export class PublishedPlugins {
     return { tag, items }
   }
 
-  async stage(pin, kind, signal) {
+  async stage(pin, kind, signal, report) {
     signal?.throwIfAborted()
     const root = join(
       this.host.builds.root,
@@ -463,8 +463,10 @@ export class PublishedPlugins {
     )
     if (!metadata) {
       await mkdir(join(root, ".."), { recursive: true })
-      await fetchPinnedPlugin(pin, pin.id, root, kind, false, signal)
+      await fetchPinnedPlugin(pin, pin.id, root, kind, false, signal, report)
     }
+    signal?.throwIfAborted()
+    report?.("准备安装", 0, 0)
     const build = await readPluginBuild(root)
     check(
       build.id === pin.id && build.buildId === pin.buildId,
@@ -648,9 +650,51 @@ export class PublishedPlugins {
     await this.recoverGroup(true)
   }
 
-  async apply(tag, selection, signal) {
+  cancel(taskId) {
+    if (this.install?.taskId === taskId && this.install?.stage !== "应用构建")
+      this.installController?.abort()
+  }
+
+  start(tag, selection) {
     this.host.assertLocalManagement()
-    const operation = "pluginPublishedApply"
+    check(!this.host.closed && !this.host.frozen, "正在维护，请稍后再试。")
+    check(selection.length > 0, "请选择要安装的插件。")
+    check(!this.installController, "已有插件安装任务正在运行。")
+    const controller = new AbortController()
+    this.installController = controller
+    const task = (this.install = {
+      taskId: randomUUID(),
+      phase: "running",
+      ids: selection.map((item) => item.id),
+      plugin: "",
+      stage: "准备",
+      received: 0,
+      total: 0,
+      results: [],
+      error: "",
+    })
+    const report = (plugin, stage, received = 0, total = 0) =>
+      Object.assign(task, { plugin, stage, received, total })
+    this.installFinished = this.apply(tag, selection, controller.signal, report)
+      .then((results) => {
+        task.results = results
+        task.phase = results.every((item) => item.ok) ? "done" : "failed"
+      })
+      .catch((error) => {
+        task.phase = controller.signal.aborted ? "cancelled" : "failed"
+        task.error = controller.signal.aborted
+          ? "安装已取消。"
+          : safeError(error)
+      })
+      .finally(() => {
+        this.installController = undefined
+      })
+    return task
+  }
+
+  async apply(tag, selection, signal, report) {
+    this.host.assertLocalManagement()
+    const operation = "pluginPublishedInstall"
     return this.host.queuePublication(async () => {
       await this.marketStep(operation, "recoverPublication", signal, () =>
         this.recoverGroup(true)
@@ -715,14 +759,20 @@ export class PublishedPlugins {
                 operation,
                 `preparePackage.${id}.${kind}`,
                 signal,
-                () => this.stage(pin, kind, signal)
+                () =>
+                  this.stage(pin, kind, signal, (stage, received, total) =>
+                    report?.(id, stage, received, total)
+                  )
               )
           }
           prepared.set(id, builds)
         } catch (error) {
+          signal?.throwIfAborted()
           errors.set(id, safeError(error))
         }
       }
+      signal?.throwIfAborted()
+      report?.("", "应用构建")
       const service = prepared.get("moon-workbench")?.plugin
       const pages = ordered
         .map((id) => byId.get(id))
@@ -784,6 +834,7 @@ export class PublishedPlugins {
           }
           results.push({ id, ok: true, message: "已是所选构建" })
         } catch (error) {
+          signal?.throwIfAborted()
           const message = safeError(error)
           errors.set(id, message)
           results.push({ id, ok: false, message })

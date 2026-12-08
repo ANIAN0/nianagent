@@ -649,8 +649,17 @@ export class PluginHost {
     const { tag, items } = await this.published.catalog(signal)
     return { tag, items: items.map((item) => item.view) }
   }
-  async publishedApply(tag, selection, signal) {
-    return this.published.apply(tag, selection, signal)
+  publishedInstall(tag, selection) {
+    return this.published.start(tag, selection)
+  }
+  publishedInstallStatus() {
+    this.assertLocalManagement()
+    return this.published.install ?? null
+  }
+  publishedInstallCancel(taskId) {
+    this.assertLocalManagement()
+    this.published.cancel(taskId)
+    return this.publishedInstallStatus()
   }
 
   async developmentRepositories(action, directory, signal) {
@@ -3620,6 +3629,8 @@ export class PluginHost {
   }
   async close({ strict = false } = {}) {
     this.closed = true
+    this.published.cancel(this.published.install?.taskId)
+    await this.published.installFinished
     for (const dispose of this.buildWatchers.values()) dispose()
     this.buildWatchers.clear()
     // 进行中的包任务先落定（有界）：避免关闭时 node_modules 处于半写状态。
@@ -3645,6 +3656,8 @@ export class PluginHost {
   }
   async freeze() {
     this.frozen = true
+    this.published.cancel(this.published.install?.taskId)
+    await this.published.installFinished
     for (const entry of this.entries.values()) entry.runtime?.beginFreeze()
     for (const entry of this.entries.values())
       for (const controller of entry.sharedCalls) controller.abort()

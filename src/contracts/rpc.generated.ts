@@ -8,7 +8,9 @@ export const transportRecoveryByOperation = {
   pluginCall: "none",
   pluginPublishedSources: "check",
   pluginPublishedCatalog: "reload",
-  pluginPublishedApply: "check",
+  pluginPublishedInstall: "check",
+  pluginPublishedInstallStatus: "reload",
+  pluginPublishedInstallCancel: "check",
   pluginDevelopmentRepositories: "check",
   pluginDevelopmentCatalog: "reload",
   pluginPickBuildDirectory: "reload",
@@ -395,6 +397,33 @@ export type RemoteAccessDeviceList = {
     state: "trusted" | "pending"
     /** 当前是否在线 */
     online: boolean
+  }[]
+}
+export type PublishedInstall = {
+  /** 受信清单声明的稳定标识 */
+  taskId: string
+  /** 任务状态 */
+  phase: "running" | "done" | "failed" | "cancelled"
+  /**  */
+  ids: string[]
+  /** 当前插件 */
+  plugin: string
+  /** 安装阶段 */
+  stage: string
+  /**  */
+  received: number
+  /**  */
+  total: number
+  /** 任务错误 */
+  error: string
+  /**  */
+  results: {
+    /** 受信清单声明的稳定标识 */
+    id: string
+    /**  */
+    ok: boolean
+    /** 应用结果 */
+    message: string
   }[]
 }
 export type PluginDelivery = {
@@ -2264,7 +2293,7 @@ export type RpcRequests = {
     source?: string
   }
   pluginPublishedCatalog: Record<string, never>
-  pluginPublishedApply: {
+  pluginPublishedInstall: {
     /** 目录版本 */
     tag: string
     /**  */
@@ -2274,6 +2303,11 @@ export type RpcRequests = {
       /** 受信清单声明的稳定标识 */
       state: string
     }[]
+  }
+  pluginPublishedInstallStatus: Record<string, never>
+  pluginPublishedInstallCancel: {
+    /** 受信清单声明的稳定标识 */
+    taskId: string
   }
   pluginDevelopmentRepositories: {
     /** 仓库操作 */
@@ -3066,14 +3100,9 @@ export type RpcResults = {
       state: string
     }[]
   }
-  pluginPublishedApply: {
-    /** 受信清单声明的稳定标识 */
-    id: string
-    /**  */
-    ok: boolean
-    /** 应用结果 */
-    message: string
-  }[]
+  pluginPublishedInstall: PublishedInstall
+  pluginPublishedInstallStatus: PublishedInstall | null
+  pluginPublishedInstallCancel: PublishedInstall | null
   pluginDevelopmentRepositories: string[]
   pluginDevelopmentCatalog: PluginDevelopmentPackage[]
   pluginPickBuildDirectory: string | null
