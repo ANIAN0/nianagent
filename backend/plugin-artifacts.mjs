@@ -1,12 +1,14 @@
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
-import { createWriteStream } from "node:fs"
+import { createHash } from "node:crypto"
+import { createReadStream, createWriteStream } from "node:fs"
 import {
   copyFile,
   mkdir,
   mkdtemp,
   readFile,
   readdir,
+  stat,
   rename,
   writeFile,
   rm,
@@ -49,7 +51,16 @@ async function lookupRelease(repository, tag) {
   return { release, commit: commit.sha }
 }
 
-async function downloadAsset(url, staging, name, shared, requestSignal) {
+export async function downloadAsset(
+  url,
+  staging,
+  name,
+  shared,
+  requestSignal,
+  asset,
+  report,
+  fetchResource = fetchMarketResource
+) {
   const controller = new AbortController()
   const stalled = Object.assign(new Error("下载等待超时"), {
     code: "ASSET_IDLE_TIMEOUT",
@@ -60,32 +71,83 @@ async function downloadAsset(url, staging, name, shared, requestSignal) {
     : controller.signal
   let received = 0
   try {
-    const download = await fetchMarketResource(url, { signal })
-    if (download.status !== 200 || !download.body) {
-      await download.body?.cancel().catch(() => {})
-      throw Object.assign(
-        new Error(
-          `GitHub 发布附件下载失败（HTTP ${download.status}）：${name}。`
-        ),
-        { code: `HTTP_${download.status}` }
+    const target = join(staging, name)
+    const digest = asset?.digest
+    const resumable =
+      /^sha256:[0-9a-f]{64}$/.test(digest ?? "") &&
+      Number.isSafeInteger(asset?.size) &&
+      asset.size > 0
+    const partial = resumable
+      ? join(dirname(staging), digest.slice(7) + ".part")
+      : target
+    if (resumable) {
+      received = await stat(partial)
+        .then((s) => s.size)
+        .catch((error) => {
+          if (error.code !== "ENOENT") throw error
+          return 0
+        })
+      if (received > asset.size) {
+        await rm(partial)
+        received = 0
+      }
+    }
+    if (!resumable || received !== asset.size) {
+      const headers = { "accept-encoding": "identity" }
+      if (received) headers.Range = `bytes=${received}-`
+      const download = await fetchResource(url, { signal, headers })
+      const append =
+        received > 0 &&
+        download.status === 206 &&
+        download.headers.get("content-range") ===
+          `bytes ${received}-${asset.size - 1}/${asset.size}`
+      if ((!append && download.status !== 200) || !download.body) {
+        if (received && [206, 416].includes(download.status))
+          await rm(partial, { force: true })
+        await download.body?.cancel().catch(() => {})
+        throw Object.assign(
+          new Error(
+            `GitHub 发布附件下载失败（HTTP ${download.status}）：${name}。`
+          ),
+          { code: `HTTP_${download.status}` }
+        )
+      }
+      if (!append) received = 0
+      report?.("下载", received, asset?.size ?? 0)
+      timer.refresh()
+      const progress = new Transform({
+        transform(chunk, _encoding, callback) {
+          received += chunk.length
+          report?.("下载", received, asset?.size ?? 0)
+          timer.refresh()
+          callback(null, chunk)
+        },
+      })
+      await pipeline(
+        Readable.fromWeb(download.body),
+        progress,
+        createWriteStream(partial, { flags: append ? "a" : "w" }),
+        { signal }
       )
     }
-    timer.refresh()
-    const progress = new Transform({
-      transform(chunk, _encoding, callback) {
-        received += chunk.length
-        timer.refresh()
-        callback(null, chunk)
-      },
-    })
-    const file = join(staging, name)
-    await pipeline(
-      Readable.fromWeb(download.body),
-      progress,
-      createWriteStream(file, { flags: "wx" }),
-      { signal }
-    )
-    if (shared) return await readFile(file, "utf8")
+    clearTimeout(timer)
+    if (resumable) {
+      report?.("校验", received, asset.size)
+      if (received < asset.size)
+        throw new Error("下载中断，重试将从已保存的位置继续。")
+      const hash = createHash("sha256")
+      for await (const chunk of createReadStream(partial, { signal }))
+        hash.update(chunk)
+      if (received !== asset.size || hash.digest("hex") !== digest.slice(7)) {
+        await rm(partial, { force: true })
+        throw Object.assign(
+          new Error("下载的制品大小或 SHA-256 校验失败，请重试。"),
+          { code: "ASSET_INTEGRITY" }
+        )
+      }
+      await rename(partial, target)
+    }
+    if (shared) return await readFile(target, "utf8")
   } catch (cause) {
     requestSignal?.throwIfAborted()
     if (controller.signal.aborted)
@@ -93,7 +155,10 @@ async function downloadAsset(url, staging, name, shared, requestSignal) {
         `${name}：45 秒内未收到数据（已下载 ${received} 字节）。请检查网络或 Moon 代理设置后重试。`,
         { cause }
       )
-    if (typeof cause?.code === "string" && cause.code.startsWith("HTTP_"))
+    if (
+      cause?.code === "ASSET_INTEGRITY" ||
+      (typeof cause?.code === "string" && cause.code.startsWith("HTTP_"))
+    )
       throw cause
     throw new Error(
       `${name}：下载未完成（已下载 ${received} 字节）。请检查网络、Moon 代理设置或本机磁盘后重试。`,
@@ -104,7 +169,7 @@ async function downloadAsset(url, staging, name, shared, requestSignal) {
   }
 }
 
-async function downloadPublicRelease(pin, staging, signal) {
+async function downloadPublicRelease(pin, staging, signal, report, resume) {
   const tag = encodeURIComponent(pin.tag)
   const key = pin.repository + "/" + tag
   signal?.throwIfAborted()
@@ -156,7 +221,9 @@ async function downloadPublicRelease(pin, staging, signal) {
       staging,
       name,
       shared,
-      signal
+      signal,
+      name === pin.asset && resume ? asset : undefined,
+      name === pin.asset ? report : undefined
     )
     if (document !== undefined) catalogDocuments.set(key, document)
   }
@@ -195,7 +262,8 @@ export async function fetchPinnedPlugin(
   destination,
   kind,
   buildTools = false,
-  signal
+  signal,
+  report
 ) {
   if (
     !["plugin", "backend"].includes(kind) ||
@@ -233,7 +301,7 @@ export async function fetchPinnedPlugin(
       )
     } else if (
       (buildTools && process.env.MOON_OFFICIAL_PLUGINS_READ_TOKEN) ||
-      !(await downloadPublicRelease(pin, staging, signal))
+      !(await downloadPublicRelease(pin, staging, signal, report, !buildTools))
     ) {
       if (!buildTools)
         throw new Error("无法读取公开的插件发布，请检查连接后重试。")
@@ -282,6 +350,8 @@ export async function fetchPinnedPlugin(
     )
       throw new Error("发布坐标和核心版本锁不一致。")
     const archive = join(staging, pin.asset)
+    signal?.throwIfAborted()
+    report?.("解包", 0, 0)
     const members = (await run("tar", ["-tf", archive]))
       .split(/\r?\n/)
       .filter(Boolean)
