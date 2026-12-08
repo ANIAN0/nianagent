@@ -14,6 +14,8 @@ mod native_files;
 #[cfg(windows)]
 mod pet_clipboard;
 mod pet_overlay;
+#[cfg(windows)]
+mod pet_typing;
 mod profile;
 #[cfg(windows)]
 mod screenshot_ocr;

@@ -33,6 +33,7 @@ pub struct OverlayRuntime {
     owner_generation: Mutex<u64>,
     hide_sequence: AtomicU64,
     last_bubble: Mutex<Option<serde_json::Value>>,
+    pub(crate) typing_sentence: Mutex<Option<(u64, String)>>,
 }
 
 impl OverlayRuntime {
@@ -46,6 +47,7 @@ impl OverlayRuntime {
             owner_generation: Mutex::new(0),
             hide_sequence: AtomicU64::new(0),
             last_bubble: Mutex::new(None),
+            typing_sentence: Mutex::new(None),
         }
     }
 
@@ -274,6 +276,8 @@ fn destroy_panel(app: &AppHandle, runtime: &OverlayRuntime) -> Result<(), String
         .last_bubble
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = None;
+    #[cfg(windows)]
+    crate::pet_typing::stop();
     if let Some(bubble) = app.get_webview_window(BUBBLE_LABEL) {
         let _ = bubble.destroy();
     }
@@ -346,6 +350,12 @@ pub fn control_panel(
         Some("toggle") => toggle_panel(app, &runtime, params, generation),
         Some("bubble.update") => update_bubble(app, &runtime, params),
         Some("bubble.hide") => hide_bubble(app, &runtime),
+        #[cfg(windows)]
+        Some("typing.enable") => crate::pet_typing::set_enabled(app, true),
+        #[cfg(windows)]
+        Some("typing.disable") => crate::pet_typing::set_enabled(app, false),
+        #[cfg(not(windows))]
+        Some("typing.enable" | "typing.disable") => Ok(()),
         _ => Err("未知的桌面浮窗操作。".into()),
     }
 }
@@ -671,10 +681,23 @@ fn update_bubble(
     runtime: &OverlayRuntime,
     params: &serde_json::Value,
 ) -> Result<(), String> {
-    let bubble_payload = params
+    let mut bubble_payload = params
         .get("bubble")
         .cloned()
         .unwrap_or(serde_json::Value::Null);
+    if bubble_payload["kind"] == "typing" {
+        let current = runtime
+            .typing_sentence
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let Some((revision, text)) = current.as_ref() else {
+            return hide_bubble(app, runtime);
+        };
+        if bubble_payload["revision"].as_u64() != Some(*revision) {
+            return Ok(());
+        }
+        bubble_payload["text"] = text.clone().into();
+    }
     if bubble_payload.is_null() {
         return hide_bubble(app, runtime);
     }
@@ -776,7 +799,7 @@ fn update_bubble(
     bubble
         .set_size(tauri::PhysicalSize::new(width as u32, height as u32))
         .map_err(|error| error.to_string())?;
-    let _ = bubble.emit("moon://pet-bubble-update", &bubble_payload);
+    let _ = bubble.emit_to(BUBBLE_LABEL, "moon://pet-bubble-update", &bubble_payload);
 
     #[cfg(target_os = "windows")]
     {
@@ -806,7 +829,11 @@ fn hide_bubble(app: &AppHandle, runtime: &OverlayRuntime) -> Result<(), String> 
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = None;
     if let Some(bubble) = app.get_webview_window(BUBBLE_LABEL) {
-        let _ = bubble.emit("moon://pet-bubble-update", serde_json::Value::Null);
+        let _ = bubble.emit_to(
+            BUBBLE_LABEL,
+            "moon://pet-bubble-update",
+            serde_json::Value::Null,
+        );
         if bubble.is_visible().unwrap_or(false) {
             bubble.hide().map_err(|error| error.to_string())?;
         }

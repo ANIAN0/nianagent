@@ -21,7 +21,8 @@ export function acceptOverlayMessage(message) {
   }
   if (
     message.operation === "$petOverlayAction" ||
-    message.operation === "$petOverlayClipboard"
+    message.operation === "$petOverlayClipboard" ||
+    message.operation === "$petOverlayTyping"
   ) {
     for (const listener of actionListeners) {
       try {
@@ -51,6 +52,8 @@ export function overlayPanel(action, params = {}) {
       "hotkeys.disable",
       "bubble.update",
       "bubble.hide",
+      "typing.enable",
+      "typing.disable",
     ].includes(action)
   )
     throw new Error("未知的桌面浮窗操作。")
@@ -58,7 +61,8 @@ export function overlayPanel(action, params = {}) {
     { action, params },
     action === "destroy" ||
       action === "hotkeys.disable" ||
-      action === "bubble.hide"
+      action === "bubble.hide" ||
+      action === "typing.disable"
   )
 }
 
