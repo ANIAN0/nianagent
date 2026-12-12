@@ -120,6 +120,26 @@ export class MoonServices {
           path: this.mcp.file,
           names: Object.keys((await this.mcp.document()).mcpServers),
         }),
+        servers: async () =>
+          (await this.mcp.list()).map(({ configuration: c, revision }) => ({
+            revision,
+            configuration: {
+              name: c.name,
+              transport: c.transport,
+              description: c.description,
+              enabled: c.enabled,
+              command: c.command,
+              url: c.url?.split(/[?#]/)[0],
+            },
+          })),
+        projectServer: async (name) => {
+          const selected = (await this.mcp.list()).find(
+            ({ configuration }) => configuration.name === name
+          )
+          if (!selected) return null
+          const { configuration, revision } = selected
+          return { configuration, revision }
+        },
         cleanupEvidence: (cwd, name) => this.mcp.cleanupEvidence(cwd, name),
         removeVerified: (cwd, name, proof, token, signal) =>
           this.mcp.removeVerified(cwd, name, proof, token, signal),
@@ -195,6 +215,10 @@ export class MoonServices {
       diagnostics: options.diagnostics,
       logs: this.plugins.logs,
       notify: options.notify,
+      mcpGatewayStatus: async () => {
+        const st = await this.mcpGateway.status()
+        return { url: st.url, running: st.running, enabled: st.enabled }
+      },
     })
     this.conversationStore = new ConversationStore(directory)
     recordStep("conversationStore")

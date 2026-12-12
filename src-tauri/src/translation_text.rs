@@ -26,7 +26,75 @@ pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
 
-const LIMIT: usize = 1500;
+const LIMIT: usize = 5000;
+
+/// 清洗从 PDF、终端或 OCR 获取的文本：保留空行分段，合并段落内孤立的硬回车，
+/// 避免机器翻译因视觉折行而割裂句子。
+pub fn clean_extracted_text(raw: &str) -> String {
+    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let lines: Vec<&str> = normalized.lines().collect();
+    if lines.len() <= 1 {
+        return normalized.trim().to_owned();
+    }
+
+    let mut out = String::with_capacity(normalized.len());
+    for (idx, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if !out.ends_with("\n\n") && !out.is_empty() {
+                out.push_str("\n\n");
+            }
+            continue;
+        }
+        if out.is_empty() || out.ends_with('\n') {
+            out.push_str(trimmed);
+            continue;
+        }
+        let prev_trimmed = lines[idx - 1].trim();
+        let prev_ends_sentence = prev_trimmed.chars().last().is_some_and(|c| {
+            matches!(
+                c,
+                '.' | '!' | '?' | '。' | '！' | '？' | '；' | ';' | ':' | '：' | '…'
+            )
+        });
+        let next_starts_list = trimmed.starts_with("- ")
+            || trimmed.starts_with("* ")
+            || trimmed.starts_with("• ")
+            || (trimmed.chars().next().is_some_and(|c| c.is_ascii_digit())
+                && trimmed.chars().nth(1).is_some_and(|c| c == '.' || c == ')'));
+        if prev_ends_sentence || next_starts_list {
+            out.push('\n');
+            out.push_str(trimmed);
+        } else {
+            let prev_last = out.chars().last();
+            let curr_first = trimmed.chars().next();
+            let is_cjk = |c: char| {
+                matches!(
+                    c,
+                    '\u{3040}'..='\u{30ff}'
+                        | '\u{3400}'..='\u{9fff}'
+                        | '\u{ac00}'..='\u{d7af}'
+                        | '\u{f900}'..='\u{faff}'
+                )
+            };
+            // 英文连字符断词直接拼接（如 "trans-\nlation" -> "translation"）
+            if prev_last == Some('-')
+                && curr_first.is_some_and(|c| c.is_ascii_alphabetic())
+                && out
+                    .chars()
+                    .rev()
+                    .nth(1)
+                    .is_some_and(|c| c.is_ascii_alphabetic())
+            {
+                out.pop();
+            } else if !(prev_last.is_some_and(is_cjk) && curr_first.is_some_and(is_cjk)) {
+                out.push(' ');
+            }
+            out.push_str(trimmed);
+        }
+    }
+    out.trim().to_owned()
+}
 fn accessible_selection() -> windows::core::Result<Option<String>> {
     unsafe {
         let automation: IUIAutomation =
@@ -115,11 +183,12 @@ fn backup() -> Result<Vec<(u32, Block)>, String> {
                 continue;
             }
             if !matches!(format, 1 | 7 | 8 | 13 | 15 | 16 | 17 | 0xc000..=0xffff) {
-                return Err("此应用未提供可读取的选区，已保留剪贴板中的特殊格式。".into());
+                // 跳过无法按全局内存块直接拷贝的特殊/自定义句柄，避免直接拒译
+                continue;
             }
             let size = GlobalSize(handle);
             if size == 0 || size > 32 * 1024 * 1024 {
-                return Err("当前剪贴板内容无法安全暂存。".into());
+                continue;
             }
             let raw_block = GlobalAlloc(GMEM_MOVEABLE, size);
             if raw_block.is_null() {
@@ -181,14 +250,28 @@ fn copied_text() -> String {
         text
     }
 }
+fn any_modifier_down() -> bool {
+    const MODIFIERS: [i32; 5] = [
+        VK_MENU as i32,
+        VK_CONTROL as i32,
+        VK_SHIFT as i32,
+        VK_LWIN as i32,
+        VK_RWIN as i32,
+    ];
+    unsafe { MODIFIERS.iter().any(|&vk| GetAsyncKeyState(vk) < 0) }
+}
+
 fn copy_selection(owner: HWND, front: HWND) -> Result<String, String> {
     unsafe {
-        let until = Instant::now() + Duration::from_millis(700);
-        while GetAsyncKeyState(VK_MENU as i32) < 0 && Instant::now() < until {
+        let until = Instant::now() + Duration::from_millis(800);
+        while any_modifier_down() && Instant::now() < until {
             thread::sleep(Duration::from_millis(12));
         }
-        if GetForegroundWindow() != front || GetAsyncKeyState(VK_MENU as i32) < 0 {
-            return Err("请松开 Alt 后重试。".into());
+        if GetForegroundWindow() != front {
+            return Err("前台窗口已切换，请重新选词。".into());
+        }
+        if any_modifier_down() {
+            return Err("请松开快捷键修饰键后重试。".into());
         }
         let (saved, before) = {
             let _open = Clipboard::open(owner)?;
@@ -221,15 +304,23 @@ fn copy_selection(owner: HWND, front: HWND) -> Result<String, String> {
             thread::sleep(Duration::from_millis(12));
         }
         let _open = Clipboard::open(owner)?;
+        if GetForegroundWindow() != front {
+            let _ = restore_clipboard(saved);
+            return Err("前台应用已变化，请重新选词。".into());
+        }
         let mut front_pid = 0;
         let mut clipboard_pid = 0;
         GetWindowThreadProcessId(front, &mut front_pid);
-        GetWindowThreadProcessId(GetClipboardOwner(), &mut clipboard_pid);
-        if clipboard_pid != front_pid || GetForegroundWindow() != front {
+        let clip_owner = GetClipboardOwner();
+        if !clip_owner.is_null() {
+            GetWindowThreadProcessId(clip_owner, &mut clipboard_pid);
+        }
+        // 部分 Electron/UWP 或剪贴板工具会导致 owner 暂为空或非前台进程，仅在可读取文本为空时报错
+        let text = copied_text();
+        let _ = restore_clipboard(saved);
+        if text.trim().is_empty() && clipboard_pid != 0 && clipboard_pid != front_pid {
             return Err("前台应用或剪贴板已变化，请重新选词。".into());
         }
-        let text = copied_text();
-        restore_clipboard(saved)?;
         Ok(text)
     }
 }
@@ -244,12 +335,35 @@ pub fn selection(owner: HWND) -> Result<String, String> {
             copy_selection(owner, front)?
         }
     };
-    let text = text.trim();
+    let text = clean_extracted_text(&text);
     if text.is_empty() {
         return Err("请先选中文字，再按划词翻译快捷键。".into());
     }
     if text.chars().count() > LIMIT {
         return Err(format!("一次最多翻译 {LIMIT} 个字符，请缩小选区。"));
     }
-    Ok(text.to_owned())
+    Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean_extracted_text;
+
+    #[test]
+    fn clean_merges_soft_line_breaks_and_hyphenation() {
+        let raw = "This is a long sen-\ntence split across\nmultiple lines.\n\nSecond paragraph.";
+        assert_eq!(
+            clean_extracted_text(raw),
+            "This is a long sentence split across multiple lines.\n\nSecond paragraph."
+        );
+    }
+
+    #[test]
+    fn clean_joins_cjk_lines_without_extra_spaces() {
+        let raw = "这是一段被折行的\n中文文本，应该直接\n拼接在一起。";
+        assert_eq!(
+            clean_extracted_text(raw),
+            "这是一段被折行的中文文本，应该直接拼接在一起。"
+        );
+    }
 }

@@ -9,11 +9,31 @@ export type RemoteConnectionInfo = {
   gateway: string
 }
 
+export function remoteDeviceKey({
+  gateway,
+  server,
+  key,
+}: RemoteConnectionInfo) {
+  return "moon.remote.client.v2." + JSON.stringify([gateway, server, key])
+}
+
+export type RemoteConnectionPhase =
+  | "connecting"
+  | "pending-trust"
+  | "ready"
+  | "reconnecting"
+  | "disconnected"
+
+export type RemoteConnectionMeta = {
+  phase?: RemoteConnectionPhase
+  deviceId?: string
+}
+
 export type RemoteEntryPort = {
   readConnection: (value: string) => RemoteConnectionInfo
   connectRemote: (
     info: RemoteConnectionInfo,
-    status: (ready: boolean, issue: string) => void
+    status: (ready: boolean, issue: string, meta?: RemoteConnectionMeta) => void
   ) => Promise<() => void>
 }
 
@@ -68,7 +88,7 @@ export function readRemoteConnection(value: string): RemoteConnectionInfo {
 
 export function connectRemoteHost(
   info: RemoteConnectionInfo,
-  status: (ready: boolean, issue: string) => void
+  status: (ready: boolean, issue: string, meta?: RemoteConnectionMeta) => void
 ): Promise<() => void> {
   return requirePort(entryPort, "远程连接").connectRemote(info, status)
 }

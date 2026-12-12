@@ -40,6 +40,8 @@ export function sendTranslationResult(id, result = {}) {
       id,
       translated:
         typeof result.translated === "string" ? result.translated : "",
+      channel: typeof result.channel === "string" ? result.channel : "",
+      langLabel: typeof result.langLabel === "string" ? result.langLabel : "",
       error: typeof result.error === "string" ? result.error : "",
     })
   } catch {

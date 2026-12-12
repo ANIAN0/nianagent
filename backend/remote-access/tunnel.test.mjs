@@ -1,0 +1,281 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { createServer } from "node:http"
+import { WebSocketServer } from "ws"
+import { createTunnelManager, validateLoopbackTarget } from "./tunnel.mjs"
+
+function createMemoryStorage() {
+  const store = new Map()
+  const secretStore = new Map()
+  return {
+    storage: {
+      async readJson(file, fallback) {
+        return store.has(file)
+          ? structuredClone(store.get(file))
+          : structuredClone(fallback)
+      },
+      async updateJson(file, _current, _rev, updater) {
+        const next = updater(store.get(file))
+        store.set(file, structuredClone(next))
+        return next
+      },
+    },
+    secrets: {
+      async getGroup(id) {
+        return secretStore.get(id) ?? null
+      },
+      async setGroup(id, value) {
+        secretStore.set(id, structuredClone(value))
+      },
+    },
+  }
+}
+
+async function sendTunnelRequest(ws, frame) {
+  const id = frame.id || "req-1"
+  const result = new Promise((resolve) => {
+    let start
+    const chunks = []
+    const onMessage = (raw) => {
+      const msg = JSON.parse(raw.toString("utf8"))
+      if (msg.id !== id) return
+      if (msg.type === "res_start") start = msg
+      else if (msg.type === "res_chunk")
+        chunks.push(Buffer.from(msg.data, "base64"))
+      else if (msg.type === "res_end") {
+        ws.off("message", onMessage)
+        resolve({
+          status: start?.status ?? 0,
+          headers: start?.headers ?? {},
+          body: Buffer.concat(chunks).toString("utf8"),
+        })
+      }
+    }
+    ws.on("message", onMessage)
+  })
+  ws.send(JSON.stringify({ type: "req_start", ...frame, id }))
+  if (frame.body) {
+    ws.send(
+      JSON.stringify({
+        type: "req_chunk",
+        id,
+        data: Buffer.from(frame.body, "utf8").toString("base64"),
+      })
+    )
+  }
+  ws.send(JSON.stringify({ type: "req_end", id }))
+  return result
+}
+
+test("validateLoopbackTarget enforces loopback HTTP only", () => {
+  assert.equal(
+    validateLoopbackTarget("http://127.0.0.1:3000/"),
+    "http://127.0.0.1:3000"
+  )
+  assert.equal(
+    validateLoopbackTarget("http://localhost:8080/api/"),
+    "http://localhost:8080/api"
+  )
+  assert.throws(() => validateLoopbackTarget("http://192.168.1.5:3000"))
+  assert.throws(() => validateLoopbackTarget("https://example.com"))
+})
+
+test("tunnel closed loop: web share-key unlock, HMAC cookie, redirect rewrite, and MCP bearer", async (t) => {
+  // 1. Local mock HTTP target (serves both /mcp and web routes).
+  const localApp = createServer((req, res) => {
+    if (req.url === "/mcp") {
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(
+        JSON.stringify({
+          host: req.headers.host,
+          auth: req.headers.authorization || "",
+        })
+      )
+      return
+    }
+    if (req.url === "/go-dash") {
+      res.writeHead(302, {
+        location: "/dashboard",
+        "set-cookie": "app_sid=abc123; Path=/; HttpOnly",
+      })
+      res.end()
+      return
+    }
+    res.writeHead(200, { "content-type": "text/plain; charset=utf-8" })
+    res.end(`ok:${req.url}:cookie=${req.headers.cookie || ""}`)
+  })
+  await new Promise((resolve) => localApp.listen(0, "127.0.0.1", resolve))
+  const localPort = localApp.address().port
+  t.after(() => localApp.close())
+
+  // 2. Mock cloud WebSocket broker.
+  const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 })
+  await new Promise((resolve) => wss.once("listening", resolve))
+  const wsPort = wss.address().port
+  t.after(() => wss.close())
+
+  let serverSideSocket
+  const connected = new Promise((resolve) => {
+    wss.on("connection", (socket) => {
+      serverSideSocket = socket
+      socket.on("message", (raw) => {
+        if (JSON.parse(raw).type === "register") {
+          socket.send(JSON.stringify({ type: "registered" }))
+          resolve(socket)
+        }
+      })
+    })
+  })
+
+  const mem = createMemoryStorage()
+  const manager = createTunnelManager({
+    ...mem,
+    mcpGatewayStatus: async () => ({
+      url: `http://127.0.0.1:${localPort}/mcp`,
+      running: true,
+      enabled: true,
+    }),
+    getContext: () => ({
+      enabled: true,
+      origin: `http://127.0.0.1:${wsPort}`,
+      serverId: "moon-srv-1",
+    }),
+  })
+  t.after(() => manager.close())
+
+  let st = await manager.status()
+  st = await manager.configureMcp({ enabled: true, revision: st.revision })
+  st = await manager.saveMount({
+    revision: st.revision,
+    name: "web",
+    targetUrl: `http://127.0.0.1:${localPort}`,
+    enabled: true,
+    accessToken: "secret-key-999",
+    description: "本地开发站",
+  })
+  await connected
+  for (let i = 0; i < 50 && !st.online; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    st = await manager.status()
+  }
+  const link = new URL(st.mounts[0].publicUrl)
+  assert.equal(link.origin, `http://127.0.0.1:${wsPort}`)
+  assert.equal(link.search, "")
+  const prefix = link.pathname.slice(0, -1)
+
+  // A. Browser GET without key -> HTML unlock page (401)
+  const unlockRes = await sendTunnelRequest(serverSideSocket, {
+    id: "r-unlock",
+    service: "web",
+    method: "GET",
+    path: "/",
+    headers: { accept: ["text/html"] },
+  })
+  assert.equal(unlockRes.status, 401)
+  assert.match(unlockRes.body, /_moon_tunnel_key/)
+
+  // B. API GET without key -> JSON 401
+  const apiRes = await sendTunnelRequest(serverSideSocket, {
+    id: "r-api",
+    service: "web",
+    method: "GET",
+    path: "/api/data",
+    headers: { accept: ["application/json"] },
+  })
+  assert.equal(apiRes.status, 401)
+
+  // C. Browser form POST -> 303 clean redirect + HttpOnly cookie
+  const keyRes = await sendTunnelRequest(serverSideSocket, {
+    id: "r-key",
+    service: "web",
+    method: "POST",
+    path: "/",
+    body: "_moon_tunnel_key=secret-key-999",
+    headers: {
+      "content-type": ["application/x-www-form-urlencoded"],
+      accept: ["text/html"],
+    },
+  })
+  assert.equal(keyRes.status, 303)
+  assert.equal(keyRes.headers.location?.[0], prefix + "/")
+  const setCookie = keyRes.headers["set-cookie"]?.[0] || ""
+  assert.match(setCookie, /moon_tunnel_key=/)
+  assert.match(setCookie, new RegExp("Path=" + prefix))
+  const cookiePair = setCookie.split(";")[0]
+
+  // D. Subsequent GET with Cookie -> 200 OK & tunnel cookie stripped from local app
+  const authedRes = await sendTunnelRequest(serverSideSocket, {
+    id: "r-authed",
+    service: "web",
+    method: "GET",
+    path: "/hello",
+    headers: { cookie: [cookiePair] },
+  })
+  assert.equal(authedRes.status, 200)
+  assert.equal(authedRes.body, "ok:/hello:cookie=")
+
+  // E. Local redirect + Set-Cookie path rewriting under mount prefix
+  const redirRes = await sendTunnelRequest(serverSideSocket, {
+    id: "r-redir",
+    service: "web",
+    method: "GET",
+    path: "/go-dash",
+    headers: { cookie: [cookiePair] },
+  })
+  assert.equal(redirRes.status, 302)
+  assert.equal(redirRes.headers.location?.[0], prefix + "/dashboard")
+  assert.match(
+    redirRes.headers["set-cookie"]?.[0] || "",
+    new RegExp("Path=" + prefix)
+  )
+
+  // F. Built-in MCP mount forwards Bearer header & rewrites Host
+  const mcpRes = await sendTunnelRequest(serverSideSocket, {
+    id: "r-mcp",
+    service: "mcp",
+    method: "POST",
+    path: "/",
+    headers: {
+      authorization: ["Bearer mcp-agent-token"],
+      "content-type": ["application/json"],
+    },
+    body: "{}",
+  })
+  assert.equal(mcpRes.status, 200)
+  const mcpPayload = JSON.parse(mcpRes.body)
+  assert.equal(mcpPayload.host, `127.0.0.1:${localPort}`)
+  assert.equal(mcpPayload.auth, "Bearer mcp-agent-token")
+  const direct = new URL(st.mounts[0].shareUrl)
+  const unlocked = await sendTunnelRequest(serverSideSocket, {
+    id: "direct",
+    service: "web",
+    method: "GET",
+    path: "/" + direct.search,
+    headers: { accept: ["text/html"] },
+  })
+  assert.equal(unlocked.status, 302)
+  assert.equal(unlocked.headers.location[0], prefix + "/")
+  const mcpQuery = await sendTunnelRequest(serverSideSocket, {
+    id: "query",
+    service: "mcp",
+    method: "POST",
+    path: "/?key=abc",
+    headers: {},
+    body: "{}",
+  })
+  assert.equal(JSON.parse(mcpQuery.body).auth, "Bearer abc")
+  st = await manager.saveMount({
+    ...st.mounts[0],
+    revision: st.revision,
+    accessToken: "",
+  })
+  assert.equal(st.mounts[0].shareUrl, st.mounts[0].publicUrl)
+  const open = await sendTunnelRequest(serverSideSocket, {
+    id: "open",
+    service: "web",
+    method: "GET",
+    path: "/hello",
+    headers: {},
+  })
+  assert.equal(open.status, 200)
+})

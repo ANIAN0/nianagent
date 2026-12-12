@@ -3,6 +3,7 @@ import { isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { feedbackFromError } from "@/lib/operation-issue"
 import { rpcCall, RpcTransportError } from "@/lib/rpc/client"
+import { profileLocalStorage } from "@/lib/rpc/profile-storage"
 import { isRemoteWeb, subscribeRemoteReady } from "@/lib/rpc/remote-transport"
 import type {
   PluginDescriptor,
@@ -57,6 +58,27 @@ function byId<T>(values?: Record<string, T>): Record<string, T> {
   return Object.assign(Object.create(null), values)
 }
 
+const DEVELOPER_MODE_KEY = "moon.plugins.developerMode.v1"
+
+function readDeveloperMode() {
+  if (typeof window === "undefined" || isRemoteWeb()) return false
+  try {
+    return profileLocalStorage.getItem(DEVELOPER_MODE_KEY) === "true"
+  } catch {
+    return false
+  }
+}
+
+function writeDeveloperMode(enabled: boolean) {
+  if (typeof window === "undefined" || isRemoteWeb()) return
+  try {
+    if (enabled) profileLocalStorage.setItem(DEVELOPER_MODE_KEY, "true")
+    else profileLocalStorage.removeItem(DEVELOPER_MODE_KEY)
+  } catch {
+    // Ignore storage quota or private-mode access errors.
+  }
+}
+
 const initialState = {
   entries: [] as PluginWebEntry[],
   pluginsById: byId<PluginDescriptor>(),
@@ -80,7 +102,7 @@ const initialState = {
   marketInstallError: "",
   marketLoading: false,
   marketError: "",
-  developerMode: false,
+  developerMode: readDeveloperMode(),
   draftsByPluginId: byId<ConfigurationDraft>(),
   navigationTarget: undefined as NavigationTarget | undefined,
   draftGuard: undefined as DraftGuard | undefined,
@@ -323,6 +345,24 @@ export function startPluginStore() {
         stopState()
         stopReady()
       }
+    } else if (typeof window !== "undefined") {
+      window.addEventListener(
+        "storage",
+        (event) => {
+          if (event.storageArea !== window.localStorage) return
+          if (event.key !== DEVELOPER_MODE_KEY) return
+          const developerMode = event.newValue === "true"
+          if (snapshot.developerMode === developerMode) return
+          update({
+            developerMode,
+            tab:
+              !developerMode && snapshot.tab === "developer"
+                ? "installed"
+                : snapshot.tab,
+          })
+        },
+        { signal: lifetime.signal }
+      )
     }
     if (!lifetime.signal.aborted) await refreshPlugins().catch(() => {})
   })()
@@ -691,6 +731,9 @@ export function changePluginView(
     >
   >
 ) {
+  if (patch.developerMode !== undefined) {
+    writeDeveloperMode(patch.developerMode)
+  }
   update(patch)
 }
 

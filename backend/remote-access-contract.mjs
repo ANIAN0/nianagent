@@ -49,6 +49,31 @@ export const remoteAccessSchemas = {
       }),
     },
   }),
+  RemoteAccessTunnelStatus: object({
+    revision: num("隧道配置版本", { minimum: 0 }),
+    online: bool("隧道长连接是否在线"),
+    issue: str("当前隧道状态说明"),
+    mcp: object({
+      name: str("固定服务标识 mcp"),
+      enabled: bool("是否通过云端共享场端 MCP"),
+      targetUrl: str("本地 MCP 网关地址"),
+      publicUrl: str("云端 MCP 代理地址；离线或未配置入口时为空"),
+      gatewayRunning: bool("本地入站 MCP 服务当前是否正在运行"),
+    }),
+    mounts: {
+      type: "array",
+      items: object({
+        name: str("挂载标识"),
+        targetUrl: str("本地回环 HTTP 地址"),
+        enabled: bool("是否启用挂载"),
+        accessToken: str("访问密钥，留空表示公开访问"),
+        hasAccessToken: bool("是否配置访问令牌"),
+        description: str("服务说明"),
+        publicUrl: str("分享地址（不含密钥）"),
+        shareUrl: str("包含可选访问密钥的直达地址"),
+      }),
+    },
+  }),
 }
 
 const op = (title, method, args, request, response, effect, example = {}) => ({
@@ -250,5 +275,53 @@ export const remoteAccessOperations = {
     }),
     "核对采用回执，只清理当前接收的未采用文件及材料缓存。",
     { token: "token-uuid" }
+  ),
+  remoteAccessTunnelStatus: op(
+    "读取本地服务隧道状态",
+    "remoteAccess.tunnelStatus",
+    [],
+    object(),
+    ref("RemoteAccessTunnelStatus"),
+    "读取场端 MCP 共享状态与自定义本地服务挂载列表。"
+  ),
+  remoteAccessTunnelConfigureMcp: op(
+    "切换场端 MCP 云端共享",
+    "remoteAccess.tunnelConfigureMcp",
+    ["$input"],
+    object({
+      revision: num("隧道配置版本", { minimum: 0 }),
+      enabled: bool("是否启用"),
+    }),
+    ref("RemoteAccessTunnelStatus"),
+    "启停通过云端中继暴露的场端 MCP 服务。"
+  ),
+  remoteAccessTunnelSaveMount: op(
+    "保存本地服务挂载",
+    "remoteAccess.tunnelSaveMount",
+    ["$input"],
+    object(
+      {
+        revision: num("隧道配置版本", { minimum: 0 }),
+        name: str("服务标识（小写字母、数字、短横线）", { maxLength: 32 }),
+        targetUrl: str("本地回环 HTTP 地址", { maxLength: 512 }),
+        enabled: bool("是否启用"),
+        accessToken: str("挂载访问密钥", { maxLength: 512 }),
+        description: str("服务说明", { maxLength: 120 }),
+      },
+      ["revision", "name", "targetUrl"]
+    ),
+    ref("RemoteAccessTunnelStatus"),
+    "新增或更新本地网络服务挂载并同步到云端隧道。"
+  ),
+  remoteAccessTunnelRemoveMount: op(
+    "移除本地服务挂载",
+    "remoteAccess.tunnelRemoveMount",
+    ["$input"],
+    object({
+      revision: num("隧道配置版本", { minimum: 0 }),
+      name: str("服务标识", { maxLength: 32 }),
+    }),
+    ref("RemoteAccessTunnelStatus"),
+    "移除指定的本地服务挂载并更新云端隧道。"
   ),
 }

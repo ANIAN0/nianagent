@@ -88,6 +88,10 @@ function CollapsibleCard({
   )
 }
 
+function pluginOptionLabel(plugin: PluginDescriptor) {
+  return `${plugin.name}${plugin.development && !plugin.safeMode ? "（开发覆盖）" : ""}`
+}
+
 export function PluginDeveloper({ plugins }: { plugins: PluginDescriptor[] }) {
   const [selected, setSelected] = useState<string>()
   const pendingByPluginId = usePluginStore((state) => state.pendingByPluginId)
@@ -151,13 +155,14 @@ export function PluginDeveloper({ plugins }: { plugins: PluginDescriptor[] }) {
               }}
             >
               <SelectTrigger aria-label="选择要调试的插件" className="min-w-44">
-                <SelectValue placeholder="选择插件">{plugin?.name}</SelectValue>
+                <SelectValue placeholder="选择插件">
+                  {plugin ? pluginOptionLabel(plugin) : undefined}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {plugins.map((item) => (
                   <SelectItem key={item.id} value={item.id}>
-                    {item.name}
-                    {item.development && !item.safeMode ? "（开发覆盖）" : ""}
+                    {pluginOptionLabel(item)}
                   </SelectItem>
                 ))}
               </SelectContent>

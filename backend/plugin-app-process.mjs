@@ -19,6 +19,8 @@ const allowed = {
   mcp: new Set([
     "cleanupEvidence",
     "definitions",
+    "servers",
+    "projectServer",
     "personal",
     "removeVerified",
     "saveDefinition",

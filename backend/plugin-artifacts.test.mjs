@@ -36,6 +36,25 @@ for (const resume of [true, false]) {
         download("first", () => new Response(body.subarray(0, 5)))
       )
       assert.equal((await stat(join(root, digest + ".part"))).size, 5)
+      await assert.rejects(
+        download(
+          "wrong-range",
+          () =>
+            new Response(body.subarray(5), {
+              status: 206,
+              headers: {
+                "content-range": `bytes 0-${body.length - 1}/${body.length}`,
+              },
+            })
+        ),
+        /HTTP 206/
+      )
+      await assert.rejects(stat(join(root, digest + ".part")), {
+        code: "ENOENT",
+      })
+      await assert.rejects(
+        download("retry", () => new Response(body.subarray(0, 5)))
+      )
       const progress = []
       await download(
         "second",

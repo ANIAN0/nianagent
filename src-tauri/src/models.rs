@@ -449,10 +449,20 @@ impl ModelBackend {
                             if let Some(id) = value["id"].as_u64() {
                                 let result = match value["error"].as_str() {
                                     Some(error) if !error.is_empty() => Err(error.to_owned()),
-                                    _ => Ok(value["translated"]
-                                        .as_str()
-                                        .unwrap_or_default()
-                                        .to_owned()),
+                                    _ => Ok(crate::selection_translate::TranslationAnswer {
+                                        text: value["translated"]
+                                            .as_str()
+                                            .unwrap_or_default()
+                                            .to_owned(),
+                                        channel: value["channel"]
+                                            .as_str()
+                                            .unwrap_or_default()
+                                            .to_owned(),
+                                        lang_label: value["langLabel"]
+                                            .as_str()
+                                            .unwrap_or_default()
+                                            .to_owned(),
+                                    }),
                                 };
                                 if let Some(hotkeys) = host_app
                                     .as_ref()

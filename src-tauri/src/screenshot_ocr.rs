@@ -157,6 +157,36 @@ impl OverlayState {
     }
 }
 
+fn create_overlay_font(hwnd: HWND, px: i32) -> HFONT {
+    unsafe {
+        let hdc = GetDC(hwnd);
+        let dpi = if hdc.is_null() {
+            96
+        } else {
+            let d = GetDeviceCaps(hdc, LOGPIXELSX as i32);
+            ReleaseDC(hwnd, hdc);
+            if d > 0 { d } else { 96 }
+        };
+        let height = -((px * dpi + 48) / 96);
+        CreateFontW(
+            height,
+            0,
+            0,
+            0,
+            FW_MEDIUM as i32,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET as u32,
+            0,
+            0,
+            CLEARTYPE_QUALITY as u32,
+            0,
+            wide("Microsoft YaHei UI").as_ptr(),
+        )
+    }
+}
+
 fn build_dim_surface(screen: &CapturedScreen) -> Result<(HDC, HBITMAP, HGDIOBJ), String> {
     unsafe {
         let ref_dc = GetDC(null_mut());
@@ -311,8 +341,10 @@ unsafe extern "system" fn overlay_wnd_proc(
                         SelectObject(buf_dc, old_pen);
                         DeleteObject(pen);
 
+                        let tip_font = create_overlay_font(hwnd, 13);
+                        let old_font = SelectObject(buf_dc, tip_font as _);
                         let label = wide(&format!("{w} × {h}  (Esc 取消)"));
-                        let label_y = if t >= 26 { t - 24 } else { b + 6 };
+                        let label_y = if t >= 30 { t - 28 } else { b + 6 };
                         SetBkMode(buf_dc, OPAQUE as i32);
                         SetBkColor(buf_dc, 0x00221A14);
                         SetTextColor(buf_dc, 0x00FFFFFF);
@@ -323,13 +355,19 @@ unsafe extern "system" fn overlay_wnd_proc(
                             label.as_ptr(),
                             (label.len() - 1) as i32,
                         );
+                        SelectObject(buf_dc, old_font);
+                        DeleteObject(tip_font as _);
                     }
                 } else {
+                    let tip_font = create_overlay_font(hwnd, 14);
+                    let old_font = SelectObject(buf_dc, tip_font as _);
                     let hint = wide("拖拽框选要翻译的区域，按 Esc 或右键取消");
                     SetBkMode(buf_dc, OPAQUE as i32);
                     SetBkColor(buf_dc, 0x00221A14);
                     SetTextColor(buf_dc, 0x00FFFFFF);
                     TextOutW(buf_dc, 24, 24, hint.as_ptr(), (hint.len() - 1) as i32);
+                    SelectObject(buf_dc, old_font);
+                    DeleteObject(tip_font as _);
                 }
 
                 BitBlt(hdc, 0, 0, vw, vh, buf_dc, 0, 0, SRCCOPY);
@@ -464,6 +502,10 @@ pub fn recognize_bgra(bgra: &[u8], width: u32, height: u32) -> Result<String, St
 
             let engine = OcrEngine::TryCreateFromUserProfileLanguages()
                 .or_else(|_| {
+                    Language::CreateLanguage(&HSTRING::from("zh-Hans-CN"))
+                        .and_then(|lang| OcrEngine::TryCreateFromLanguage(&lang))
+                })
+                .or_else(|_| {
                     Language::CreateLanguage(&HSTRING::from("en-US"))
                         .and_then(|lang| OcrEngine::TryCreateFromLanguage(&lang))
                 })
@@ -494,8 +536,8 @@ pub fn recognize_bgra(bgra: &[u8], width: u32, height: u32) -> Result<String, St
                     }
                 }
             }
-            let joined = out.join("\n");
-            if joined.trim().is_empty() {
+            let joined = crate::translation_text::clean_extracted_text(&out.join("\n"));
+            if joined.is_empty() {
                 return Err("未在截图区域识别到文字。".into());
             }
             Ok(joined)

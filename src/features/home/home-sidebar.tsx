@@ -15,6 +15,7 @@ import {
   type ConversationHistoryPosition,
 } from "./conversation-history"
 import { UserMenu, type SidebarUpdateIndicator } from "./user-menu"
+import { RemoteHostMenu } from "./remote-host-menu"
 import type { ConversationRowActions } from "./conversation-row-menu"
 import type {
   ComposerData,
@@ -160,8 +161,10 @@ export function HomeSidebar({
                 : onNotice(`选择会话：${item.title}`)
             }
           />
-          {!isRemoteWeb() && (
-            <div className="mt-2 shrink-0 border-t pt-2">
+          <div className="mt-2 shrink-0 border-t pt-2">
+            {isRemoteWeb() ? (
+              <RemoteHostMenu />
+            ) : (
               <UserMenu
                 onSettings={
                   onSettings ??
@@ -169,20 +172,24 @@ export function HomeSidebar({
                 }
                 updateIndicator={updateIndicator}
               />
-            </div>
-          )}
+            )}
+          </div>
         </>
       )}
-      {collapsed && !isRemoteWeb() && (
+      {collapsed && (
         <div className="mt-auto pb-2">
-          <UserMenu
-            compact
-            onSettings={
-              onSettings ??
-              (() => onNotice("当前为独立组件预览，请从正式页面打开设置。"))
-            }
-            updateIndicator={updateIndicator}
-          />
+          {isRemoteWeb() ? (
+            <RemoteHostMenu compact />
+          ) : (
+            <UserMenu
+              compact
+              onSettings={
+                onSettings ??
+                (() => onNotice("当前为独立组件预览，请从正式页面打开设置。"))
+              }
+              updateIndicator={updateIndicator}
+            />
+          )}
         </div>
       )}
     </div>

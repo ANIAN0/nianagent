@@ -26,6 +26,7 @@ import {
 } from "./connection.mjs"
 import { browseDirectories } from "./directories.mjs"
 import { uploadOperations } from "./uploads.mjs"
+import { createTunnelManager } from "./tunnel.mjs"
 
 // Keep the approved current surface explicit. New contracts require an explicit
 // decision here; a conversation prefix must never grant access by itself.
@@ -230,6 +231,13 @@ export async function activate(host) {
     const controllers = new Map()
     const peer = {
       ready: false,
+      notifyTrusted: () => {
+        if (peer.ready && !closeReason) {
+          void send({ type: "trusted" }).catch(() => {
+            peer.close("trust-notify-error")
+          })
+        }
+      },
       close: (reason = "normal-offline") => {
         if (closeReason) return
         closeReason = reason
@@ -418,6 +426,8 @@ export async function activate(host) {
               pluginEvents: true,
               version: wireVersion,
               profileId: profile.dataSetId,
+              trusted: trustedClients.has(clientId),
+              clientId,
             })
             timer = setInterval(() => {
               try {
@@ -534,6 +544,7 @@ export async function activate(host) {
     if (closed) return
 
     closed = true
+    stopRetry()
     online = false
     retryAt = Infinity
     clearInterval(heartbeat)
@@ -543,7 +554,7 @@ export async function activate(host) {
   }
   // Scope timers only run while active. A disconnect during resume keeps
   // its deadline and is picked up once the host accepts work again.
-  scope.setInterval(() => {
+  const stopRetry = scope.setInterval(() => {
     if (Date.now() >= retryAt) connect()
   }, 500)
   scope.onDispose(close)
@@ -583,6 +594,7 @@ export async function activate(host) {
       return pending
     }
   return {
+    serverId: () => identity.serverId,
     notifyPluginChange() {
       for (const peer of peers.values()) peer.notifyPluginChange?.()
     },
@@ -604,6 +616,8 @@ export async function activate(host) {
           next.add(id)
           await saveClients(next)
           pendingClients.delete(id)
+          for (const peer of peers.values())
+            if (peer.ready && peer.clientId === id) peer.notifyTrusted?.()
           host.emit?.("state-changed", {})
           return { value: devicesSnapshot() }
         }),
@@ -679,6 +693,39 @@ export function createRemoteAccessService(dataDir, ports) {
   let closed = false
   let scopeOwner
   let paused = false
+  let tunnel
+
+  const ensureTunnel = async () => {
+    await loadSettings()
+    tunnel ??= createTunnelManager({
+      storage: storage.storage,
+      secrets: storage.secrets,
+      mcpGatewayStatus:
+        ports.mcpGatewayStatus ??
+        (async () => ({
+          url: "http://127.0.0.1:19826/mcp",
+          running: false,
+          enabled: false,
+        })),
+      getContext: () => ({
+        enabled: Boolean(settings?.enabled && instance),
+        origin: settings?.origin || "",
+        serverId: instance?.serverId?.() || "",
+      }),
+      onStatusChange: () => {
+        if (closed) return
+        ports.notify?.({
+          operation: "$notify",
+          event: {
+            type: "remote-access-event",
+            event: "state-changed",
+            payload: {},
+          },
+        })
+      },
+    })
+    return tunnel
+  }
 
   const loadSettings = async () => {
     await mkdir(directory, { recursive: true })
@@ -736,6 +783,9 @@ export function createRemoteAccessService(dataDir, ports) {
         },
       })
       instance = created
+      void ensureTunnel()
+        .then((t) => t.sync())
+        .catch(() => {})
       return created
     })().finally(() => {
       starting = undefined
@@ -753,6 +803,7 @@ export function createRemoteAccessService(dataDir, ports) {
       await scopeOwner.run("dispose")
       scopeOwner = undefined
     }
+    await tunnel?.sync().catch(() => {})
   }
 
   const ensureActive = async () => {
@@ -804,7 +855,9 @@ export function createRemoteAccessService(dataDir, ports) {
             : current.origin,
         revision: current.revision + 1,
       }
-      if (next.enabled) remoteOrigin(next.origin)
+      if (next.enabled || next.origin) {
+        next.origin = remoteOrigin(next.origin)
+      }
       await storage.storage.updateJson(
         settingsFile,
         current,
@@ -817,7 +870,14 @@ export function createRemoteAccessService(dataDir, ports) {
       return this.status()
     },
     connection: (signal) => run("connection", {}, signal),
-    reset: (signal) => run("reset", {}, signal),
+    async reset(signal) {
+      tunnel?.disconnect("identity reset")
+      try {
+        return await run("reset", {}, signal)
+      } finally {
+        await tunnel?.sync()
+      }
+    },
     clients: (signal) => run("clients", {}, signal),
     trust: (id, signal) => run("trust", { id }, signal),
     forget: (id, signal) => run("forget", { id }, signal),
@@ -829,6 +889,12 @@ export function createRemoteAccessService(dataDir, ports) {
     uploadFinish: (input, signal) => run("uploadFinish", input, signal),
     uploadStatus: (input, signal) => run("uploadStatus", input, signal),
     uploadDiscard: (input, signal) => run("uploadDiscard", input, signal),
+    tunnelStatus: async () => (await ensureTunnel()).status(),
+    tunnelConfigureMcp: async (input) =>
+      (await ensureTunnel()).configureMcp(input),
+    tunnelSaveMount: async (input) => (await ensureTunnel()).saveMount(input),
+    tunnelRemoveMount: async (input) =>
+      (await ensureTunnel()).removeMount(input),
   }
   const admitted = new Set()
   const guarded = /** @type {typeof api} */ (
@@ -870,6 +936,7 @@ export function createRemoteAccessService(dataDir, ports) {
     async close() {
       closed = true
       await Promise.allSettled(admitted)
+      tunnel?.close()
       await stopInstance()
     },
   }

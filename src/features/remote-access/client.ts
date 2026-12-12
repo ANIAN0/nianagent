@@ -19,6 +19,10 @@ import {
   type RemoteCall,
 } from "@/lib/rpc/remote-transport"
 import {
+  remoteDeviceKey,
+  type RemoteConnectionMeta,
+} from "@/lib/rpc/remote-ports"
+import {
   bindRemoteStorage,
   profileSessionStorage,
 } from "@/lib/rpc/profile-storage"
@@ -44,20 +48,43 @@ export function readConnection(value: string): ConnectionInfo {
     gateway: remoteOrigin(fields.get("gateway") || url.origin),
   }
 }
-export async function connectRemote(
-  info: ConnectionInfo,
-  status: (ready: boolean, issue: string) => void
-) {
-  ;(window as Window & { Buffer?: typeof Buffer }).Buffer = Buffer
-  const storageKey = `moon.remote.client.${info.server}`
-  const saved = sessionStorage.getItem(storageKey)
+function loadOrCreateClientKeys(info: ConnectionInfo) {
+  const storageKey = remoteDeviceKey(info)
+  const legacy = `moon.remote.client.${info.server}`
+  let saved: string
+  try {
+    saved =
+      localStorage.getItem(storageKey) ||
+      sessionStorage.getItem(storageKey) ||
+      localStorage.getItem(legacy) ||
+      sessionStorage.getItem(legacy) ||
+      ""
+  } catch {
+    saved = ""
+  }
   const keys = saved
     ? noiseKeyPairFromSecret(Uint8Array.from(Buffer.from(saved, "base64")))
     : generateNoiseKeyPair()
-  sessionStorage.setItem(
-    storageKey,
-    Buffer.from(keys.secretKey).toString("base64")
-  )
+  try {
+    localStorage.setItem(
+      storageKey,
+      Buffer.from(keys.secretKey).toString("base64")
+    )
+    sessionStorage.removeItem(storageKey)
+    localStorage.removeItem(legacy)
+    sessionStorage.removeItem(legacy)
+  } catch {
+    /* Fall back to in-memory keys when storage is unavailable. */
+  }
+  return keys
+}
+
+export async function connectRemote(
+  info: ConnectionInfo,
+  status: (ready: boolean, issue: string, meta?: RemoteConnectionMeta) => void
+) {
+  ;(window as Window & { Buffer?: typeof Buffer }).Buffer = Buffer
+  const keys = loadOrCreateClientKeys(info)
   let socket: WebSocket | undefined,
     channel: ReturnType<typeof finish> | undefined,
     timer: ReturnType<typeof setInterval> | undefined
@@ -71,7 +98,9 @@ export async function connectRemote(
     queuedBytes = 0,
     queuedMessages = 0,
     fatalIssue = "",
-    connectionIssue = ""
+    connectionIssue = "",
+    pluginEvents = false,
+    clientDeviceId = ""
   const pending = new Map<
     string,
     {
@@ -194,7 +223,11 @@ export async function connectRemote(
       false,
       connectionIssue
         ? `${connectionIssue} 正在重新连接…`
-        : "正在与本机Moon建立加密连接…"
+        : "正在与本机Moon建立加密连接…",
+      {
+        phase: connectionIssue ? "reconnecting" : "connecting",
+        deviceId: clientDeviceId || undefined,
+      }
     )
     const current = new WebSocket(relayUrl(info.gateway, "client", info.server))
     socket = current
@@ -215,7 +248,7 @@ export async function connectRemote(
     timeout = setTimeout(() => {
       if (closed || socket !== current || ready) return
       connectionIssue = "连接本机Moon等待超时，请检查主机和远程插件。"
-      status(false, connectionIssue)
+      status(false, connectionIssue, { phase: "reconnecting" })
       current.close()
     }, 15000)
     current.onopen = () => {
@@ -250,19 +283,36 @@ export async function connectRemote(
               closed = true
               clearRemoteTransport(call)
               rejectPending()
-              status(false, "主机数据集已变化，正在重新打开工作台。")
+              status(false, "主机数据集已变化，正在重新打开工作台。", {
+                phase: "disconnected",
+              })
               current.close()
               window.location.reload()
               return
             }
             clearTimeout(timeout)
-            ready = true
             connectionIssue = ""
             attempt = 0
-            setRemoteTransport(call)
-            if (packet.pluginEvents === true)
-              send({ type: "plugins-subscribe" })
-            status(true, "已连接本机Moon")
+            pluginEvents = packet.pluginEvents === true
+            if (typeof packet.clientId === "string")
+              clientDeviceId = packet.clientId
+            const isTrusted = packet.trusted !== false
+            if (isTrusted) {
+              ready = true
+              setRemoteTransport(call)
+              if (pluginEvents) send({ type: "plugins-subscribe" })
+              status(true, "已连接本机Moon", {
+                phase: "ready",
+                deviceId: clientDeviceId || undefined,
+              })
+            } else {
+              ready = false
+              clearRemoteTransport(call)
+              status(false, "等待本机 Moon 确认信任此设备。", {
+                phase: "pending-trust",
+                deviceId: clientDeviceId || undefined,
+              })
+            }
             timer = setInterval(() => {
               if (closed || socket !== current) return
               try {
@@ -274,6 +324,17 @@ export async function connectRemote(
                 current.close()
               }
             }, 10000)
+          } else if (packet.type === "trusted") {
+            if (!ready) {
+              ready = true
+              connectionIssue = ""
+              setRemoteTransport(call)
+              if (pluginEvents) send({ type: "plugins-subscribe" })
+              status(true, "已连接本机Moon", {
+                phase: "ready",
+                deviceId: clientDeviceId || undefined,
+              })
+            }
           } else if (packet.type === "plugins-changed" && ready)
             invalidateRemotePluginState()
           else if (packet.type === "ping") send({ type: "pong" })
@@ -306,7 +367,10 @@ export async function connectRemote(
     current.onerror = () => {
       if (closed || socket !== current) return
       connectionIssue = "无法连接本机Moon；检查主机和远程插件。"
-      status(false, connectionIssue)
+      status(false, connectionIssue, {
+        phase: "reconnecting",
+        deviceId: clientDeviceId || undefined,
+      })
     }
     current.onclose = () => {
       if (socket !== current) return
@@ -317,7 +381,10 @@ export async function connectRemote(
       clearRemoteTransport(call)
       rejectPending()
       connectionIssue ||= "连接已中断；主机已接受的任务继续，重连后读取原状态。"
-      status(false, fatalIssue || connectionIssue)
+      status(false, fatalIssue || connectionIssue, {
+        phase: fatalIssue ? "disconnected" : "reconnecting",
+        deviceId: clientDeviceId || undefined,
+      })
       if (!closed)
         retry = setTimeout(
           open,

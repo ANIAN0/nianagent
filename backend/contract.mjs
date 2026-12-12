@@ -518,6 +518,10 @@ export const transportRecoveryByOperation = {
   remoteAccessUploadFinish: "check",
   remoteAccessUploadStatus: "reload",
   remoteAccessUploadDiscard: "check",
+  remoteAccessTunnelStatus: "reload",
+  remoteAccessTunnelConfigureMcp: "check",
+  remoteAccessTunnelSaveMount: "check",
+  remoteAccessTunnelRemoveMount: "check",
 }
 for (const [name, definition] of Object.entries(operations)) {
   if (!Object.hasOwn(transportRecoveryByOperation, name))

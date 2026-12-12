@@ -19,6 +19,39 @@ export function subscribeRemoteReady(listener: () => void) {
     readyListeners.delete(listener)
   }
 }
+export type RemoteHostStatus = {
+  gatewayHost: string
+  serverShort: string
+  connected: boolean
+  deviceId?: string
+}
+
+let remoteHostStatus: RemoteHostStatus | null = null
+const hostListeners = new Set<() => void>()
+let switchHandler: (() => void) | null = null
+
+export const getRemoteHostStatus = () => remoteHostStatus
+
+export function subscribeRemoteHost(listener: () => void) {
+  hostListeners.add(listener)
+  return () => {
+    hostListeners.delete(listener)
+  }
+}
+
+export function setRemoteHostStatus(status: RemoteHostStatus | null) {
+  remoteHostStatus = status
+  hostListeners.forEach((listener) => listener())
+}
+
+export function registerRemoteSwitchHandler(handler: (() => void) | null) {
+  switchHandler = handler
+}
+
+export function requestRemoteSwitch() {
+  switchHandler?.()
+}
+
 export const isRemoteWeb = () => import.meta.env.BASE_URL === "/moon/"
 export function setRemoteTransport(value: RemoteCall | null) {
   transport = value

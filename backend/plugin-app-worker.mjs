@@ -204,6 +204,14 @@ async function activate(options) {
                             typeof translated === "string"
                               ? translated
                               : String(translated?.translated ?? ""),
+                          channel:
+                            translated && typeof translated === "object"
+                              ? String(translated.channel ?? "")
+                              : "",
+                          langLabel:
+                            translated && typeof translated === "object"
+                              ? String(translated.langLabel ?? "")
+                              : "",
                         }),
                       (error) =>
                         grants.desktop.replyTranslation?.(request.id, {

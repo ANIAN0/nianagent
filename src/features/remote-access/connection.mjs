@@ -41,7 +41,18 @@ export function relayUrl(origin, role, serverId, connectionId) {
   return result.href
 }
 export function remoteOrigin(value) {
-  const result = new URL(value)
+  const trimmed = typeof value === "string" ? value.trim() : ""
+  if (!trimmed)
+    throw new Error("请先填写网页入口地址（evework origin），再启用远程访问。")
+  let result
+  try {
+    result = new URL(trimmed)
+  } catch (error) {
+    throw new Error(
+      "网页入口地址格式无效，请填写完整的HTTPS地址（或本地回环HTTP地址）。",
+      { cause: error }
+    )
+  }
   if (
     result.username ||
     result.password ||

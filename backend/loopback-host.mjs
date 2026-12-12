@@ -931,10 +931,7 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
     async openPage(path) {
       if (!(await ensureRunning()))
         throw new Error(issue || "共享工作台未就绪，请检查服务状态。")
-      // Next normalizes loopback names in redirects. Start with the same
-      // origin so the browser sends the session cookie on the redirected GET.
       const url = new URL(await verifiedSessionUrl(path))
-      url.hostname = "localhost"
       return { url: url.href }
     },
     /** @param {{ port?: number, revision?: number }} input */

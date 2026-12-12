@@ -1133,11 +1133,31 @@ export class ConversationService {
               .map((block) => block.text)
               .join("\n")
           : ""
-    const cleaned = raw
-      .replace(/```[\s\S]*?```/g, "[代码]")
-      .replace(/`([^`]+)`/g, "$1")
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-      .replace(/[#>*_~]+/g, " ")
+    const withoutTags = raw
+      .replace(
+        /<(thought|thinking|details|summary)\b[^>]*>[\s\S]*?<\/\1>/gi,
+        " "
+      )
+      .replace(/<\/?[a-z_][a-z0-9_-]*(?:\s+[^>]*)?>/gi, " ")
+    const cleaned = withoutTags
+      .replace(/```[\s\S]*?```/g, " ")
+      .split(/\r?\n/)
+      .map((line) =>
+        line
+          .replace(
+            /^\s{0,3}(?:#{1,6}\s+|>\s*(?:\[![A-Z]+\]\s*)?|[-*+]\s+|\d+\.\s+)/,
+            ""
+          )
+          .replace(/^\s*[-*_]{3,}\s*$/, "")
+          .replace(/!\[[^\]]*\]\([^)]+\)/g, "")
+          .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+          .replace(/`([^`]+)`/g, "$1")
+          .replace(/(\*\*|__|\*|_|~~)/g, "")
+          .replace(/\s+/g, " ")
+          .trim()
+      )
+      .filter(Boolean)
+      .join(" ")
       .replace(/\s+/g, " ")
       .trim()
     const lastAssistantPreview =

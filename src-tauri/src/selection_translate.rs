@@ -24,6 +24,7 @@ use windows_sys::Win32::{
         DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
         LibraryLoader::GetModuleHandleW,
         Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+        Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
         Threading::GetCurrentThreadId,
     },
     UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
@@ -35,12 +36,19 @@ const SCREENSHOT_TRIGGER: u32 = WM_APP + 72;
 const COPY_DONE_TIMER: usize = 1;
 const CF_UNICODETEXT_ID: u32 = 13;
 
+#[derive(Clone, Debug)]
+pub struct TranslationAnswer {
+    pub text: String,
+    pub channel: String,
+    pub lang_label: String,
+}
+
 #[derive(Default)]
 pub struct Listener {
     worker: Option<(
         u32,
         thread::JoinHandle<()>,
-        mpsc::Sender<(u64, Result<String, String>)>,
+        mpsc::Sender<(u64, Result<TranslationAnswer, String>)>,
     )>,
 }
 impl Listener {
@@ -56,7 +64,7 @@ impl Listener {
         }
     }
 
-    pub fn deliver_result(&self, id: u64, result: Result<String, String>) {
+    pub fn deliver_result(&self, id: u64, result: Result<TranslationAnswer, String>) {
         if let Some((thread_id, _, results)) = self.worker.as_ref()
             && results.send((id, result)).is_ok()
         {
@@ -68,7 +76,7 @@ impl Listener {
         if enabled && self.worker.is_none() {
             let app = app.ok_or_else(|| "桌面宿主未就绪。".to_string())?;
             let (tx, rx) = mpsc::sync_channel(1);
-            let (results, updates) = mpsc::channel::<(u64, Result<String, String>)>();
+            let (results, updates) = mpsc::channel::<(u64, Result<TranslationAnswer, String>)>();
             let worker_results = results.clone();
             let worker = thread::Builder::new()
                 .name("moon-selection".into())
@@ -94,6 +102,7 @@ impl Drop for Listener {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HoverTarget {
     None,
+    Pin,
     Copy,
     Close,
 }
@@ -105,40 +114,103 @@ enum BodyTone {
     Error,
 }
 
+struct ThemeColors {
+    bg: u32,
+    header_bg: u32,
+    header_div: u32,
+    source_div: u32,
+    border: u32,
+    text_primary: u32,
+    text_muted: u32,
+    text_error: u32,
+    text_success: u32,
+    btn_hover: u32,
+    pin_active_bg: u32,
+    pin_active_fg: u32,
+    copy_done_bg: u32,
+    close_hover_bg: u32,
+}
+
+fn is_system_dark_mode() -> bool {
+    let subkey = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    let value = wide("AppsUseLightTheme");
+    let mut data: u32 = 1;
+    let mut size: u32 = size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            null_mut(),
+            (&mut data as *mut u32).cast::<c_void>(),
+            &mut size,
+        )
+    };
+    status == 0 && data == 0
+}
+
+fn theme_colors(dark: bool) -> ThemeColors {
+    if dark {
+        ThemeColors {
+            bg: rgb(24, 24, 27),
+            header_bg: rgb(32, 32, 36),
+            header_div: rgb(46, 46, 52),
+            source_div: rgb(42, 42, 48),
+            border: rgb(63, 63, 70),
+            text_primary: rgb(244, 244, 245),
+            text_muted: rgb(161, 161, 170),
+            text_error: rgb(248, 113, 113),
+            text_success: rgb(74, 222, 128),
+            btn_hover: rgb(52, 52, 58),
+            pin_active_bg: rgb(30, 58, 138),
+            pin_active_fg: rgb(147, 197, 253),
+            copy_done_bg: rgb(20, 83, 45),
+            close_hover_bg: rgb(127, 29, 29),
+        }
+    } else {
+        ThemeColors {
+            bg: rgb(255, 255, 255),
+            header_bg: rgb(248, 250, 252),
+            header_div: rgb(238, 241, 246),
+            source_div: rgb(241, 245, 249),
+            border: rgb(226, 232, 240),
+            text_primary: rgb(17, 24, 39),
+            text_muted: rgb(100, 116, 139),
+            text_error: rgb(220, 38, 38),
+            text_success: rgb(22, 163, 74),
+            btn_hover: rgb(232, 237, 245),
+            pin_active_bg: rgb(219, 234, 254),
+            pin_active_fg: rgb(37, 99, 235),
+            copy_done_bg: rgb(220, 252, 231),
+            close_hover_bg: rgb(254, 226, 226),
+        }
+    }
+}
+
 struct PopupState {
     edit: HWND,
     bg_brush: HBRUSH,
+    dark: bool,
     title_font: HFONT,
     source_font: HFONT,
     body_font: HFONT,
     lang_label: String,
+    channel_label: String,
     source_text: String,
     body_text: String,
     body_tone: BodyTone,
+    pinned: bool,
     can_copy: bool,
     copied: bool,
     hover: HoverTarget,
     tracking: bool,
+    custom_width: Option<i32>,
 }
 
 impl PopupState {
     fn header_height(hwnd: HWND) -> i32 {
         dpi_scale(hwnd, 38)
-    }
-
-    fn copy_rect(&self, hwnd: HWND, width: i32) -> RECT {
-        let pad = dpi_scale(hwnd, 10);
-        let size = dpi_scale(hwnd, 26);
-        let top = (Self::header_height(hwnd) - size) / 2;
-        let close_left = width - pad - size;
-        let gap = dpi_scale(hwnd, 4);
-        let left = close_left - gap - size;
-        RECT {
-            left,
-            top,
-            right: left + size,
-            bottom: top + size,
-        }
     }
 
     fn close_rect(&self, hwnd: HWND, width: i32) -> RECT {
@@ -151,6 +223,36 @@ impl PopupState {
             top,
             right: left + size,
             bottom: top + size,
+        }
+    }
+
+    fn copy_rect(&self, hwnd: HWND, width: i32) -> RECT {
+        let close = self.close_rect(hwnd, width);
+        let size = close.right - close.left;
+        let gap = dpi_scale(hwnd, 4);
+        let left = close.left - gap - size;
+        RECT {
+            left,
+            top: close.top,
+            right: left + size,
+            bottom: close.bottom,
+        }
+    }
+
+    fn pin_rect(&self, hwnd: HWND, width: i32) -> RECT {
+        let anchor = if self.can_copy {
+            self.copy_rect(hwnd, width)
+        } else {
+            self.close_rect(hwnd, width)
+        };
+        let size = anchor.right - anchor.left;
+        let gap = dpi_scale(hwnd, 4);
+        let left = anchor.left - gap - size;
+        RECT {
+            left,
+            top: anchor.top,
+            right: left + size,
+            bottom: anchor.bottom,
         }
     }
 
@@ -251,7 +353,22 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
         }
         WM_ACTIVATE => {
             if (w & 0xffff) as u32 == WA_INACTIVE {
-                unsafe { ShowWindow(hwnd, SW_HIDE) };
+                let pinned = state_ref(hwnd)
+                    .map(|m| m.lock().unwrap().pinned)
+                    .unwrap_or(false);
+                if !pinned {
+                    unsafe { ShowWindow(hwnd, SW_HIDE) };
+                }
+            }
+            0
+        }
+        WM_GETMINMAXINFO => {
+            unsafe {
+                let mmi = &mut *(l as *mut MINMAXINFO);
+                mmi.ptMinTrackSize.x = dpi_scale(hwnd, 320);
+                mmi.ptMinTrackSize.y = dpi_scale(hwnd, 110);
+                mmi.ptMaxTrackSize.x = dpi_scale(hwnd, 820);
+                mmi.ptMaxTrackSize.y = dpi_scale(hwnd, 640);
             }
             0
         }
@@ -266,16 +383,71 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
             unsafe { ScreenToClient(hwnd, &mut pt) };
             let mut client = RECT::default();
             unsafe { GetClientRect(hwnd, &mut client) };
+            let grip = dpi_scale(hwnd, 6);
+            let on_left = pt.x >= 0 && pt.x < grip;
+            let on_right = pt.x >= client.right - grip && pt.x <= client.right;
+            let on_top = pt.y >= 0 && pt.y < grip;
+            let on_bottom = pt.y >= client.bottom - grip && pt.y <= client.bottom;
+            match (on_left, on_top, on_right, on_bottom) {
+                (true, true, _, _) => return HTTOPLEFT as isize,
+                (_, true, true, _) => return HTTOPRIGHT as isize,
+                (true, _, _, true) => return HTBOTTOMLEFT as isize,
+                (_, _, true, true) => return HTBOTTOMRIGHT as isize,
+                (true, _, _, _) => return HTLEFT as isize,
+                (_, _, true, _) => return HTRIGHT as isize,
+                (_, true, _, _) => return HTTOP as isize,
+                (_, _, _, true) => return HTBOTTOM as isize,
+                _ => {}
+            }
             let state = mutex.lock().unwrap();
             let header_h = PopupState::header_height(hwnd);
             if pt.y >= 0
                 && pt.y < header_h
-                && !pt_in_rect(&state.copy_rect(hwnd, client.right), pt.x, pt.y)
+                && !pt_in_rect(&state.pin_rect(hwnd, client.right), pt.x, pt.y)
+                && !(state.can_copy && pt_in_rect(&state.copy_rect(hwnd, client.right), pt.x, pt.y))
                 && !pt_in_rect(&state.close_rect(hwnd, client.right), pt.x, pt.y)
             {
                 return HTCAPTION as isize;
             }
             unsafe { DefWindowProcW(hwnd, msg, w, l) }
+        }
+        WM_SIZE => {
+            if let Some(mutex) = state_ref(hwnd) {
+                let mut client = RECT::default();
+                unsafe { GetClientRect(hwnd, &mut client) };
+                let w_px = client.right - client.left;
+                let h_px = client.bottom - client.top;
+                if w_px > 0 && h_px > 0 {
+                    let pad_x = dpi_scale(hwnd, 16);
+                    let pad_bottom = dpi_scale(hwnd, 14);
+                    let header_h = PopupState::header_height(hwnd);
+                    let (edit, src_bottom) = {
+                        let mut state = mutex.lock().unwrap();
+                        if w == 0 {
+                            state.custom_width = Some(w_px);
+                        }
+                        let src_bottom = if state.source_text.is_empty() {
+                            header_h + dpi_scale(hwnd, 10)
+                        } else {
+                            state.source_rect(hwnd, w_px).bottom + dpi_scale(hwnd, 17)
+                        };
+                        (state.edit, src_bottom)
+                    };
+                    let avail_h = (h_px - src_bottom - pad_bottom).max(dpi_scale(hwnd, 24));
+                    unsafe {
+                        MoveWindow(
+                            edit,
+                            pad_x,
+                            src_bottom,
+                            (w_px - pad_x * 2).max(1),
+                            avail_h,
+                            1,
+                        );
+                        InvalidateRect(hwnd, null(), 0);
+                    }
+                }
+            }
+            0
         }
         WM_MOUSEMOVE => {
             if let Some(mutex) = state_ref(hwnd) {
@@ -294,14 +466,15 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
                     unsafe { TrackMouseEvent(&mut tme) };
                     state.tracking = true;
                 }
-                let next =
-                    if state.can_copy && pt_in_rect(&state.copy_rect(hwnd, client.right), x, y) {
-                        HoverTarget::Copy
-                    } else if pt_in_rect(&state.close_rect(hwnd, client.right), x, y) {
-                        HoverTarget::Close
-                    } else {
-                        HoverTarget::None
-                    };
+                let next = if pt_in_rect(&state.pin_rect(hwnd, client.right), x, y) {
+                    HoverTarget::Pin
+                } else if state.can_copy && pt_in_rect(&state.copy_rect(hwnd, client.right), x, y) {
+                    HoverTarget::Copy
+                } else if pt_in_rect(&state.close_rect(hwnd, client.right), x, y) {
+                    HoverTarget::Close
+                } else {
+                    HoverTarget::None
+                };
                 if state.hover != next {
                     state.hover = next;
                     unsafe { InvalidateRect(hwnd, null(), 0) };
@@ -326,18 +499,26 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
                 let y = ((l >> 16) as i16) as i32;
                 let mut client = RECT::default();
                 unsafe { GetClientRect(hwnd, &mut client) };
-                let (copy_text, hit_close) = {
+                let (toggle_pin, copy_text, hit_close) = {
                     let state = mutex.lock().unwrap();
-                    if state.can_copy && pt_in_rect(&state.copy_rect(hwnd, client.right), x, y) {
-                        (Some(state.body_text.clone()), false)
+                    if pt_in_rect(&state.pin_rect(hwnd, client.right), x, y) {
+                        (true, None, false)
+                    } else if state.can_copy
+                        && pt_in_rect(&state.copy_rect(hwnd, client.right), x, y)
+                    {
+                        (false, Some(state.body_text.clone()), false)
                     } else if pt_in_rect(&state.close_rect(hwnd, client.right), x, y) {
-                        (None, true)
+                        (false, None, true)
                     } else {
-                        (None, false)
+                        (false, None, false)
                     }
                 };
                 if hit_close {
                     unsafe { ShowWindow(hwnd, SW_HIDE) };
+                } else if toggle_pin {
+                    let mut state = mutex.lock().unwrap();
+                    state.pinned = !state.pinned;
+                    unsafe { InvalidateRect(hwnd, null(), 0) };
                 } else if let Some(text) = copy_text
                     && copy_text_to_clipboard(hwnd, &text)
                 {
@@ -365,12 +546,13 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
             if let Some(mutex) = state_ref(hwnd) {
                 let hdc = w as HDC;
                 let state = mutex.lock().unwrap();
+                let colors = theme_colors(state.dark);
                 unsafe {
-                    SetBkColor(hdc, rgb(255, 255, 255));
+                    SetBkColor(hdc, colors.bg);
                     let color = match state.body_tone {
-                        BodyTone::Normal => rgb(17, 24, 39),
-                        BodyTone::Muted => rgb(100, 116, 139),
-                        BodyTone::Error => rgb(220, 38, 38),
+                        BodyTone::Normal => colors.text_primary,
+                        BodyTone::Muted => colors.text_muted,
+                        BodyTone::Error => colors.text_error,
                     };
                     SetTextColor(hdc, color);
                     return state.bg_brush as isize;
@@ -390,6 +572,7 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
                 let w_px = client.right - client.left;
                 let h_px = client.bottom - client.top;
                 let state = mutex.lock().unwrap();
+                let colors = theme_colors(state.dark);
 
                 let mem_dc = CreateCompatibleDC(hdc);
                 let bmp = CreateCompatibleBitmap(hdc, w_px.max(1), h_px.max(1));
@@ -406,38 +589,41 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
                     right: w_px,
                     bottom: header_h,
                 };
-                let header_brush = CreateSolidBrush(rgb(248, 250, 252));
+                let header_brush = CreateSolidBrush(colors.header_bg);
                 FillRect(mem_dc, &header_rect, header_brush);
                 DeleteObject(header_brush);
 
                 // Header bottom divider
-                let div_pen = CreatePen(PS_SOLID as i32, 1, rgb(238, 241, 246));
+                let div_pen = CreatePen(PS_SOLID as i32, 1, colors.header_div);
                 let old_pen = SelectObject(mem_dc, div_pen);
                 MoveToEx(mem_dc, 0, header_h - 1, null_mut());
                 LineTo(mem_dc, w_px, header_h - 1);
 
-                // Language direction title
+                // Language direction + channel title
                 SetBkMode(mem_dc, TRANSPARENT as i32);
                 let old_font = SelectObject(mem_dc, state.title_font as _);
-                SetTextColor(mem_dc, rgb(100, 116, 139));
+                SetTextColor(mem_dc, colors.text_muted);
                 let pad_x = dpi_scale(hwnd, 16);
+                let pin_r = state.pin_rect(hwnd, w_px);
                 let copy_r = state.copy_rect(hwnd, w_px);
                 let close_r = state.close_rect(hwnd, w_px);
                 let mut title_r = RECT {
                     left: pad_x,
                     top: 0,
-                    right: copy_r.left - dpi_scale(hwnd, 8),
+                    right: pin_r.left - dpi_scale(hwnd, 8),
                     bottom: header_h,
                 };
-                let title_text = if state.copied {
-                    "已复制译文"
+                let header_title = if state.copied {
+                    "已复制译文".to_string()
+                } else if state.channel_label.is_empty() {
+                    state.lang_label.clone()
                 } else {
-                    &state.lang_label
+                    format!("{} · {}", state.lang_label, state.channel_label)
                 };
                 if state.copied {
-                    SetTextColor(mem_dc, rgb(22, 163, 74));
+                    SetTextColor(mem_dc, colors.text_success);
                 }
-                let wtitle = wide(title_text);
+                let wtitle = wide(&header_title);
                 DrawTextW(
                     mem_dc,
                     wtitle.as_ptr(),
@@ -446,13 +632,65 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
                 );
 
+                // Pin button
+                if state.pinned || state.hover == HoverTarget::Pin {
+                    let fill = if state.pinned {
+                        colors.pin_active_bg
+                    } else {
+                        colors.btn_hover
+                    };
+                    let hb = CreateSolidBrush(fill);
+                    let hp = CreatePen(PS_SOLID as i32, 1, fill);
+                    let ob = SelectObject(mem_dc, hb);
+                    let op = SelectObject(mem_dc, hp);
+                    let rad = dpi_scale(hwnd, 6);
+                    RoundRect(
+                        mem_dc,
+                        pin_r.left,
+                        pin_r.top,
+                        pin_r.right,
+                        pin_r.bottom,
+                        rad,
+                        rad,
+                    );
+                    SelectObject(mem_dc, ob);
+                    SelectObject(mem_dc, op);
+                    DeleteObject(hb);
+                    DeleteObject(hp);
+                }
+                let pin_color = if state.pinned {
+                    colors.pin_active_fg
+                } else if state.hover == HoverTarget::Pin {
+                    colors.text_primary
+                } else {
+                    colors.text_muted
+                };
+                let pp = CreatePen(PS_SOLID as i32, dpi_scale(hwnd, 2).max(1), pin_color);
+                SelectObject(mem_dc, pp);
+                let px = (pin_r.left + pin_r.right) / 2;
+                let py = (pin_r.top + pin_r.bottom) / 2;
+                let d_head = dpi_scale(hwnd, 4);
+                let d_mid = dpi_scale(hwnd, 1);
+                let d_tip = dpi_scale(hwnd, 6);
+                MoveToEx(mem_dc, px - d_head, py - d_head, null_mut());
+                LineTo(mem_dc, px + d_head, py - d_head);
+                MoveToEx(mem_dc, px - d_head + 1, py - d_head, null_mut());
+                LineTo(mem_dc, px - d_head + 1, py + d_mid);
+                MoveToEx(mem_dc, px + d_head - 1, py - d_head, null_mut());
+                LineTo(mem_dc, px + d_head - 1, py + d_mid);
+                MoveToEx(mem_dc, px - d_head - 1, py + d_mid, null_mut());
+                LineTo(mem_dc, px + d_head + 1, py + d_mid);
+                MoveToEx(mem_dc, px, py + d_mid, null_mut());
+                LineTo(mem_dc, px, py + d_tip);
+                DeleteObject(pp);
+
                 // Copy button
                 if state.can_copy {
                     if state.hover == HoverTarget::Copy || state.copied {
                         let fill = if state.copied {
-                            rgb(220, 252, 231)
+                            colors.copy_done_bg
                         } else {
-                            rgb(232, 237, 245)
+                            colors.btn_hover
                         };
                         let hb = CreateSolidBrush(fill);
                         let hp = CreatePen(PS_SOLID as i32, 1, fill);
@@ -474,11 +712,11 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
                         DeleteObject(hp);
                     }
                     let icon_color = if state.copied {
-                        rgb(22, 163, 74)
+                        colors.text_success
                     } else if state.hover == HoverTarget::Copy {
-                        rgb(17, 24, 39)
+                        colors.text_primary
                     } else {
-                        rgb(100, 116, 139)
+                        colors.text_muted
                     };
                     let ip = CreatePen(PS_SOLID as i32, dpi_scale(hwnd, 2).max(1), icon_color);
                     SelectObject(mem_dc, ip);
@@ -513,8 +751,8 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
 
                 // Close button
                 if state.hover == HoverTarget::Close {
-                    let hb = CreateSolidBrush(rgb(254, 226, 226));
-                    let hp = CreatePen(PS_SOLID as i32, 1, rgb(254, 226, 226));
+                    let hb = CreateSolidBrush(colors.close_hover_bg);
+                    let hp = CreatePen(PS_SOLID as i32, 1, colors.close_hover_bg);
                     let ob = SelectObject(mem_dc, hb);
                     let op = SelectObject(mem_dc, hp);
                     let rad = dpi_scale(hwnd, 6);
@@ -533,9 +771,9 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
                     DeleteObject(hp);
                 }
                 let close_color = if state.hover == HoverTarget::Close {
-                    rgb(220, 38, 38)
+                    colors.text_error
                 } else {
-                    rgb(100, 116, 139)
+                    colors.text_muted
                 };
                 let cp = CreatePen(PS_SOLID as i32, dpi_scale(hwnd, 2).max(1), close_color);
                 SelectObject(mem_dc, cp);
@@ -552,7 +790,7 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
                 if !state.source_text.is_empty() {
                     let mut src_r = state.source_rect(hwnd, w_px);
                     SelectObject(mem_dc, state.source_font as _);
-                    SetTextColor(mem_dc, rgb(100, 116, 139));
+                    SetTextColor(mem_dc, colors.text_muted);
                     let wsrc = wide(&state.source_text);
                     DrawTextW(
                         mem_dc,
@@ -562,15 +800,15 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
                         DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX,
                     );
                     let div_y = src_r.bottom + dpi_scale(hwnd, 8);
-                    let sp = CreatePen(PS_SOLID as i32, 1, rgb(241, 245, 249));
+                    let sp = CreatePen(PS_SOLID as i32, 1, colors.source_div);
                     SelectObject(mem_dc, sp);
                     MoveToEx(mem_dc, pad_x, div_y, null_mut());
                     LineTo(mem_dc, w_px - pad_x, div_y);
                     DeleteObject(sp);
                 }
 
-                // Soft outer hairline border for Win10 compatibility
-                let border_pen = CreatePen(PS_SOLID as i32, 1, rgb(228, 231, 236));
+                // Soft outer hairline border
+                let border_pen = CreatePen(PS_SOLID as i32, 1, colors.border);
                 SelectObject(mem_dc, border_pen);
                 let hollow = GetStockObject(NULL_BRUSH as i32);
                 let ob = SelectObject(mem_dc, hollow);
@@ -609,13 +847,25 @@ fn dpi_scale(hwnd: HWND, value: i32) -> i32 {
 }
 
 fn detect_lang_pair(text: &str) -> &'static str {
+    let has_kana = text
+        .chars()
+        .any(|c| matches!(c, '\u{3040}'..='\u{309f}' | '\u{30a0}'..='\u{30ff}'));
+    if has_kana {
+        return "日语 → 简体中文";
+    }
+    let has_hangul = text
+        .chars()
+        .any(|c| matches!(c, '\u{ac00}'..='\u{d7af}' | '\u{1100}'..='\u{11ff}'));
+    if has_hangul {
+        return "韩语 → 简体中文";
+    }
     let chinese = text.chars().any(
         |c| matches!(c,'\u{3400}'..='\u{9fff}'|'\u{f900}'..='\u{faff}'|'\u{20000}'..='\u{323af}'),
     );
     if chinese {
         "中文 → English"
     } else {
-        "英文 → 简体中文"
+        "外文 → 简体中文"
     }
 }
 
@@ -658,6 +908,8 @@ impl Popup {
                 return Err("无法创建译文窗口。".into());
             }
 
+            let dark = is_system_dark_mode();
+            let colors = theme_colors(dark);
             let round = DWMWCP_ROUND as u32;
             let _ = DwmSetWindowAttribute(
                 window,
@@ -665,7 +917,14 @@ impl Popup {
                 (&round as *const u32).cast::<c_void>(),
                 size_of::<u32>() as u32,
             );
-            let border = rgb(226, 232, 240);
+            let dark_flag: u32 = if dark { 1 } else { 0 };
+            let _ = DwmSetWindowAttribute(
+                window,
+                20, // DWMWA_USE_IMMERSIVE_DARK_MODE
+                (&dark_flag as *const u32).cast::<c_void>(),
+                size_of::<u32>() as u32,
+            );
+            let border = colors.border;
             let _ = DwmSetWindowAttribute(
                 window,
                 DWMWA_BORDER_COLOR as u32,
@@ -718,21 +977,25 @@ impl Popup {
             let body_font = make_font(15, FW_NORMAL as i32);
             SendMessageW(edit, WM_SETFONT, body_font as usize, 1);
 
-            let bg_brush = CreateSolidBrush(rgb(255, 255, 255));
+            let bg_brush = CreateSolidBrush(colors.bg);
             let state = Box::into_raw(Box::new(Mutex::new(PopupState {
                 edit,
                 bg_brush,
+                dark,
                 title_font,
                 source_font,
                 body_font,
                 lang_label: "划词翻译".into(),
+                channel_label: String::new(),
                 source_text: String::new(),
                 body_text: String::new(),
                 body_tone: BodyTone::Normal,
+                pinned: false,
                 can_copy: false,
                 copied: false,
                 hover: HoverTarget::None,
                 tracking: false,
+                custom_width: None,
             })));
             SetWindowLongPtrW(window, GWLP_USERDATA, state as isize);
             Ok(Self { window, state })
@@ -750,11 +1013,16 @@ impl Popup {
             };
             GetMonitorInfoW(monitor, &mut info);
             let rect = info.rcWork;
-            let w = dpi_scale(self.window, 390).min((rect.right - rect.left).max(1));
+            let default_w = dpi_scale(self.window, 420);
+            let saved_w = (*self.state).lock().unwrap().custom_width;
+            let w = saved_w
+                .unwrap_or(default_w)
+                .clamp(dpi_scale(self.window, 320), dpi_scale(self.window, 820))
+                .min((rect.right - rect.left).max(1));
             let pad_x = dpi_scale(self.window, 16);
             let pad_bottom = dpi_scale(self.window, 14);
             let header_h = PopupState::header_height(self.window);
-            let max_h = dpi_scale(self.window, 360).min((rect.bottom - rect.top).max(1));
+            let max_h = dpi_scale(self.window, 520).min((rect.bottom - rect.top).max(1));
 
             let (edit, src_bottom, body_h) = {
                 let state = (*self.state).lock().unwrap();
@@ -858,7 +1126,24 @@ impl Popup {
     fn show_loading(&self, source: &str) {
         {
             let mut state = unsafe { (*self.state).lock().unwrap() };
+            let dark = is_system_dark_mode();
+            if dark != state.dark {
+                state.dark = dark;
+                let colors = theme_colors(dark);
+                unsafe {
+                    DeleteObject(state.bg_brush as _);
+                    state.bg_brush = CreateSolidBrush(colors.bg);
+                    let dark_flag: u32 = if dark { 1 } else { 0 };
+                    let _ = DwmSetWindowAttribute(
+                        self.window,
+                        20,
+                        (&dark_flag as *const u32).cast::<c_void>(),
+                        size_of::<u32>() as u32,
+                    );
+                }
+            }
             state.lang_label = detect_lang_pair(source).into();
+            state.channel_label.clear();
             state.source_text = source.trim().replace(['\r', '\n'], " ");
         }
         self.update_body("正在翻译…", BodyTone::Muted, true);
@@ -867,22 +1152,34 @@ impl Popup {
     fn show_error(&self, error: &str) {
         {
             let mut state = unsafe { (*self.state).lock().unwrap() };
-            state.lang_label = "划词翻译".into();
-            state.source_text.clear();
+            if state.source_text.is_empty() {
+                state.lang_label = "划词翻译".into();
+            }
+            state.channel_label.clear();
         }
         self.update_body(error, BodyTone::Error, true);
     }
 
-    fn set_result(&self, text: &str, is_error: bool) {
-        self.update_body(
-            text,
-            if is_error {
-                BodyTone::Error
-            } else {
-                BodyTone::Normal
-            },
-            false,
-        );
+    fn set_result(&self, answer: Result<TranslationAnswer, String>) {
+        match answer {
+            Ok(ans) => {
+                {
+                    let mut state = unsafe { (*self.state).lock().unwrap() };
+                    if !ans.lang_label.trim().is_empty() {
+                        state.lang_label = ans.lang_label;
+                    }
+                    state.channel_label = ans.channel;
+                }
+                self.update_body(&ans.text, BodyTone::Normal, false);
+            }
+            Err(err) => {
+                {
+                    let mut state = unsafe { (*self.state).lock().unwrap() };
+                    state.channel_label.clear();
+                }
+                self.update_body(&err, BodyTone::Error, false);
+            }
+        }
     }
 
     fn update_body(&self, text: &str, tone: BodyTone, activate: bool) {
@@ -924,8 +1221,8 @@ impl Drop for Popup {
 fn run(
     ready: mpsc::SyncSender<Result<u32, String>>,
     app: AppHandle,
-    results: mpsc::Sender<(u64, Result<String, String>)>,
-    updates: mpsc::Receiver<(u64, Result<String, String>)>,
+    results: mpsc::Sender<(u64, Result<TranslationAnswer, String>)>,
+    updates: mpsc::Receiver<(u64, Result<TranslationAnswer, String>)>,
 ) {
     if unsafe { OleInitialize(None) }.is_err() {
         let _ = ready.send(Err("无法初始化系统取词接口。".into()));
@@ -943,7 +1240,7 @@ fn run(
 fn dispatch_translation(
     app: &AppHandle,
     thread_id: u32,
-    results: &mpsc::Sender<(u64, Result<String, String>)>,
+    results: &mpsc::Sender<(u64, Result<TranslationAnswer, String>)>,
     id: u64,
     text: String,
 ) {
@@ -970,8 +1267,8 @@ fn dispatch_translation(
 fn event_loop(
     ready: &mpsc::SyncSender<Result<u32, String>>,
     app: AppHandle,
-    results: mpsc::Sender<(u64, Result<String, String>)>,
-    updates: mpsc::Receiver<(u64, Result<String, String>)>,
+    results: mpsc::Sender<(u64, Result<TranslationAnswer, String>)>,
+    updates: mpsc::Receiver<(u64, Result<TranslationAnswer, String>)>,
 ) -> Result<(), String> {
     let popup = Popup::new()?;
     let thread_id = unsafe { GetCurrentThreadId() };
@@ -1004,10 +1301,7 @@ fn event_loop(
                 RESULT => {
                     for (id, answer) in updates.try_iter() {
                         if id == current.load(Ordering::Acquire) {
-                            match answer {
-                                Ok(text) => popup.set_result(&text, false),
-                                Err(err) => popup.set_result(&err, true),
-                            }
+                            popup.set_result(answer);
                         }
                     }
                 }

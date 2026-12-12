@@ -1,0 +1,990 @@
+// @ts-check
+import { WebSocket } from "ws"
+import {
+  createHash,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto"
+import { Buffer } from "node:buffer"
+
+const SERVICE_NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/
+const MAX_CHUNK_BYTES = 64 * 1024
+const RECONNECT_DELAYS_MS = [1000, 2000, 5000, 10000, 30000]
+const TUNNEL_COOKIE_NAME = "moon_tunnel_key"
+const HOP_BY_HOP_HEADERS = new Set([
+  "host",
+  "origin",
+  "referer",
+  "accept-encoding",
+  "connection",
+  "keep-alive",
+  "transfer-encoding",
+  "upgrade",
+  "proxy-connection",
+  "content-length",
+  "x-tunnel-token",
+])
+
+/**
+ * Validates that a local tunnel target URL is strictly loopback HTTP.
+ * @param {string} rawUrl
+ * @returns {string}
+ */
+export function validateLoopbackTarget(rawUrl) {
+  const trimmed = typeof rawUrl === "string" ? rawUrl.trim() : ""
+  if (!trimmed) throw new Error("请填写本地服务地址。")
+  let parsed
+  try {
+    parsed = new URL(trimmed)
+  } catch (error) {
+    throw new Error("本地服务地址格式无效。", { cause: error })
+  }
+  if (
+    parsed.protocol !== "http:" ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash ||
+    !["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname)
+  ) {
+    throw new Error(
+      "本地挂载仅支持回环 HTTP 地址（如 http://127.0.0.1:3000）。"
+    )
+  }
+  const path =
+    parsed.pathname === "/" ? "" : parsed.pathname.replace(/\/+$/, "")
+  return `${parsed.origin}${path}`
+}
+
+/**
+ * @param {string} origin
+ * @param {string} serverId
+ * @returns {string}
+ */
+export function tunnelConnectUrl(origin, serverId) {
+  const url = new URL("/moon/tunnel/v1/connect", origin)
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
+  url.search = new URLSearchParams({ serverId }).toString()
+  return url.href
+}
+
+/**
+ * @param {string} origin
+ * @param {string} serverId
+ * @param {string} serviceName
+ * @returns {string}
+ */
+export function tunnelPublicUrl(origin, serverId, serviceName) {
+  if (!origin || !serverId) return ""
+  const base = `${origin.replace(/\/+$/, "")}/moon/t/${encodeURIComponent(serverId)}/${encodeURIComponent(serviceName)}`
+  return serviceName === "mcp" ? base : `${base}/`
+}
+
+/**
+ * @param {string} a
+ * @param {string} b
+ * @returns {boolean}
+ */
+function safeEqual(a, b) {
+  if (!a || !b) return false
+  const ba = Buffer.from(a)
+  const bb = Buffer.from(b)
+  return ba.length === bb.length && timingSafeEqual(ba, bb)
+}
+
+/**
+ * @param {string} hostToken
+ * @param {string} serviceName
+ * @param {string} accessToken
+ * @returns {string}
+ */
+export function signMountCookie(hostToken, serviceName, accessToken) {
+  return createHmac("sha256", hostToken)
+    .update(`${serviceName}:${accessToken}`)
+    .digest("base64url")
+}
+
+/**
+ * @param {Record<string, string[]>} headers
+ * @param {string} name
+ * @returns {string}
+ */
+function getHeader(headers, name) {
+  const target = name.toLowerCase()
+  for (const [k, vals] of Object.entries(headers || {})) {
+    if (k.toLowerCase() === target && Array.isArray(vals) && vals.length) {
+      return vals[0]
+    }
+  }
+  return ""
+}
+
+/**
+ * @param {string} cookieHeader
+ * @returns {Map<string, string>}
+ */
+function parseCookies(cookieHeader) {
+  const map = new Map()
+  if (!cookieHeader) return map
+  for (const part of cookieHeader.split(";")) {
+    const eq = part.indexOf("=")
+    if (eq <= 0) continue
+    const key = part.slice(0, eq).trim()
+    const val = part.slice(eq + 1).trim()
+    if (key) map.set(key, val)
+  }
+  return map
+}
+
+/**
+ * Strips our internal tunnel cookie before forwarding to the local service.
+ * @param {string} cookieHeader
+ * @returns {string}
+ */
+function stripTunnelCookie(cookieHeader) {
+  if (!cookieHeader) return ""
+  return cookieHeader
+    .split(";")
+    .map((p) => p.trim())
+    .filter((p) => p && !p.startsWith(`${TUNNEL_COOKIE_NAME}=`))
+    .join("; ")
+}
+
+/**
+ * @param {string} value
+ * @param {string} mountBasePath
+ * @param {boolean} secure
+ * @returns {string}
+ */
+function buildTunnelSetCookie(value, mountBasePath, secure) {
+  const path = mountBasePath || "/"
+  return `${TUNNEL_COOKIE_NAME}=${value}; Path=${path}; HttpOnly; SameSite=Lax; Max-Age=2592000${secure ? "; Secure" : ""}`
+}
+
+/**
+ * @param {string} raw
+ * @returns {string}
+ */
+function escapeHtml(raw) {
+  return String(raw || "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;")
+}
+
+/**
+ * Renders a self-contained share-key unlock page for browser visitors.
+ * @param {{ name: string, description?: string }} mount
+ * @param {string} errorMsg
+ * @returns {string}
+ */
+function renderUnlockPage(mount, errorMsg = "") {
+  const title = escapeHtml(mount.description || mount.name)
+  const slug = escapeHtml(mount.name)
+  const errBlock = errorMsg
+    ? `<p class="err" role="alert">${escapeHtml(errorMsg)}</p>`
+    : ""
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>访问验证 · ${title}</title>
+  <style>
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f5f5f7; color: #18181b;
+    }
+    @media (prefers-color-scheme: dark) {
+      body { background: #09090b; color: #fafafa; }
+      .card { background: #18181b !important; border-color: #27272a !important; }
+      input { background: #09090b !important; color: #fafafa !important; border-color: #3f3f46 !important; }
+      .sub { color: #a1a1aa !important; }
+    }
+    .card {
+      width: 100%; max-width: 380px; background: #fff; border: 1px solid #e4e4e7;
+      border-radius: 14px; padding: 24px; box-shadow: 0 8px 30px rgba(0,0,0,.06);
+    }
+    h1 { margin: 0 0 6px; font-size: 16px; font-weight: 600; }
+    .sub { margin: 0 0 18px; font-size: 13px; color: #71717a; line-height: 1.5; }
+    .badge {
+      display: inline-block; font-family: ui-monospace, SFMono-Regular, monospace;
+      font-size: 11px; padding: 2px 7px; border-radius: 6px;
+      background: rgba(113,113,122,.14); margin-bottom: 10px;
+    }
+    input {
+      width: 100%; height: 38px; padding: 0 12px; border-radius: 8px;
+      border: 1px solid #d4d4d8; font-size: 14px; outline: none;
+    }
+    input:focus { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37,99,235,.2); }
+    button {
+      margin-top: 12px; width: 100%; height: 38px; border: 0; border-radius: 8px;
+      background: #18181b; color: #fff; font-size: 14px; font-weight: 500; cursor: pointer;
+    }
+    @media (prefers-color-scheme: dark) {
+      button { background: #fafafa; color: #09090b; }
+    }
+    .err { margin: 10px 0 0; font-size: 12px; color: #dc2626; }
+  </style>
+</head>
+<body>
+  <form class="card" method="post">
+    <div class="badge">${slug}</div>
+    <h1>${title}</h1>
+    <p class="sub">此共享服务受访问密钥保护，请输入密钥后继续访问。</p>
+    <input name="_moon_tunnel_key" type="password" placeholder="请输入访问密钥" autofocus required autocomplete="current-password" />
+    ${errBlock}
+    <button type="submit">验证并进入</button>
+  </form>
+</body>
+</html>`
+}
+
+/**
+ * @param {string} targetBase
+ * @param {string} reqPath
+ * @param {boolean} isMcp
+ * @returns {string}
+ */
+function buildTargetUrl(targetBase, reqPath, isMcp) {
+  const path = typeof reqPath === "string" && reqPath ? reqPath : "/"
+  if (isMcp) {
+    if (path === "/") return targetBase
+    if (path.startsWith("?")) return `${targetBase}${path}`
+  }
+  const base = targetBase.replace(/\/+$/, "")
+  return `${base}${path.startsWith("/") ? path : `/${path}`}`
+}
+
+/**
+ * Rewrites a local Set-Cookie Path attribute so it stays scoped to mountBasePath.
+ * @param {string} cookie
+ * @param {string} mountBasePath
+ * @returns {string}
+ */
+function rewriteSetCookiePath(cookie, mountBasePath) {
+  if (!mountBasePath) return cookie
+  if (/;\s*path\s*=\s*\/([^;\s]*)/i.test(cookie)) {
+    return cookie.replace(/;\s*path\s*=\s*(\/[^;\s]*)/i, (_, p) => {
+      if (p === mountBasePath || p.startsWith(`${mountBasePath}/`)) {
+        return `; Path=${p}`
+      }
+      return `; Path=${mountBasePath}${p === "/" ? "" : p}`
+    })
+  }
+  return `${cookie}; Path=${mountBasePath}`
+}
+
+/**
+ * @param {{
+ *   storage: { readJson: Function, updateJson: Function },
+ *   secrets: { migrateGroupOnce?: Function, getGroup?: Function, setGroup: Function },
+ *   mcpGatewayStatus: () => Promise<{ url: string, running: boolean, enabled: boolean }>,
+ *   getContext: () => { enabled: boolean, origin: string, serverId: string },
+ *   onStatusChange?: () => void,
+ * }} deps
+ */
+export function createTunnelManager(deps) {
+  const file = "tunnels.json"
+  let config
+  let hostToken = ""
+  let tunnelId = ""
+  let loading
+  const digest = (value) =>
+    createHash("sha256").update(value).digest("hex").slice(0, 32)
+  function publicUrl(name) {
+    const { origin } = deps.getContext()
+    return online ? tunnelPublicUrl(origin, tunnelId, name) : ""
+  }
+  let cachedMcp = {
+    url: "http://127.0.0.1:19826/mcp",
+    running: false,
+    enabled: false,
+  }
+  let ws
+  let reconnectTimer
+  let reconnectAttempt = 0
+  let closed = false
+  let online = false
+  let issue = ""
+  /** @type {Map<string, { size:number, started:boolean, chunks: Buffer[], headers: Record<string, string[]>, method: string, path: string, service: string, abort: AbortController }>} */
+  const activeRequests = new Map()
+
+  function ensureLoaded() {
+    return (loading ??= load().catch((error) => {
+      loading = undefined
+      throw error
+    }))
+  }
+
+  async function load() {
+    if (!hostToken) {
+      const secretGroup = (await deps.secrets.getGroup?.("tunnel-host")) ?? null
+      if (secretGroup?.token && typeof secretGroup.token === "string") {
+        hostToken = secretGroup.token
+      } else {
+        hostToken = randomBytes(32).toString("base64url")
+        await deps.secrets.setGroup("tunnel-host", { token: hostToken })
+      }
+    }
+    if (!config) {
+      const saved = await deps.storage.readJson(
+        file,
+        { revision: 0, mcpEnabled: false, mounts: [] },
+        "本地服务隧道"
+      )
+      config = {
+        revision: Number.isSafeInteger(saved?.revision) ? saved.revision : 0,
+        mcpEnabled: saved?.mcpEnabled === true,
+        mounts: Array.isArray(saved?.mounts) ? saved.mounts : [],
+      }
+    }
+    return config
+  }
+
+  async function refreshMcpGateway() {
+    try {
+      const next = await deps.mcpGatewayStatus()
+      if (next && typeof next.url === "string" && next.url) {
+        cachedMcp = {
+          url: next.url,
+          running: next.running === true,
+          enabled: next.enabled === true,
+        }
+      }
+    } catch {
+      cachedMcp = { ...cachedMcp, enabled: false, running: false }
+    }
+    return cachedMcp
+  }
+
+  function enabledMounts() {
+    if (!config) return []
+    const list = []
+    if (config.mcpEnabled) {
+      list.push({
+        name: "mcp",
+        builtIn: true,
+        enabled: true,
+        targetUrl: cachedMcp.url,
+        accessToken: "",
+        description: "Moon 入站 MCP 服务（使用 MCP 网关独立凭据鉴权）",
+      })
+    }
+    for (const mount of config.mounts) {
+      if (mount.enabled) list.push({ ...mount, builtIn: false })
+    }
+    return list
+  }
+
+  function sendFrame(frame) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false
+    ws.send(JSON.stringify(frame))
+    return true
+  }
+
+  function sendRegistration() {
+    const services = enabledMounts().map((m) => m.name)
+    sendFrame({ type: "register", services })
+  }
+
+  /**
+   * @param {string} reqId
+   * @param {number} statusCode
+   * @param {Record<string, string[]>} headers
+   * @param {string} [bodyText]
+   */
+  function sendImmediate(reqId, statusCode, headers, bodyText = "") {
+    sendFrame({ type: "res_start", id: reqId, status: statusCode, headers })
+    if (bodyText) {
+      sendFrame({
+        type: "res_chunk",
+        id: reqId,
+        data: Buffer.from(bodyText, "utf8").toString("base64"),
+      })
+    }
+    sendFrame({ type: "res_end", id: reqId })
+  }
+
+  async function handleIncomingRequest(reqId) {
+    const entry = activeRequests.get(reqId)
+    if (!entry) return
+    if (entry.abort.signal.aborted) return
+
+    const mount = enabledMounts().find((m) => m.name === entry.service)
+    if (!mount) {
+      sendImmediate(
+        reqId,
+        404,
+        { "content-type": ["text/plain; charset=utf-8"] },
+        "未挂载该服务"
+      )
+      return
+    }
+    if (mount.builtIn) {
+      const gateway = await refreshMcpGateway()
+      if (entry.abort.signal.aborted) return
+      if (!gateway.running || !gateway.enabled)
+        return sendImmediate(reqId, 503, {}, "MCP 网关未运行")
+      mount.targetUrl = gateway.url
+    }
+
+    const isHttps = deps.getContext().origin.startsWith("https:")
+    const mountBasePath = `/moon/t/${tunnelId}/${mount.name}`
+    const parsedPath = new URL(entry.path || "/", "http://tunnel.local")
+    const accept = getHeader(entry.headers, "accept")
+    const wantsHtml = accept.includes("text/html")
+    const methodUpper = entry.method.toUpperCase()
+    const bodyBuf =
+      entry.chunks.length > 0 ? Buffer.concat(entry.chunks) : Buffer.alloc(0)
+
+    // Custom mount share-key authentication (Header / Cookie / Unlock Form).
+    let effectivePath = entry.path || "/"
+    const queryKey =
+      parsedPath.searchParams.get("key") || parsedPath.searchParams.get("token")
+    if (queryKey && (mount.builtIn || mount.accessToken)) {
+      parsedPath.searchParams.delete("key")
+      parsedPath.searchParams.delete("token")
+      effectivePath = parsedPath.pathname + parsedPath.search
+    }
+    if (!mount.builtIn && mount.accessToken) {
+      const expectedCookie = signMountCookie(
+        hostToken + tunnelId,
+        mount.name,
+        mount.accessToken
+      )
+      const cookies = parseCookies(getHeader(entry.headers, "cookie"))
+      const cookieVal = cookies.get(TUNNEL_COOKIE_NAME) || ""
+      const xToken = getHeader(entry.headers, "x-tunnel-token")
+      const authHeader = getHeader(entry.headers, "authorization")
+      const bearer = authHeader.toLowerCase().startsWith("bearer ")
+        ? authHeader.slice(7).trim()
+        : ""
+      const contentType = getHeader(entry.headers, "content-type").toLowerCase()
+
+      // 1. Handle unlock form submission (POST _moon_tunnel_key=...)
+      if (
+        methodUpper === "POST" &&
+        contentType.includes("application/x-www-form-urlencoded")
+      ) {
+        const form = new URLSearchParams(bodyBuf.toString("utf8"))
+        if (form.has("_moon_tunnel_key")) {
+          const submitted = (form.get("_moon_tunnel_key") || "").trim()
+          if (safeEqual(submitted, mount.accessToken)) {
+            parsedPath.searchParams.delete("key")
+            parsedPath.searchParams.delete("token")
+            const cleanRel = parsedPath.pathname + (parsedPath.search || "")
+            const location = `${mountBasePath}${cleanRel}`
+            sendImmediate(reqId, 303, {
+              location: [location],
+              "set-cookie": [
+                buildTunnelSetCookie(expectedCookie, mountBasePath, isHttps),
+              ],
+              "cache-control": ["no-store"],
+            })
+            return
+          }
+          sendImmediate(
+            reqId,
+            401,
+            {
+              "content-type": ["text/html; charset=utf-8"],
+              "cache-control": ["no-store"],
+            },
+            renderUnlockPage(mount, "密钥不正确，请重新输入。")
+          )
+          return
+        }
+      }
+
+      if (
+        queryKey &&
+        safeEqual(queryKey, mount.accessToken) &&
+        methodUpper === "GET" &&
+        wantsHtml
+      ) {
+        return sendImmediate(reqId, 302, {
+          location: [mountBasePath + effectivePath],
+          "set-cookie": [
+            buildTunnelSetCookie(expectedCookie, mountBasePath, isHttps),
+          ],
+          "cache-control": ["no-store"],
+        })
+      }
+      {
+        const authorized =
+          safeEqual(queryKey || "", mount.accessToken) ||
+          safeEqual(cookieVal, expectedCookie) ||
+          safeEqual(xToken, mount.accessToken) ||
+          safeEqual(bearer, mount.accessToken)
+        if (!authorized) {
+          if (methodUpper === "GET" && wantsHtml) {
+            sendImmediate(
+              reqId,
+              401,
+              {
+                "content-type": ["text/html; charset=utf-8"],
+                "cache-control": ["no-store"],
+              },
+              renderUnlockPage(mount)
+            )
+            return
+          }
+          sendImmediate(
+            reqId,
+            401,
+            {
+              "content-type": ["application/json; charset=utf-8"],
+              "www-authenticate": ['Bearer realm="MoonTunnel"'],
+            },
+            JSON.stringify({
+              error: "unauthorized",
+              message: "需要提供有效的访问密钥。",
+            })
+          )
+          return
+        }
+      }
+    }
+
+    let targetUrl
+    let parsedTarget
+    try {
+      const safeBase = validateLoopbackTarget(mount.targetUrl)
+      targetUrl = buildTargetUrl(safeBase, effectivePath, mount.builtIn)
+      parsedTarget = new URL(targetUrl)
+    } catch (error) {
+      sendImmediate(
+        reqId,
+        502,
+        { "content-type": ["text/plain; charset=utf-8"] },
+        error instanceof Error ? error.message : String(error)
+      )
+      return
+    }
+
+    /** @type {Record<string, string>} */
+    const forwardHeaders = { host: parsedTarget.host }
+    for (const [k, vals] of Object.entries(entry.headers || {})) {
+      const lower = k.toLowerCase()
+      if (
+        HOP_BY_HOP_HEADERS.has(lower) ||
+        (!mount.builtIn && lower === "authorization")
+      )
+        continue
+      if (lower === "cookie") {
+        const cleaned = stripTunnelCookie(vals.join("; "))
+        if (cleaned) forwardHeaders.cookie = cleaned
+        continue
+      }
+      if (Array.isArray(vals) && vals.length)
+        forwardHeaders[k] = vals.join(", ")
+    }
+    if (
+      mount.builtIn &&
+      queryKey &&
+      !getHeader(entry.headers, "authorization")
+    ) {
+      forwardHeaders.authorization = `Bearer ${queryKey}`
+    }
+    forwardHeaders["accept-encoding"] = "identity"
+    if (!mount.builtIn && mountBasePath) {
+      forwardHeaders["x-forwarded-prefix"] = mountBasePath
+      forwardHeaders["x-forwarded-proto"] = isHttps ? "https" : "http"
+    }
+
+    let responseStarted = false
+    const hasBody = !["GET", "HEAD"].includes(methodUpper) && bodyBuf.length > 0
+    try {
+      const response = await fetch(targetUrl, {
+        method: entry.method,
+        headers: forwardHeaders,
+        body: hasBody ? bodyBuf : undefined,
+        redirect: "manual",
+        signal: entry.abort.signal,
+      })
+
+      /** @type {Record<string, string[]>} */
+      const resHeaders = {}
+      response.headers.forEach((value, key) => {
+        if (key === "content-encoding") return
+        const lower = key.toLowerCase()
+        if (lower === "set-cookie") return
+        if (
+          lower === "location" &&
+          !mount.builtIn &&
+          mountBasePath &&
+          value.startsWith("/") &&
+          !value.startsWith("//") &&
+          !value.startsWith(`${mountBasePath}/`) &&
+          value !== mountBasePath
+        ) {
+          resHeaders[key] = [`${mountBasePath}${value}`]
+          return
+        }
+        if (!resHeaders[key]) resHeaders[key] = []
+        resHeaders[key].push(value)
+      })
+      const setCookies = response.headers.getSetCookie?.() ?? []
+      if (setCookies.length) {
+        resHeaders["set-cookie"] = mount.builtIn
+          ? setCookies
+          : setCookies.map((c) => rewriteSetCookiePath(c, mountBasePath))
+      }
+
+      sendFrame({
+        type: "res_start",
+        id: reqId,
+        status: response.status,
+        headers: resHeaders,
+      })
+
+      responseStarted = true
+      if (response.body) {
+        const reader = response.body.getReader()
+        try {
+          while (true) {
+            const { done, value } = await reader.read()
+            if (done) break
+            if (entry.abort.signal.aborted) break
+            for (
+              let offset = 0;
+              offset < value.length;
+              offset += MAX_CHUNK_BYTES
+            ) {
+              const slice = value.subarray(offset, offset + MAX_CHUNK_BYTES)
+              sendFrame({
+                type: "res_chunk",
+                id: reqId,
+                data: Buffer.from(slice).toString("base64"),
+              })
+            }
+          }
+        } finally {
+          reader.releaseLock()
+        }
+      }
+      if (!entry.abort.signal.aborted) sendFrame({ type: "res_end", id: reqId })
+    } catch {
+      if (entry.abort.signal.aborted) return
+      if (responseStarted)
+        sendFrame({ type: "res_end", id: reqId, error: "上游响应中断" })
+      else
+        sendImmediate(
+          reqId,
+          502,
+          { "content-type": ["text/plain; charset=utf-8"] },
+          "无法连接本地服务。"
+        )
+    }
+  }
+
+  function disconnectSocket(reason = "隧道已停止") {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = undefined
+    }
+    for (const entry of activeRequests.values()) entry.abort.abort()
+    activeRequests.clear()
+    const current = ws
+    ws = undefined
+    online = false
+    if (current) {
+      current.removeAllListeners()
+      current.on("error", () => {})
+      if (
+        current.readyState === WebSocket.OPEN ||
+        current.readyState === WebSocket.CONNECTING
+      ) {
+        current.close(1000, reason)
+      }
+    }
+  }
+
+  function scheduleReconnect() {
+    if (closed || reconnectTimer) return
+    const ctx = deps.getContext()
+    if (
+      !ctx.enabled ||
+      !ctx.origin ||
+      !ctx.serverId ||
+      enabledMounts().length === 0
+    )
+      return
+    const delay =
+      RECONNECT_DELAYS_MS[
+        Math.min(reconnectAttempt, RECONNECT_DELAYS_MS.length - 1)
+      ]
+    reconnectAttempt++
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = undefined
+      void syncConnection()
+    }, delay)
+  }
+
+  async function syncConnection() {
+    if (closed) return
+    await ensureLoaded()
+    const ctx = deps.getContext()
+    const active = enabledMounts()
+    if (!ctx.enabled || !ctx.origin || !ctx.serverId || active.length === 0) {
+      issue = active.length === 0 ? "未启用任何本地挂载服务" : "远程访问未启用"
+      disconnectSocket()
+      deps.onStatusChange?.()
+      return
+    }
+
+    if (closed) return
+    const credential = createHmac("sha256", hostToken)
+      .update(JSON.stringify([ctx.origin, ctx.serverId]))
+      .digest("hex")
+    const nextId = digest(credential)
+    if (nextId !== tunnelId) disconnectSocket("identity changed")
+    tunnelId = nextId
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      sendRegistration()
+      return
+    }
+    if (ws && ws.readyState === WebSocket.CONNECTING) return
+
+    disconnectSocket("reconnecting")
+    const url = tunnelConnectUrl(ctx.origin, tunnelId)
+    issue = "正在连接服务隧道…"
+    const socket = new WebSocket(url, {
+      headers: { Authorization: `Bearer ${credential}` },
+    })
+    ws = socket
+
+    socket.on("open", () => {
+      if (ws !== socket || closed) return
+      reconnectAttempt = 0
+      issue = "等待中继确认挂载…"
+      sendRegistration()
+      deps.onStatusChange?.()
+    })
+
+    socket.on("message", (raw) => {
+      if (ws !== socket || closed) return
+      let frame
+      try {
+        frame = JSON.parse(raw.toString("utf8"))
+      } catch {
+        return
+      }
+      switch (frame.type) {
+        case "registered":
+          online = true
+          issue = ""
+          deps.onStatusChange?.()
+          break
+        case "ping":
+          sendFrame({ type: "pong", nonce: frame.nonce })
+          break
+        case "req_start": {
+          if (activeRequests.has(frame.id)) break
+          activeRequests.set(frame.id, {
+            size: 0,
+            started: false,
+            chunks: [],
+            headers: frame.headers || {},
+            method: frame.method || "GET",
+            path: frame.path || "/",
+            service: frame.service || "",
+            abort: new AbortController(),
+          })
+          break
+        }
+        case "req_chunk": {
+          const entry = activeRequests.get(frame.id)
+          if (entry && !entry.started && frame.data) {
+            const chunk = Buffer.from(frame.data, "base64")
+            entry.size += chunk.length
+            if (entry.size > 32 * 1024 * 1024) {
+              activeRequests.delete(frame.id)
+              sendImmediate(frame.id, 413, {}, "请求体过大")
+              break
+            }
+            entry.chunks.push(chunk)
+          }
+          break
+        }
+        case "req_end": {
+          const current = activeRequests.get(frame.id)
+          if (!current || current.started) break
+          current.started = true
+          void handleIncomingRequest(frame.id)
+            .catch(() => {
+              if (!current.abort.signal.aborted)
+                sendImmediate(frame.id, 502, {}, "转发失败")
+            })
+            .finally(() => {
+              if (activeRequests.get(frame.id) === current)
+                activeRequests.delete(frame.id)
+            })
+          break
+        }
+        case "abort": {
+          const entry = activeRequests.get(frame.id)
+          if (entry) {
+            entry.abort.abort()
+            activeRequests.delete(frame.id)
+          }
+          break
+        }
+      }
+    })
+
+    socket.on("close", (code, reason) => {
+      if (ws !== socket) return
+      disconnectSocket()
+      const text = reason?.toString("utf8") || ""
+      issue = text ? `隧道已断开（${code}: ${text}）` : `隧道已断开（${code}）`
+      deps.onStatusChange?.()
+      scheduleReconnect()
+    })
+
+    socket.on("error", (err) => {
+      if (ws !== socket) return
+      issue = `隧道连接异常：${err.message}`
+    })
+  }
+
+  async function saveConfig(expectedRevision, updater) {
+    await ensureLoaded()
+    if (expectedRevision !== config.revision) {
+      throw new Error("本地挂载配置已变化，请刷新后重试。")
+    }
+    const next = updater(config)
+    await deps.storage.updateJson(file, config, expectedRevision, () => next)
+    const previous = new Map(enabledMounts().map((m) => [m.name, m]))
+    config = next
+    const current = new Map(enabledMounts().map((m) => [m.name, m]))
+    // Revoking access also terminates already authorized requests.
+    for (const [id, entry] of activeRequests) {
+      const before = previous.get(entry.service)
+      const after = current.get(entry.service)
+      if (
+        !after ||
+        before?.accessToken !== after.accessToken ||
+        before?.targetUrl !== after.targetUrl
+      ) {
+        entry.abort.abort()
+        activeRequests.delete(id)
+        sendFrame({ type: "res_end", id, error: "挂载已关闭" })
+      }
+    }
+    await syncConnection()
+    return status()
+  }
+
+  async function status() {
+    await ensureLoaded()
+    const mcpState = await refreshMcpGateway()
+    const mcpUrl = publicUrl("mcp")
+    return {
+      revision: config.revision,
+      online,
+      issue,
+      mcp: {
+        name: "mcp",
+        enabled: config.mcpEnabled,
+        targetUrl: mcpState.url,
+        publicUrl: mcpUrl,
+        gatewayRunning: mcpState.running,
+      },
+      mounts: config.mounts.map((m) => {
+        const pub = publicUrl(m.name)
+        const token = typeof m.accessToken === "string" ? m.accessToken : ""
+        return {
+          name: m.name,
+          targetUrl: m.targetUrl,
+          enabled: m.enabled === true,
+          accessToken: token,
+          hasAccessToken: Boolean(token),
+          description: m.description || "",
+          publicUrl: pub,
+          shareUrl:
+            pub && token ? `${pub}?key=${encodeURIComponent(token)}` : pub,
+        }
+      }),
+    }
+  }
+
+  return {
+    sync: syncConnection,
+    disconnect: disconnectSocket,
+    status,
+    async configureMcp({ enabled, revision }) {
+      return saveConfig(revision, (current) => ({
+        ...current,
+        mcpEnabled: Boolean(enabled),
+        revision: current.revision + 1,
+      }))
+    },
+    async saveMount({
+      name,
+      targetUrl,
+      enabled,
+      accessToken,
+      description,
+      revision,
+    }) {
+      const cleanName =
+        typeof name === "string" ? name.trim().toLowerCase() : ""
+      if (!SERVICE_NAME_RE.test(cleanName) || cleanName === "mcp") {
+        throw new Error(
+          "服务标识须为 1–32 位小写字母、数字或短横线，且不能使用保留名称 mcp。"
+        )
+      }
+      const cleanTarget = validateLoopbackTarget(targetUrl)
+      const cleanDesc =
+        typeof description === "string" ? description.trim().slice(0, 120) : ""
+      const cleanToken =
+        typeof accessToken === "string" ? accessToken.trim() : ""
+      return saveConfig(revision, (current) => {
+        const idx = current.mounts.findIndex((m) => m.name === cleanName)
+        const prev = idx >= 0 ? current.mounts[idx] : undefined
+        const nextMount = {
+          name: cleanName,
+          targetUrl: cleanTarget,
+          enabled: enabled !== false,
+          accessToken:
+            accessToken === undefined ? prev?.accessToken || "" : cleanToken,
+          description: cleanDesc,
+        }
+        const mounts =
+          idx >= 0
+            ? current.mounts.map((m, i) => (i === idx ? nextMount : m))
+            : [...current.mounts, nextMount]
+        return {
+          ...current,
+          mounts,
+          revision: current.revision + 1,
+        }
+      })
+    },
+    async removeMount({ name, revision }) {
+      return saveConfig(revision, (current) => {
+        const mounts = current.mounts.filter((m) => m.name !== name)
+        if (mounts.length === current.mounts.length) {
+          throw new Error("未找到对应的本地挂载服务。")
+        }
+        return {
+          ...current,
+          mounts,
+          revision: current.revision + 1,
+        }
+      })
+    },
+    close() {
+      closed = true
+      disconnectSocket("service closed")
+    },
+  }
+}

@@ -118,6 +118,10 @@ export async function downloadAsset(
       const progress = new Transform({
         transform(chunk, _encoding, callback) {
           received += chunk.length
+          if (resumable && received > asset.size) {
+            callback(new Error("下载内容超过发布附件大小。"))
+            return
+          }
           report?.("下载", received, asset?.size ?? 0)
           timer.refresh()
           callback(null, chunk)

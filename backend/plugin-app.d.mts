@@ -363,6 +363,8 @@ export interface PluginHostContext<TConfig = Record<string, unknown>> {
       token: string,
       signal?: AbortSignal
     ): Promise<unknown>
+    servers(): Promise<unknown>
+    projectServer(name: string): Promise<unknown>
     definitions(): Promise<unknown>
     saveDefinition(input: unknown, signal?: AbortSignal): Promise<unknown>
     trust(path: string, decision: unknown): Promise<unknown>

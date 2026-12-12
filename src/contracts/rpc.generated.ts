@@ -126,6 +126,10 @@ export const transportRecoveryByOperation = {
   remoteAccessUploadFinish: "check",
   remoteAccessUploadStatus: "reload",
   remoteAccessUploadDiscard: "check",
+  remoteAccessTunnelStatus: "reload",
+  remoteAccessTunnelConfigureMcp: "check",
+  remoteAccessTunnelSaveMount: "check",
+  remoteAccessTunnelRemoveMount: "check",
 } as const
 export const receiptOperationNames = [
   "mcpSave",
@@ -397,6 +401,46 @@ export type RemoteAccessDeviceList = {
     state: "trusted" | "pending"
     /** 当前是否在线 */
     online: boolean
+  }[]
+}
+export type RemoteAccessTunnelStatus = {
+  /** 隧道配置版本 */
+  revision: number
+  /** 隧道长连接是否在线 */
+  online: boolean
+  /** 当前隧道状态说明 */
+  issue: string
+  /**  */
+  mcp: {
+    /** 固定服务标识 mcp */
+    name: string
+    /** 是否通过云端共享场端 MCP */
+    enabled: boolean
+    /** 本地 MCP 网关地址 */
+    targetUrl: string
+    /** 云端 MCP 代理地址；离线或未配置入口时为空 */
+    publicUrl: string
+    /** 本地入站 MCP 服务当前是否正在运行 */
+    gatewayRunning: boolean
+  }
+  /**  */
+  mounts: {
+    /** 挂载标识 */
+    name: string
+    /** 本地回环 HTTP 地址 */
+    targetUrl: string
+    /** 是否启用挂载 */
+    enabled: boolean
+    /** 访问密钥，留空表示公开访问 */
+    accessToken: string
+    /** 是否配置访问令牌 */
+    hasAccessToken: boolean
+    /** 服务说明 */
+    description: string
+    /** 分享地址（不含密钥） */
+    publicUrl: string
+    /** 包含可选访问密钥的直达地址 */
+    shareUrl: string
   }[]
 }
 export type PublishedInstall = {
@@ -2964,6 +3008,33 @@ export type RpcRequests = {
     /**  */
     token: string
   }
+  remoteAccessTunnelStatus: Record<string, never>
+  remoteAccessTunnelConfigureMcp: {
+    /** 隧道配置版本 */
+    revision: number
+    /** 是否启用 */
+    enabled: boolean
+  }
+  remoteAccessTunnelSaveMount: {
+    /** 隧道配置版本 */
+    revision: number
+    /** 服务标识（小写字母、数字、短横线） */
+    name: string
+    /** 本地回环 HTTP 地址 */
+    targetUrl: string
+    /** 是否启用 */
+    enabled?: boolean
+    /** 挂载访问密钥 */
+    accessToken?: string
+    /** 服务说明 */
+    description?: string
+  }
+  remoteAccessTunnelRemoveMount: {
+    /** 隧道配置版本 */
+    revision: number
+    /** 服务标识 */
+    name: string
+  }
   sessionCatalog: {
     /**  */
     cwd: string
@@ -3311,6 +3382,10 @@ export type RpcResults = {
     /** 已采用或结果未确认，副本仍保留 */
     retained: boolean
   }
+  remoteAccessTunnelStatus: RemoteAccessTunnelStatus
+  remoteAccessTunnelConfigureMcp: RemoteAccessTunnelStatus
+  remoteAccessTunnelSaveMount: RemoteAccessTunnelStatus
+  remoteAccessTunnelRemoveMount: RemoteAccessTunnelStatus
   sessionCatalog: SessionCatalog
   sessionRead: SessionConfiguration | null
   sessionApply: SessionConfiguration

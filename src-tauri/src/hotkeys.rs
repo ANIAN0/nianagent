@@ -429,13 +429,23 @@ impl Registry {
                 }
             }
             Group::Capture | Group::Overlay => {
-                let payload = if SPECS[i].group == Group::Capture {
-                    serde_json::json!({ "operation": "$screenPinHotkey", "action": i - 1 })
-                } else {
-                    serde_json::json!({ "operation": "$petOverlayAction", "action": SPECS[i].id })
+                let action = match SPECS[i].id {
+                    "capture.region" => Some(1u8),
+                    "capture.paste" => Some(2),
+                    "capture.visibility" => Some(3),
+                    "capture.disable-pass-through" => Some(4),
+                    _ => None,
                 };
                 let app = self.app.clone();
                 tauri::async_runtime::spawn_blocking(move || {
+                    let payload = if let Some(action) = action {
+                        if send_screen_pin_action(action) {
+                            return;
+                        }
+                        serde_json::json!({"operation":"$screenPinHotkey","action":action})
+                    } else {
+                        serde_json::json!({"operation":"$petOverlayAction","action":SPECS[i].id})
+                    };
                     let _ = app
                         .state::<crate::models::ModelBackend>()
                         .send_host_notification(&payload);
@@ -443,6 +453,18 @@ impl Registry {
             }
         }
     }
+}
+
+// The prewarmed editor belongs to this desktop process. A missing or busy pipe
+// falls back to the existing host path, which can start the editor on demand.
+fn send_screen_pin_action(action: u8) -> bool {
+    use std::io::Write;
+    let path = format!(r"\\.\pipe\moon-screen-pin-{}", std::process::id());
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .and_then(|mut pipe| pipe.write_all(&[action]))
+        .is_ok()
 }
 
 impl Drop for Registry {
@@ -524,7 +546,11 @@ impl Hotkeys {
         self.run(move |registry| registry.group(group, enabled, generation))?
     }
 
-    pub fn deliver_translation_result(&self, id: u64, result: Result<String, String>) {
+    pub fn deliver_translation_result(
+        &self,
+        id: u64,
+        result: Result<crate::selection_translate::TranslationAnswer, String>,
+    ) {
         let _ = self.run(move |registry| registry.translation.deliver_result(id, result));
     }
 

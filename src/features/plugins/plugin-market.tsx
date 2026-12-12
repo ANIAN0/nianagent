@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { Check, ExternalLink, LoaderCircle, RefreshCw, X } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -102,13 +102,16 @@ export function PluginMarket() {
     byId.get(id)?.name ?? pluginsById[id]?.name ?? id
 
   const prevInstallRef = useRef<typeof install>(null)
+  const notifyInstalled = useEffectEvent((ids: string[]) => {
+    notifyToast(`已完成：${ids.map(labelFor).join("、")}`, {
+      tone: "success",
+    })
+  })
   useEffect(() => {
     const prev = prevInstallRef.current
     prevInstallRef.current = install
     if (prev?.phase === "running" && install?.phase === "done") {
-      notifyToast(`已完成：${install.ids.map(labelFor).join("、")}`, {
-        tone: "success",
-      })
+      notifyInstalled(install.ids)
     }
   }, [install])
 

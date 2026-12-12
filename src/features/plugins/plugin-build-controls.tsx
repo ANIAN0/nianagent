@@ -11,6 +11,11 @@ import {
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -217,6 +222,49 @@ export function PluginBuildForm({
 
   const title = mode === "develop" ? "关联开发目录" : "安装本机产物"
   const pending = busy || scanning
+  const availableIds =
+    mode === "develop" && packages
+      ? packages
+          .filter((item) => !completed.includes(item.id))
+          .map((item) => item.id)
+      : []
+  const allSelected =
+    availableIds.length > 0 && selectedIds.length === availableIds.length
+  const workbenchChecking =
+    needsWorkbench && !workbenchReady && !dependency.status && !dependency.error
+  const workbenchNotice =
+    needsWorkbench && !workbenchReady
+      ? dependency.error ||
+        (workbenchChecking
+          ? "正在检查共享工作台服务状态…"
+          : "所选插件需要共享工作台服务，请先安装或连接本地工作台服务。")
+      : ""
+  const submitBlockReason = pending
+    ? ""
+    : !directory.trim()
+      ? "请先选择或输入目录路径"
+      : mode === "develop" && packages && !selectedIds.length
+        ? availableIds.length === 0
+          ? "目录中的插件均已关联"
+          : "请先选择至少一个要关联的插件"
+        : workbenchNotice
+  const submitDisabled =
+    pending ||
+    !directory.trim() ||
+    (needsWorkbench && !workbenchReady) ||
+    (mode === "develop" && !!packages && !selectedIds.length)
+  const submitLabel = scanning
+    ? "扫描插件包…"
+    : busy
+      ? "处理中…"
+      : mode === "develop" && !packages
+        ? "扫描目录"
+        : title
+  const submitButton = (
+    <Button type="submit" size="sm" disabled={submitDisabled}>
+      {submitLabel}
+    </Button>
+  )
 
   return (
     <div className="grid gap-4">
@@ -328,21 +376,12 @@ export function PluginBuildForm({
                     variant="ghost"
                     size="sm"
                     className="h-6 px-2 text-xs"
-                    disabled={pending}
-                    onClick={() => {
-                      const available = packages
-                        .filter((item) => !completed.includes(item.id))
-                        .map((item) => item.id)
-                      setSelectedIds(
-                        selectedIds.length === available.length ? [] : available
-                      )
-                    }}
+                    disabled={pending || availableIds.length === 0}
+                    onClick={() =>
+                      setSelectedIds(allSelected ? [] : availableIds)
+                    }
                   >
-                    {selectedIds.length ===
-                    packages.filter((item) => !completed.includes(item.id))
-                      .length
-                      ? "取消全选"
-                      : "全选"}
+                    {allSelected ? "取消全选" : "全选"}
                   </Button>
                 )}
               </div>
@@ -392,10 +431,12 @@ export function PluginBuildForm({
             </Field>
           )}
 
-          {needsWorkbench && !workbenchReady && (
-            <p role="status" className="text-sm text-muted-foreground">
-              {dependency.error ||
-                "请安装共享工作台服务，或在下方连接本地工作台服务。"}
+          {workbenchNotice && (
+            <p
+              role="status"
+              className="rounded-md border border-border/70 bg-muted/40 px-3 py-2 text-xs leading-5 text-muted-foreground"
+            >
+              {workbenchNotice}
             </p>
           )}
 
@@ -439,25 +480,22 @@ export function PluginBuildForm({
           </Alert>
         )}
 
-        <div className="flex justify-end">
-          <Button
-            type="submit"
-            size="sm"
-            disabled={
-              pending ||
-              !directory.trim() ||
-              (needsWorkbench && !workbenchReady) ||
-              (mode === "develop" && !!packages && !selectedIds.length)
-            }
-          >
-            {scanning
-              ? "扫描插件包…"
-              : busy
-                ? "处理中…"
-                : mode === "develop" && !packages
-                  ? "扫描目录"
-                  : title}
-          </Button>
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          {submitBlockReason && (
+            <span className="text-xs text-muted-foreground">
+              {submitBlockReason}
+            </span>
+          )}
+          {submitBlockReason ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={<span className="inline-flex">{submitButton}</span>}
+              />
+              <TooltipContent>{submitBlockReason}</TooltipContent>
+            </Tooltip>
+          ) : (
+            submitButton
+          )}
         </div>
       </form>
     </div>

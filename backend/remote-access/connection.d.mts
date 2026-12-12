@@ -9,7 +9,10 @@ export type RemotePacket =
       version: string
       profileId: string
       pluginEvents?: boolean
+      trusted?: boolean
+      clientId?: string
     }
+  | { type: "trusted" }
   | { type: "plugins-subscribe" | "plugins-changed" }
   | { type: "ping" | "pong" }
   | { type: "cancel"; id: string }

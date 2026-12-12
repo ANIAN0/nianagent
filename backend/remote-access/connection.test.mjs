@@ -6,12 +6,13 @@ import { join } from "node:path"
 import { randomUUID } from "node:crypto"
 import { once } from "node:events"
 import { WebSocketServer } from "ws"
-import { activate } from "./host.mjs"
+import { activate, createRemoteAccessService } from "./host.mjs"
 import {
   handshake,
   finish,
   encode,
   decode,
+  remoteOrigin,
   wireVersion,
 } from "./connection.mjs"
 import { generateNoiseKeyPair } from "./noise/channel.mjs"
@@ -137,6 +138,7 @@ test("真实本机WebSocket/Noise连接、RPC授权、取消、断线重连与�
     if (!wrongKey) {
       await until(() => messages.find((m) => m.type === "ready"))
       assert.equal(messages[0].version, wireVersion)
+      assert.equal(typeof messages[0].trusted, "boolean")
     }
     return {
       socket,
@@ -148,11 +150,13 @@ test("真实本机WebSocket/Noise连接、RPC授权、取消、断线重连与�
     }
   }
   const peer = await open()
+  assert.equal(peer.messages[0].trusted, false)
   // 设备允许表：未信任设备完成握手只进入待确认，任何远程请求被拒绝并断开。
   const pendingId = await until(async () => {
     const { value } = await app.operations.clients.execute()
     return value.items.find((item) => item.state === "pending")?.id
   })
+  assert.equal(peer.messages[0].clientId, pendingId)
   const secondTab = await open()
   secondTab.socket.close()
   await until(
@@ -161,6 +165,7 @@ test("真实本机WebSocket/Noise连接、RPC授权、取消、断线重连与�
   assert.deepEqual((await app.operations.clients.execute()).value.items, [
     { id: pendingId, state: "pending", online: true },
   ])
+  const waitingPeer = await open()
   peer.send({
     type: "rpc",
     id: randomUUID(),
@@ -168,7 +173,7 @@ test("真实本机WebSocket/Noise连接、RPC授权、取消、断线重连与�
     input: {},
   })
   await until(
-    async () => (await app.operations.connection.execute()).value.clients === 0
+    async () => (await app.operations.connection.execute()).value.clients === 1
   )
   assert.equal(requests.length, 0)
   const trusted = await app.operations.trust.execute({ id: pendingId })
@@ -177,7 +182,13 @@ test("真实本机WebSocket/Noise连接、RPC授权、取消、断线重连与�
       (item) => item.id === pendingId && item.state === "trusted"
     )
   )
+  await until(() => waitingPeer.messages.find((m) => m.type === "trusted"))
+  waitingPeer.socket.close()
+  await until(
+    async () => (await app.operations.connection.execute()).value.clients === 0
+  )
   const authorized = await open()
+  assert.equal(authorized.messages[0].trusted, true)
   const rpc = async (operation, input = {}) => {
     const id = randomUUID()
     authorized.send({ type: "rpc", id, operation, input })
@@ -267,4 +278,59 @@ test("真实本机WebSocket/Noise连接、RPC授权、取消、断线重连与�
   assert.notEqual(newSettings.get("key"), settings.get("key"))
   // 重置身份即清空允许表：已信任与待确认设备都需凭新链接重新本机确认。
   assert.deepEqual((await app.operations.clients.execute()).value.items, [])
+})
+
+test("remoteOrigin与configure在空地址或非法地址时返回明确中文错误并规范化origin", async (t) => {
+  assert.throws(
+    () => remoteOrigin(""),
+    /请先填写网页入口地址（evework origin），再启用远程访问。/
+  )
+  assert.throws(
+    () => remoteOrigin("not-a-url"),
+    /网页入口地址格式无效，请填写完整的HTTPS地址/
+  )
+  assert.equal(
+    remoteOrigin("https://hunian003-evework.hf.space/"),
+    "https://hunian003-evework.hf.space"
+  )
+
+  const directory = await mkdtemp(join(tmpdir(), "moon-remote-config-"))
+  await writeFile(
+    join(directory, "moon-data.json"),
+    JSON.stringify({ dataSetId: "test-profile" })
+  )
+  const service = createRemoteAccessService(directory, {
+    dispatch: async () => ({}),
+    materials: { directory: join(directory, "materials") },
+    sessions: { identity() {}, cwd: async (value) => value },
+  })
+  t.after(async () => {
+    await service.close()
+    await rm(directory, { recursive: true, force: true })
+  })
+
+  const initial = await service.status()
+  assert.equal(initial.enabled, false)
+  assert.equal(initial.origin, "")
+
+  await assert.rejects(
+    () => service.configure({ revision: initial.revision, enabled: true }),
+    /请先填写网页入口地址（evework origin），再启用远程访问。/
+  )
+
+  await assert.rejects(
+    () =>
+      service.configure({
+        revision: initial.revision,
+        origin: "invalid-origin",
+      }),
+    /网页入口地址格式无效，请填写完整的HTTPS地址/
+  )
+
+  const saved = await service.configure({
+    revision: initial.revision,
+    origin: "https://hunian003-evework.hf.space/",
+  })
+  assert.equal(saved.enabled, false)
+  assert.equal(saved.origin, "https://hunian003-evework.hf.space")
 })
