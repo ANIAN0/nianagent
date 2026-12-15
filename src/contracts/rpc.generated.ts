@@ -416,6 +416,8 @@ export type RemoteAccessTunnelStatus = {
     name: string
     /** 是否通过云端共享场端 MCP */
     enabled: boolean
+    /** 当前分享是否已被云端管理员停用 */
+    blocked: boolean
     /** 本地 MCP 网关地址 */
     targetUrl: string
     /** 云端 MCP 代理地址；离线或未配置入口时为空 */
@@ -431,6 +433,8 @@ export type RemoteAccessTunnelStatus = {
     targetUrl: string
     /** 是否启用挂载 */
     enabled: boolean
+    /** 当前分享是否已被云端管理员停用 */
+    blocked: boolean
     /** 访问密钥，留空表示公开访问 */
     accessToken: string
     /** 是否配置访问令牌 */

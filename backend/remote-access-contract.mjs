@@ -56,6 +56,7 @@ export const remoteAccessSchemas = {
     mcp: object({
       name: str("固定服务标识 mcp"),
       enabled: bool("是否通过云端共享场端 MCP"),
+      blocked: bool("当前分享是否已被云端管理员停用"),
       targetUrl: str("本地 MCP 网关地址"),
       publicUrl: str("云端 MCP 代理地址；离线或未配置入口时为空"),
       gatewayRunning: bool("本地入站 MCP 服务当前是否正在运行"),
@@ -66,6 +67,7 @@ export const remoteAccessSchemas = {
         name: str("挂载标识"),
         targetUrl: str("本地回环 HTTP 地址"),
         enabled: bool("是否启用挂载"),
+        blocked: bool("当前分享是否已被云端管理员停用"),
         accessToken: str("访问密钥，留空表示公开访问"),
         hasAccessToken: bool("是否配置访问令牌"),
         description: str("服务说明"),

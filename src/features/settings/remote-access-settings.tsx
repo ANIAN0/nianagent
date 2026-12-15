@@ -116,6 +116,7 @@ type UploadReservation = {
 }
 
 type TunnelMountItem = {
+  blocked: boolean
   name: string
   targetUrl: string
   enabled: boolean
@@ -135,6 +136,7 @@ type TunnelStatusState = {
     enabled: boolean
     targetUrl: string
     publicUrl: string
+    blocked: boolean
     gatewayRunning: boolean
   }
   mounts: TunnelMountItem[]
@@ -1107,7 +1109,7 @@ function McpShareCard({
         </CardDescription>
         <CardAction>
           <Switch
-            aria-label="开启场端 MCP 云端共享"
+            aria-label="开启本机 MCP 云端共享"
             checked={tunnel?.mcp.enabled ?? false}
             disabled={!tunnel || busy}
             onCheckedChange={(checked) => void toggleMcp(checked)}
@@ -1129,6 +1131,14 @@ function McpShareCard({
 
         {tunnel && (
           <>
+            {tunnel.mcp.blocked && (
+              <Alert variant="destructive">
+                <AlertTitle>管理员已停用此 MCP 分享</AlertTitle>
+                <AlertDescription>
+                  本地服务不受影响，管理员恢复后将自动重新分享。
+                </AlertDescription>
+              </Alert>
+            )}
             {tunnel.mcp.enabled && !tunnel.mcp.gatewayRunning && (
               <Alert variant="destructive">
                 <AlertTitle>本地入站 MCP 服务未运行</AlertTitle>
@@ -1492,6 +1502,11 @@ function WebMountsCard({
                           {mount.hasAccessToken ? "密钥保护" : "公开访问"}
                         </Badge>
                       </div>
+                      {mount.blocked && (
+                        <p className="text-xs text-destructive">
+                          管理员已停用此分享，恢复后将自动重新分享。
+                        </p>
+                      )}
                       {mount.description && (
                         <p className="text-xs text-muted-foreground">
                           {mount.description}

@@ -522,7 +522,9 @@ export function createTunnelManager(deps) {
     createHash("sha256").update(value).digest("hex").slice(0, 32)
   function publicUrl(name) {
     const { origin } = deps.getContext()
-    return online ? tunnelPublicUrl(origin, tunnelId, name) : ""
+    return online && !blocked.has(name)
+      ? tunnelPublicUrl(origin, tunnelId, name)
+      : ""
   }
   let cachedMcp = {
     url: "http://127.0.0.1:19826/mcp",
@@ -533,6 +535,7 @@ export function createTunnelManager(deps) {
   let reconnectTimer
   let reconnectAttempt = 0
   let closed = false
+  const blocked = new Set()
   let online = false
   let issue = ""
   /** @typedef {{ size:number, started:boolean, chunks: Buffer[], headers: Record<string, string[]>, method: string, path: string, service: string, abort: AbortController, websocket:boolean, peer?: WebSocket }} RequestEntry */
@@ -1162,6 +1165,7 @@ export function createTunnelManager(deps) {
     activeRequests.clear()
     const current = ws
     ws = undefined
+    blocked.clear()
     online = false
     if (current) {
       current.removeAllListeners()
@@ -1247,6 +1251,10 @@ export function createTunnelManager(deps) {
       }
       switch (frame.type) {
         case "registered":
+          blocked.clear()
+          if (Array.isArray(frame.blocked)) {
+            for (const name of frame.blocked) blocked.add(name)
+          }
           online = true
           issue = ""
           deps.onStatusChange?.()
@@ -1367,6 +1375,7 @@ export function createTunnelManager(deps) {
       mcp: {
         name: "mcp",
         enabled: config.mcpEnabled,
+        blocked: config.mcpEnabled && blocked.has("mcp"),
         targetUrl: mcpState.url,
         publicUrl: mcpUrl,
         gatewayRunning: mcpState.running,
@@ -1378,6 +1387,7 @@ export function createTunnelManager(deps) {
           name: m.name,
           targetUrl: m.targetUrl,
           enabled: m.enabled === true,
+          blocked: m.enabled === true && blocked.has(m.name),
           accessToken: token,
           hasAccessToken: Boolean(token),
           description: m.description || "",
