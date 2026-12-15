@@ -192,6 +192,42 @@ function safeEqual(a, b) {
   return ba.length === bb.length && timingSafeEqual(ba, bb)
 }
 
+// Keep the exact wire encoding and ordering of unrelated (possibly signed) parameters.
+/**
+ * @param {string} path
+ * @param {{ builtIn: boolean, accessToken?: string }} mount
+ */
+function splitMountQuery(path, mount) {
+  const start = path.indexOf("?")
+  let queryKey = ""
+  if (start < 0) return { effectivePath: path, queryKey }
+  const keep = path
+    .slice(start + 1)
+    .split("&")
+    .filter((pair) => {
+      const [name, value] =
+        new URLSearchParams(pair).entries().next().value ?? []
+      if (!mount.builtIn && name === "__moon_key") {
+        if (value && safeEqual(value, mount.accessToken || "")) queryKey = value
+        return false
+      }
+      if (
+        (name === "key" || name === "token") &&
+        value &&
+        (mount.builtIn || safeEqual(value, mount.accessToken || ""))
+      ) {
+        if (!queryKey || name === "key") queryKey = value
+        return false
+      }
+      return true
+    })
+  return {
+    effectivePath:
+      path.slice(0, start) + (keep.length ? "?" + keep.join("&") : ""),
+    queryKey,
+  }
+}
+
 /**
  * @param {string} hostToken
  * @param {string} serviceName
@@ -536,7 +572,6 @@ export function createTunnelManager(deps) {
 
     const isHttps = deps.getContext().origin.startsWith("https:")
     const mountBasePath = `/moon/t/${tunnelId}/${mount.name}`
-    const parsedPath = new URL(entry.path || "/", "http://tunnel.local")
     const accept = getHeader(entry.headers, "accept")
     const wantsHtml = accept.includes("text/html")
     const methodUpper = entry.method.toUpperCase()
@@ -544,14 +579,11 @@ export function createTunnelManager(deps) {
       entry.chunks.length > 0 ? Buffer.concat(entry.chunks) : Buffer.alloc(0)
 
     // Custom mount share-key authentication (Header / Cookie / Unlock Form).
-    let effectivePath = entry.path || "/"
-    const queryKey =
-      parsedPath.searchParams.get("key") || parsedPath.searchParams.get("token")
-    if (queryKey && (mount.builtIn || mount.accessToken)) {
-      parsedPath.searchParams.delete("key")
-      parsedPath.searchParams.delete("token")
-      effectivePath = parsedPath.pathname + parsedPath.search
-    }
+    const { effectivePath, queryKey } = splitMountQuery(
+      entry.path || "/",
+      mount
+    )
+    let consumedBearer = false
     if (!mount.builtIn && mount.accessToken) {
       const expectedCookie = signMountCookie(
         hostToken + tunnelId,
@@ -576,10 +608,7 @@ export function createTunnelManager(deps) {
         if (form.has("_moon_tunnel_key")) {
           const submitted = (form.get("_moon_tunnel_key") || "").trim()
           if (safeEqual(submitted, mount.accessToken)) {
-            parsedPath.searchParams.delete("key")
-            parsedPath.searchParams.delete("token")
-            const cleanRel = parsedPath.pathname + (parsedPath.search || "")
-            const location = `${mountBasePath}${cleanRel}`
+            const location = mountBasePath + effectivePath
             sendImmediate(reqId, 303, {
               location: [location],
               "set-cookie": [
@@ -617,11 +646,12 @@ export function createTunnelManager(deps) {
         })
       }
       {
+        consumedBearer = safeEqual(bearer, mount.accessToken)
         const authorized =
           safeEqual(queryKey || "", mount.accessToken) ||
           safeEqual(cookieVal, expectedCookie) ||
           safeEqual(xToken, mount.accessToken) ||
-          safeEqual(bearer, mount.accessToken)
+          consumedBearer
         if (!authorized) {
           if (methodUpper === "GET" && wantsHtml) {
             sendImmediate(
@@ -674,7 +704,7 @@ export function createTunnelManager(deps) {
       const lower = k.toLowerCase()
       if (
         HOP_BY_HOP_HEADERS.has(lower) ||
-        (!mount.builtIn && lower === "authorization")
+        (consumedBearer && lower === "authorization")
       )
         continue
       if (lower === "cookie") {
@@ -1094,7 +1124,9 @@ export function createTunnelManager(deps) {
           description: m.description || "",
           publicUrl: pub,
           shareUrl:
-            pub && token ? `${pub}?key=${encodeURIComponent(token)}` : pub,
+            pub && token
+              ? `${pub}?__moon_key=${encodeURIComponent(token)}`
+              : pub,
         }
       }),
     }

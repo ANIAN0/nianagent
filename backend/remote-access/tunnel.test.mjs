@@ -252,6 +252,31 @@ test("tunnel closed loop: web share-key unlock, HMAC cookie, redirect rewrite, a
   assert.equal(mcpPayload.host, `127.0.0.1:${localPort}`)
   assert.equal(mcpPayload.auth, "Bearer mcp-agent-token")
   const direct = new URL(st.mounts[0].shareUrl)
+  assert.equal(direct.searchParams.get("__moon_key"), "secret-key-999")
+  const legacy = await sendTunnelRequest(serverSideSocket, {
+    id: "legacy",
+    service: "web",
+    method: "GET",
+    path: "/invite?token=app%20value&key=secret-key-999&key=business",
+    headers: { accept: ["text/html"] },
+  })
+  assert.equal(
+    legacy.headers.location[0],
+    prefix + "/invite?token=app%20value&key=business"
+  )
+  for (const [auth, expected] of [
+    ["Bearer business", "Bearer business"],
+    ["Bearer secret-key-999", ""],
+  ]) {
+    const response = await sendTunnelRequest(serverSideSocket, {
+      id: "app-auth-" + expected,
+      service: "web",
+      method: "GET",
+      path: "/mcp",
+      headers: { cookie: [cookiePair], authorization: [auth] },
+    })
+    assert.equal(JSON.parse(response.body).auth, expected)
+  }
   const unlocked = await sendTunnelRequest(serverSideSocket, {
     id: "direct",
     service: "web",
