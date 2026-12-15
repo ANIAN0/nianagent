@@ -10,6 +10,9 @@ import { Buffer } from "node:buffer"
 
 const SERVICE_NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/
 const MAX_CHUNK_BYTES = 64 * 1024
+// Keep base64 messages within the cloud's 1 MiB tunnel frame.
+const WS_MESSAGE_LIMIT = 512 * 1024
+const WS_QUEUE_LIMIT = 4 * 1024 * 1024
 const MAX_REWRITE_BYTES = 8 * 1024 * 1024
 const RECONNECT_DELAYS_MS = [1000, 2000, 5000, 10000, 30000]
 const TUNNEL_COOKIE_NAME = "moon_tunnel_key"
@@ -128,6 +131,21 @@ function p(u){
     }
   }catch(e){}
   return u;
+}
+if(typeof window.WebSocket==="function"){
+  window.WebSocket=new Proxy(window.WebSocket,{
+    construct(ctor,args,newTarget){
+      const url=new URL(args[0],document.baseURI);
+      const loc=window.location;
+      const local=new URL(O||loc.origin);
+      const loopback=["localhost","127.0.0.1","[::1]"].includes(url.hostname)&&url.port===local.port;
+      if(["ws:","wss:","http:","https:"].includes(url.protocol)&&
+        (url.host===loc.host||loopback)&&!url.username&&!url.password){
+        args[0]=(loc.protocol==="https:"?"wss://":"ws://")+loc.host+prefix(url.pathname+url.search+url.hash);
+      }
+      return Reflect.construct(ctor,args,newTarget);
+    }
+  });
 }
 var f=window.fetch;if(typeof f==="function"){window.fetch=function(i,n){if(typeof i==="string"||(typeof URL!=="undefined"&&i instanceof URL)){i=p(i);}else if(typeof Request!=="undefined"&&i instanceof Request){var r=p(i.url);if(r!==i.url){i=new Request(r,i);}}return f.call(this,i,n);};}if(typeof XMLHttpRequest!=="undefined"){var xo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){var a=Array.prototype.slice.call(arguments);if(a.length>1)a[1]=p(u);return xo.apply(this,a);};}if(typeof history!=="undefined"){["pushState","replaceState"].forEach(function(k){var orig=history[k];if(typeof orig==="function"){history[k]=function(s,t,u){return orig.call(this,s,t,p(u));};}});}if(typeof Element!=="undefined"){var sa=Element.prototype.setAttribute;Element.prototype.setAttribute=function(k,v){if(typeof k==="string"&&typeof v==="string"&&/^(src|href|action|poster|formaction)$/i.test(k)){v=p(v);}return sa.call(this,k,v);};}[["HTMLImageElement","src"],["HTMLMediaElement","src"],["HTMLSourceElement","src"],["HTMLScriptElement","src"],["HTMLIFrameElement","src"],["HTMLTrackElement","src"],["HTMLInputElement","src"],["HTMLVideoElement","poster"],["HTMLLinkElement","href"],["HTMLAnchorElement","href"],["HTMLAreaElement","href"],["HTMLFormElement","action"],["HTMLInputElement","formAction"],["HTMLButtonElement","formAction"]].forEach(function(pair){var C=window[pair[0]],k=pair[1];if(!C||!C.prototype)return;var d=Object.getOwnPropertyDescriptor(C.prototype,k);if(d&&d.set&&d.configurable){Object.defineProperty(C.prototype,k,{configurable:true,enumerable:d.enumerable,get:d.get,set:function(v){return d.set.call(this,p(v));}});}});if(typeof EventSource!=="undefined"){var ES=window.EventSource;window.EventSource=function(u,c){return new ES(p(u),c);};window.EventSource.prototype=ES.prototype;}if(typeof window.open==="function"){var wo=window.open;window.open=function(){var a=Array.prototype.slice.call(arguments);if(a.length>0)a[0]=p(a[0]);return wo.apply(this,a);};}if(typeof navigator!=="undefined"&&typeof navigator.sendBeacon==="function"){var sb=navigator.sendBeacon;navigator.sendBeacon=function(u,d){return sb.call(this,p(u),d);};}})();`
   return `<script data-moon-tunnel-shim="1">${script}</script>`
@@ -517,7 +535,8 @@ export function createTunnelManager(deps) {
   let closed = false
   let online = false
   let issue = ""
-  /** @type {Map<string, { size:number, started:boolean, chunks: Buffer[], headers: Record<string, string[]>, method: string, path: string, service: string, abort: AbortController }>} */
+  /** @typedef {{ size:number, started:boolean, chunks: Buffer[], headers: Record<string, string[]>, method: string, path: string, service: string, abort: AbortController, websocket:boolean, peer?: WebSocket }} RequestEntry */
+  /** @type {Map<string,RequestEntry>} */
   const activeRequests = new Map()
 
   function ensureLoaded() {
@@ -595,7 +614,7 @@ export function createTunnelManager(deps) {
 
   function sendRegistration() {
     const services = enabledMounts().map((m) => m.name)
-    sendFrame({ type: "register", services })
+    sendFrame({ type: "register", services, websocket: true })
   }
 
   /**
@@ -616,13 +635,138 @@ export function createTunnelManager(deps) {
     sendFrame({ type: "res_end", id: reqId })
   }
 
+  /**
+   * The request stays registered until the upstream socket closes. Revocation,
+   * relay disconnect and browser cancellation use the same abort path as HTTP.
+   * @param {string} id
+   * @param {RequestEntry} entry
+   * @param {URL} url
+   * @param {Record<string,string>} headers
+   * @param {string} base
+   * @param {URL} target
+   */
+  function openWebSocket(id, entry, url, headers, base, target) {
+    url.protocol = "ws:"
+    const protocols = Object.entries(entry.headers)
+      .filter(([name]) => name.toLowerCase() === "sec-websocket-protocol")
+      .flatMap(([, values]) => values.flatMap((value) => value.split(",")))
+      .map((value) => value.trim())
+      .filter(Boolean)
+    const peer = new WebSocket(url, protocols, {
+      headers,
+      followRedirects: false,
+      handshakeTimeout: 15000,
+      perMessageDeflate: false,
+      maxPayload: WS_MESSAGE_LIMIT,
+    })
+    entry.peer = peer
+    return new Promise((resolve) => {
+      let opened = false
+      let failure = 502
+      /** @type {string[]} */
+      let cookies = []
+      const abort = () => {
+        if (peer.readyState !== WebSocket.CLOSING) peer.terminate()
+      }
+      entry.abort.signal.addEventListener("abort", abort, { once: true })
+      peer.on("upgrade", (res) => {
+        cookies = (res.headers["set-cookie"] || []).map((cookie) =>
+          rewriteSetCookiePath(cookie, base, target)
+        )
+      })
+      peer.on("unexpected-response", (_request, res) => {
+        if (res.statusCode >= 400 && res.statusCode <= 599)
+          failure = res.statusCode
+        res.destroy()
+        peer.terminate()
+      })
+      peer.on("error", () => {
+        // ws emits close after error, including failed handshakes.
+        if (peer.readyState === WebSocket.OPEN) peer.terminate()
+      })
+      peer.on("open", () => {
+        if (entry.abort.signal.aborted) return peer.terminate()
+        opened = true
+        sendFrame({
+          type: "ws_ready",
+          id,
+          protocol: peer.protocol,
+          headers: { "set-cookie": cookies },
+        })
+      })
+      peer.on("message", (data, binary) => {
+        if (entry.abort.signal.aborted || peer.readyState !== WebSocket.OPEN)
+          return
+        if (!ws || ws.bufferedAmount > WS_QUEUE_LIMIT) {
+          peer.close(1013, "tunnel congested")
+          return
+        }
+        const bytes = Array.isArray(data)
+          ? Buffer.concat(data)
+          : Buffer.isBuffer(data)
+            ? data
+            : Buffer.from(data)
+        sendFrame({
+          type: "ws_message",
+          id,
+          binary,
+          data: bytes.toString("base64"),
+        })
+      })
+      peer.once("close", (status, reason) => {
+        entry.abort.signal.removeEventListener("abort", abort)
+        if (!entry.abort.signal.aborted) {
+          if (opened)
+            sendFrame({
+              type: "ws_close",
+              id,
+              status: status === 1006 ? 1011 : status,
+              error: reason.toString(),
+            })
+          else sendImmediate(id, failure, {})
+        }
+        resolve(undefined)
+      })
+    })
+  }
+
+  function receiveWebSocket(frame) {
+    const peer = activeRequests.get(frame.id)?.peer
+    if (!peer || peer.readyState !== WebSocket.OPEN) return
+    if (frame.type === "ws_close") {
+      const code = frame.status
+      const valid =
+        (code >= 1000 && code <= 1014 && ![1004, 1005, 1006].includes(code)) ||
+        (code >= 3000 && code <= 4999)
+      if (
+        Number.isInteger(code) &&
+        valid &&
+        typeof (frame.error ?? "") === "string" &&
+        Buffer.byteLength(frame.error ?? "") <= 123
+      )
+        peer.close(code, frame.error)
+      else peer.close()
+      return
+    }
+    if (typeof (frame.data ?? "") !== "string")
+      return peer.close(1002, "invalid data")
+    const bytes = Buffer.from(frame.data || "", "base64")
+    if (bytes.length > WS_MESSAGE_LIMIT) peer.close(1009, "message too large")
+    else if (peer.bufferedAmount + bytes.length > WS_QUEUE_LIMIT)
+      peer.close(1013, "slow consumer")
+    else peer.send(bytes, { binary: frame.binary === true })
+  }
+
   async function handleIncomingRequest(reqId) {
     const entry = activeRequests.get(reqId)
     if (!entry) return
     if (entry.abort.signal.aborted) return
 
     const mount = enabledMounts().find((m) => m.name === entry.service)
-    if (!mount) {
+    if (
+      !mount ||
+      (entry.websocket && (mount.builtIn || entry.method !== "GET"))
+    ) {
       sendImmediate(
         reqId,
         404,
@@ -643,7 +787,7 @@ export function createTunnelManager(deps) {
     const isHttps = relay.protocol === "https:"
     const mountBasePath = `/moon/t/${tunnelId}/${mount.name}`
     const accept = getHeader(entry.headers, "accept")
-    const wantsHtml = accept.includes("text/html")
+    const wantsHtml = !entry.websocket && accept.includes("text/html")
     const methodUpper = entry.method.toUpperCase()
     const bodyBuf =
       entry.chunks.length > 0 ? Buffer.concat(entry.chunks) : Buffer.alloc(0)
@@ -816,6 +960,17 @@ export function createTunnelManager(deps) {
         relay.port || (isHttps ? "443" : "80")
       forwardHeaders["x-forwarded-prefix"] = mountBasePath
       forwardHeaders["x-forwarded-proto"] = isHttps ? "https" : "http"
+    }
+
+    if (entry.websocket) {
+      return openWebSocket(
+        reqId,
+        entry,
+        parsedTarget,
+        forwardHeaders,
+        mountBasePath,
+        target
+      )
     }
 
     let responseStarted = false
@@ -1102,6 +1257,7 @@ export function createTunnelManager(deps) {
         case "req_start": {
           if (activeRequests.has(frame.id)) break
           activeRequests.set(frame.id, {
+            websocket: frame.websocket === true,
             size: 0,
             started: false,
             chunks: [],
@@ -1142,6 +1298,10 @@ export function createTunnelManager(deps) {
             })
           break
         }
+        case "ws_message":
+        case "ws_close":
+          receiveWebSocket(frame)
+          break
         case "abort": {
           const entry = activeRequests.get(frame.id)
           if (entry) {
