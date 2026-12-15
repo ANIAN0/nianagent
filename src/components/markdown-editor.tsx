@@ -1,4 +1,3 @@
-import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import { useEffect, useRef, useState } from "react"
 import { EditorState, RangeSetBuilder } from "@codemirror/state"
 import {
@@ -36,6 +35,8 @@ import {
   Quote,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { cn } from "@/lib/utils"
 
 type ViewMode = "edit" | "split" | "preview"
 
@@ -235,16 +236,16 @@ const editorTheme = EditorView.theme({
     fontStyle: "italic",
   },
   ".cm-md-code": {
-    color: "#0f766e",
+    color: "var(--primary)",
     backgroundColor: "color-mix(in oklab, var(--muted) 70%, transparent)",
     borderRadius: "4px",
     padding: "0 3px",
   },
   ".cm-md-codeblock": {
-    color: "#0f766e",
+    color: "var(--primary)",
   },
   ".cm-md-link": {
-    color: "#2563eb",
+    color: "var(--chart-2)",
     textDecoration: "underline",
   },
   "&.cm-focused": {
@@ -372,7 +373,7 @@ export function MarkdownEditor({
             disabled={!showEditor}
             onClick={() => prefixLine("## ")}
           >
-            <Heading2 className="size-3.5" />
+            <Heading2 />
           </Button>
           <Button
             type="button"
@@ -384,7 +385,7 @@ export function MarkdownEditor({
             disabled={!showEditor}
             onClick={() => wrapSelection("**", "**", "加粗文本")}
           >
-            <Bold className="size-3.5" />
+            <Bold />
           </Button>
           <Button
             type="button"
@@ -396,7 +397,7 @@ export function MarkdownEditor({
             disabled={!showEditor}
             onClick={() => wrapSelection("*", "*", "斜体文本")}
           >
-            <Italic className="size-3.5" />
+            <Italic />
           </Button>
           <Button
             type="button"
@@ -408,7 +409,7 @@ export function MarkdownEditor({
             disabled={!showEditor}
             onClick={() => wrapSelection("`", "`", "code")}
           >
-            <Code className="size-3.5" />
+            <Code />
           </Button>
           <Button
             type="button"
@@ -420,7 +421,7 @@ export function MarkdownEditor({
             disabled={!showEditor}
             onClick={() => wrapSelection("```\n", "\n```", "代码内容")}
           >
-            <FileCode2 className="size-3.5" />
+            <FileCode2 />
           </Button>
           <Button
             type="button"
@@ -432,7 +433,7 @@ export function MarkdownEditor({
             disabled={!showEditor}
             onClick={() => prefixLine("- ")}
           >
-            <List className="size-3.5" />
+            <List />
           </Button>
           <Button
             type="button"
@@ -444,62 +445,56 @@ export function MarkdownEditor({
             disabled={!showEditor}
             onClick={() => prefixLine("> ")}
           >
-            <Quote className="size-3.5" />
+            <Quote />
           </Button>
         </div>
 
-        <div
-          role="group"
-          aria-label="编辑器视图模式"
-          className="inline-flex h-7 items-center rounded-md bg-muted p-0.5"
-        >
-          {(
-            [
-              { id: "edit", label: "编辑", icon: Pencil },
-              { id: "split", label: "分栏", icon: Columns2 },
-              { id: "preview", label: "预览", icon: Eye },
-            ] as const
-          ).map((item) => {
-            const Icon = item.icon
-            const active = mode === item.id
-            return (
-              <ButtonPrimitive
-                key={item.id}
-                type="button"
-                aria-pressed={active}
-                className={
-                  active
-                    ? "inline-flex h-full items-center gap-1 rounded-sm bg-background px-2 text-xs font-medium text-foreground shadow-2xs"
-                    : "inline-flex h-full items-center gap-1 rounded-sm px-2 text-xs text-muted-foreground hover:text-foreground"
-                }
-                onClick={() => setMode(item.id)}
-              >
-                <Icon className="size-3" />
-                {item.label}
-              </ButtonPrimitive>
-            )
-          })}
-        </div>
+        <Tabs value={mode} onValueChange={(next) => setMode(next as ViewMode)}>
+          <TabsList aria-label="编辑器视图模式" className="h-7">
+            {(
+              [
+                { id: "edit", label: "编辑", icon: Pencil },
+                { id: "split", label: "分栏", icon: Columns2 },
+                { id: "preview", label: "预览", icon: Eye },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon
+              return (
+                <TabsTrigger
+                  key={item.id}
+                  value={item.id}
+                  className="gap-1 px-2 text-xs"
+                >
+                  <Icon className="size-3" />
+                  {item.label}
+                </TabsTrigger>
+              )
+            })}
+          </TabsList>
+        </Tabs>
       </div>
 
       {/* 编辑与预览主体：固定稳定高度，切换模式或增删内容不引起弹窗跳动 */}
       <div
-        className={`grid shrink-0 overflow-hidden ${minHeightClass} ${
+        className={cn(
+          "grid shrink-0 overflow-hidden",
+          minHeightClass,
           mode === "split" ? "grid-cols-1 md:grid-cols-2" : "grid-cols-1"
-        }`}
+        )}
       >
         {showEditor && (
           <div
             ref={hostRef}
-            className={`h-full min-h-0 min-w-0 overflow-hidden ${
-              mode === "split" ? "border-b md:border-r md:border-b-0" : ""
-            }`}
+            className={cn(
+              "h-full min-h-0 min-w-0 overflow-hidden",
+              mode === "split" && "border-b md:border-r md:border-b-0"
+            )}
           />
         )}
         {showPreview && (
           <div className="moon-scrollbar h-full min-h-0 min-w-0 overflow-auto bg-card/40 p-4">
             {value.trim() ? (
-              <article className="space-y-3 text-xs leading-6 text-foreground [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[11px] [&_h1]:text-base [&_h1]:font-semibold [&_h2]:border-b [&_h2]:border-border [&_h2]:pb-1 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:text-xs [&_h3]:font-semibold [&_hr]:border-border [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5 [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:bg-muted/60 [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-border [&_th]:bg-muted/50 [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5">
+              <article className="flex flex-col gap-3 text-xs leading-6 text-foreground [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[11px] [&_h1]:text-base [&_h1]:font-semibold [&_h2]:border-b [&_h2]:border-border [&_h2]:pb-1 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:text-xs [&_h3]:font-semibold [&_hr]:border-border [&_ol]:flex [&_ol]:list-decimal [&_ol]:flex-col [&_ol]:gap-1 [&_ol]:pl-5 [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:bg-muted/60 [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-border [&_th]:bg-muted/50 [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_ul]:flex [&_ul]:list-disc [&_ul]:flex-col [&_ul]:gap-1 [&_ul]:pl-5">
                 <Markdown remarkPlugins={[remarkGfm]}>{value}</Markdown>
               </article>
             ) : (

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
 import { Button } from "@/components/ui/button"
-import { LoaderCircle, RotateCw } from "lucide-react"
+import { Spinner } from "@/components/ui/spinner"
+import { RotateCw } from "lucide-react"
 import "./submission-receipt.css"
 
 /** Read the original receipt without submitting the editable draft again. */
@@ -31,9 +32,9 @@ export function SubmissionReceipt({
           onClick={onCheck}
         >
           {checking ? (
-            <LoaderCircle
+            <Spinner
               data-icon="inline-start"
-              className="animate-spin motion-reduce:animate-none"
+              className="motion-reduce:animate-none"
             />
           ) : (
             <RotateCw data-icon="inline-start" />

@@ -3,7 +3,7 @@ import type { SessionConfigProps } from "./session-config.types"
 export type { SessionConfigProps } from "./session-config.types"
 import { HoverHint } from "@/components/feedback/hover-hint"
 
-import { ChevronDown, SlidersHorizontal, LoaderCircle } from "lucide-react"
+import { ChevronDown, SlidersHorizontal } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
 import {
@@ -13,8 +13,10 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
+  DialogFooter,
   DialogClose,
 } from "@/components/ui/dialog"
+import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 
 import { OperationFeedback } from "@/components/feedback/operation-feedback"
@@ -91,11 +93,7 @@ function SessionConfigPanel({
       disabled={disabled}
     >
       {loading ? (
-        <LoaderCircle
-          className="animate-spin"
-          data-icon="inline-start"
-          aria-label="正在读取会话配置"
-        />
+        <Spinner data-icon="inline-start" aria-label="正在读取会话配置" />
       ) : (
         <SlidersHorizontal data-icon="inline-start" />
       )}
@@ -147,8 +145,8 @@ function SessionConfigPanel({
             <DialogTitle className="text-base leading-6">
               会话配置
               {phase === "refreshing" && (
-                <LoaderCircle
-                  className="ml-2 inline size-3.5 animate-spin"
+                <Spinner
+                  className="ml-2 inline size-3.5"
                   aria-label="正在重新读取会话配置"
                 />
               )}
@@ -336,7 +334,7 @@ function SessionConfigPanel({
               />
             </div>
           )}
-          <div className="flex shrink-0 items-center justify-end gap-2 border-t px-6 py-4">
+          <DialogFooter className="mx-0 mb-0 shrink-0 rounded-none bg-transparent px-6 py-4 sm:items-center">
             {submissionBlocked && (
               <p
                 role="status"
@@ -353,9 +351,9 @@ function SessionConfigPanel({
               render={
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="outline"
                   disabled={requestBusy}
-                  className="h-9 w-[72px]"
+                  className="h-9 min-w-[72px]"
                 >
                   {submissionBlocked ? "关闭" : "取消"}
                 </Button>
@@ -363,7 +361,7 @@ function SessionConfigPanel({
             />
             <Button
               type="button"
-              className="h-9 w-[72px]"
+              className="h-9 min-w-[72px]"
               disabled={
                 phase !== "ready" ||
                 feedback?.recovery === "restart" ||
@@ -374,9 +372,10 @@ function SessionConfigPanel({
               }
               onClick={() => void apply()}
             >
+              {phase === "saving" && <Spinner data-icon="inline-start" />}
               {phase === "saving" ? "应用中…" : "应用"}
             </Button>
-          </div>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </>

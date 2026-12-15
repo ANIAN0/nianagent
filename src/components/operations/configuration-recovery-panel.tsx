@@ -6,7 +6,14 @@ import {
   useReducer,
   useState,
 } from "react"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import { OperationFeedback } from "@/components/feedback/operation-feedback"
 import { RecoveryAction } from "@/components/feedback/recovery-action"
 import {
@@ -278,106 +285,111 @@ export function ConfigurationRecoveryPanel<
             "应用已重新打开，正在核对同一个原请求。可用的配置副本保留在本机私有数据中，不会自动重发。",
         }
         return (
-          <div key={id} className="flex flex-col gap-2">
-            <OperationFeedback
-              notify={false}
-              title={`核对${requestLabel(record)}`}
-              {...issue}
-              actions={
-                <RecoveryAction
-                  issue={issue}
-                  onCheck={() => void check(record)}
-                  onReload={() => void check(record)}
-                  onRetry={() => void check(record)}
-                  disabled={busy.includes(id)}
-                  labels={{
-                    check: "核对原请求",
-                    reload: "核对原请求",
-                    retry: "核对原请求",
-                  }}
-                />
-              }
-            />
-            <details className="text-xs text-muted-foreground">
-              <summary className="cursor-pointer">请求身份</summary>
-              <dl className="mt-2 grid gap-1 break-all">
-                <div>对象 ID：{record.targetId}</div>
-                <div>原请求 ID：{record.operationRequestId}</div>
-              </dl>
-            </details>
-            <div className="flex flex-wrap gap-2">
-              {record.operation === "authStart" && (
+          <Card key={id} size="sm">
+            <CardContent className="flex flex-col gap-2">
+              <OperationFeedback
+                notify={false}
+                title={`核对${requestLabel(record)}`}
+                {...issue}
+                actions={
+                  <RecoveryAction
+                    issue={issue}
+                    onCheck={() => void check(record)}
+                    onReload={() => void check(record)}
+                    onRetry={() => void check(record)}
+                    disabled={busy.includes(id)}
+                    labels={{
+                      check: "核对原请求",
+                      reload: "核对原请求",
+                      retry: "核对原请求",
+                    }}
+                  />
+                }
+              />
+              <Collapsible className="text-xs text-muted-foreground">
+                <CollapsibleTrigger className="cursor-pointer hover:text-foreground">
+                  请求身份
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <dl className="mt-2 grid gap-1 break-all">
+                    <div>对象 ID：{record.targetId}</div>
+                    <div>原请求 ID：{record.operationRequestId}</div>
+                  </dl>
+                </CollapsibleContent>
+              </Collapsible>
+              <div className="flex flex-wrap gap-2">
+                {record.operation === "authStart" && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy.includes(id)}
+                    onClick={() => void check(record, true)}
+                  >
+                    结束原授权
+                  </Button>
+                )}
                 <Button
                   variant="outline"
                   size="sm"
                   disabled={busy.includes(id)}
-                  onClick={() => void check(record, true)}
+                  onClick={() =>
+                    setConfirmation({
+                      title: "放弃本机恢复记录？",
+                      description:
+                        "移除本机保留的请求身份和配置副本，不取消或撤销原请求；原请求仍可能提交。再次修改会产生新的请求，请先确认原操作结果。",
+                      label: "放弃恢复记录",
+                      destructive: true,
+                      action: () => {
+                        clearConfigurationDraftByIdentity(
+                          record,
+                          service.evidence === "demo"
+                        )
+                        finishConfigurationAttempt(
+                          record.operation,
+                          record.operationRequestId,
+                          service.evidence === "demo",
+                          true
+                        )
+                        onResolved()
+                      },
+                    })
+                  }
                 >
-                  结束原授权
+                  放弃恢复记录
                 </Button>
-              )}
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={busy.includes(id)}
-                onClick={() =>
-                  setConfirmation({
-                    title: "放弃本机恢复记录？",
-                    description:
-                      "移除本机保留的请求身份和配置副本，不取消或撤销原请求；原请求仍可能提交。再次修改会产生新的请求，请先确认原操作结果。",
-                    label: "放弃恢复记录",
-                    destructive: true,
-                    action: () => {
-                      clearConfigurationDraftByIdentity(
-                        record,
-                        service.evidence === "demo"
-                      )
-                      finishConfigurationAttempt(
-                        record.operation,
-                        record.operationRequestId,
-                        service.evidence === "demo",
-                        true
-                      )
-                      onResolved()
-                    },
-                  })
-                }
-              >
-                放弃恢复记录
-              </Button>
-            </div>
-          </div>
+              </div>
+            </CardContent>
+          </Card>
         )
       })}
       {onRestoreDraft &&
         drafts.map((record) => (
-          <div
-            key={`draft:${record.operationRequestId}`}
-            className="flex flex-wrap items-center gap-2"
-          >
-            <span className="text-[13px] text-muted-foreground">
-              {requestLabel(record)}的配置副本已保留
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                try {
-                  onRestoreDraft(record)
-                } catch {
-                  setActionIssue({
-                    code: "recovery_storage_unavailable",
-                    severity: "error",
-                    recovery: "none",
-                    message:
-                      "本机配置恢复副本暂不能读取。原副本保留，请重新读取本机恢复记录。",
-                  })
-                }
-              }}
-            >
-              打开保留的配置副本
-            </Button>
-          </div>
+          <Card key={`draft:${record.operationRequestId}`} size="sm">
+            <CardContent className="flex flex-wrap items-center gap-2">
+              <span className="text-[13px] text-muted-foreground">
+                {requestLabel(record)}的配置副本已保留
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  try {
+                    onRestoreDraft(record)
+                  } catch {
+                    setActionIssue({
+                      code: "recovery_storage_unavailable",
+                      severity: "error",
+                      recovery: "none",
+                      message:
+                        "本机配置恢复副本暂不能读取。原副本保留，请重新读取本机恢复记录。",
+                    })
+                  }
+                }}
+              >
+                打开保留的配置副本
+              </Button>
+            </CardContent>
+          </Card>
         ))}
       {notice &&
         (finalIssue ? (
@@ -387,9 +399,9 @@ export function ConfigurationRecoveryPanel<
             {...finalIssue}
           />
         ) : (
-          <p role="status" className="text-sm text-muted-foreground">
-            {notice}
-          </p>
+          <Alert>
+            <AlertDescription role="status">{notice}</AlertDescription>
+          </Alert>
         ))}
       {actionIssue && (
         <OperationFeedback

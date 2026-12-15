@@ -1,5 +1,6 @@
 import { HoverHint } from "@/components/feedback/hover-hint"
-import { Image, ImageOff, LoaderCircle } from "lucide-react"
+import { Image, ImageOff } from "lucide-react"
+import { Spinner } from "@/components/ui/spinner"
 import type { MaterialThumbnailStatus } from "./use-material-thumbnail"
 import "./material-thumbnail.css"
 
@@ -52,7 +53,7 @@ export function MaterialThumbnail({
         {status === "failed" ? (
           <ImageOff aria-hidden />
         ) : status === "loading" ? (
-          <LoaderCircle className="animate-spin" aria-hidden />
+          <Spinner aria-hidden />
         ) : (
           <Image aria-hidden />
         )}

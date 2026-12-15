@@ -33,6 +33,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { cn } from "@/lib/utils"
 import type { ComposerTool } from "@/lib/composer/types"
 
 /** All rows use the same column axes; long content can increase row height. */
@@ -71,7 +72,10 @@ function ToolOptionRow({
       <TableCell>
         <label
           htmlFor={checkboxId}
-          className={`block min-w-0 break-all ${unavailable && !checked ? "cursor-default" : "cursor-pointer"}`}
+          className={cn(
+            "block min-w-0 break-all",
+            unavailable && !checked ? "cursor-default" : "cursor-pointer"
+          )}
         >
           <span className="font-medium">{tool.name}</span>
           <TableCellDescription className="mt-0.5">

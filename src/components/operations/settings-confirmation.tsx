@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
 import type { ReactNode } from "react"
 import { OperationFeedback } from "@/components/feedback/operation-feedback"
 import {
@@ -79,6 +80,7 @@ export function SettingsConfirmDialog({
             disabled={busy || confirmDisabled}
             onClick={onConfirm}
           >
+            {busy && <Spinner data-icon="inline-start" />}
             {busy ? busyMessage : value?.label}
           </Button>
         </DialogFooter>

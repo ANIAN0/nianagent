@@ -36,7 +36,6 @@ export function SelectedMaterials({
       )
     : allMaterials
   const [active, setActive] = useState<Material | null>(null)
-  const [previewError, setPreviewError] = useState("")
   const rail = useRef<HTMLDivElement>(null)
   const previousCount = useRef(materials.length)
   const [edges, setEdges] = useState({ left: false, right: false })
@@ -149,7 +148,6 @@ export function SelectedMaterials({
                 cwd={cwd}
                 onRemove={onRemove}
                 onPreview={(material) => {
-                  setPreviewError("")
                   setActive(material)
                 }}
                 onRetry={
@@ -161,7 +159,6 @@ export function SelectedMaterials({
               />
             ))}
           </AttachmentGroup>
-          {previewError && <p role="alert">{previewError}</p>}
           <MaterialRailNavigation
             left={edges.left}
             right={edges.right}

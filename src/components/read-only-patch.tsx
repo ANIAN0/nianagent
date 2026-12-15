@@ -47,7 +47,10 @@ export function ReadOnlyPatch({
       </CodeBlock>
     )
   return (
-    <PageErrorBoundary>
+    <PageErrorBoundary
+      title="差异视图未能加载"
+      description="文件内容未受影响，可尝试重新显示。"
+    >
       <Suspense fallback={<p role="status">正在加载差异查看器…</p>}>
         <Patch
           patch={patch}

@@ -1,6 +1,7 @@
 import { HoverHint } from "@/components/feedback/hover-hint"
-import { FileText, Image, LoaderCircle, RotateCcw, X } from "lucide-react"
+import { FileText, Image, RotateCcw, X } from "lucide-react"
 import { useId } from "react"
+import { Spinner } from "@/components/ui/spinner"
 import {
   Attachment,
   AttachmentActions,
@@ -106,7 +107,7 @@ export function MaterialChip({
             className={image ? "size-full rounded-[inherit]" : undefined}
           >
             {state === "processing" ? (
-              <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+              <Spinner className="motion-reduce:animate-none" />
             ) : image && state === "done" ? (
               <MaterialThumbnail
                 name={material.name}
@@ -132,7 +133,7 @@ export function MaterialChip({
           </AttachmentMedia>
         )}
         {skill && state === "processing" && (
-          <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
+          <Spinner className="size-3.5 motion-reduce:animate-none" />
         )}
         {skill && retry && <RotateCcw className="size-3.5" />}
         <AttachmentContent className={image ? "sr-only" : undefined}>

@@ -6,12 +6,12 @@ import {
   ChevronDown,
   Check,
   Plus,
-  LoaderCircle,
   CircleAlert,
   Info,
   TriangleAlert,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
 import { RecoveryAction } from "@/components/feedback/recovery-action"
 import {
   feedbackFromError,
@@ -183,14 +183,14 @@ export function WorkspacePicker({
       )}
     >
       {pending ? (
-        <LoaderCircle
+        <Spinner
           data-icon="inline-start"
-          className="animate-spin motion-reduce:animate-none"
+          className="motion-reduce:animate-none"
         />
       ) : workspace ? (
-        <FolderOpen className="size-4" data-icon="inline-start" />
+        <FolderOpen data-icon="inline-start" />
       ) : (
-        <Folder className="size-4" data-icon="inline-start" />
+        <Folder data-icon="inline-start" />
       )}
       <span className="truncate">
         {loading || (busy && busyAction === "read")
@@ -199,7 +199,7 @@ export function WorkspacePicker({
             ? "正在选择工作目录…"
             : (workspace?.name ?? "选择工作目录")}
       </span>
-      <ChevronDown className="size-3 text-caption" data-icon="inline-end" />
+      <ChevronDown className="text-caption" data-icon="inline-end" />
     </Button>
   )
   return (

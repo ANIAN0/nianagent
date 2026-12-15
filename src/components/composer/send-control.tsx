@@ -23,7 +23,7 @@ export function SendControl({
         aria-label="发送"
         disabled={disabled}
       >
-        <ArrowUp className="size-4" />
+        <ArrowUp />
       </InputGroupButton>
     </HoverHint>
   )
