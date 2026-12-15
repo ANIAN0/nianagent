@@ -351,17 +351,17 @@ export function PluginSidebar({
                               data-tab-key={key}
                               title={tab.title || entry.title}
                             >
-                              {Icon && <Icon />}
+                              {Icon && <Icon data-icon="inline-start" />}
                               <span className="truncate">
                                 {tab.title || entry.title}
                               </span>
                               {!!entry.pending && (
-                                <span
-                                  className="plugin-tab-pending"
+                                <Badge
+                                  variant="secondary"
                                   aria-label={`${entry.pending} 项待回复`}
                                 >
                                   待回复
-                                </span>
+                                </Badge>
                               )}
                             </TabsTrigger>
                             <Button

@@ -9,7 +9,6 @@ import {
   Kanban,
   KeyRound,
   Languages,
-  LoaderCircle,
   MessagesSquare,
   Monitor,
   NotebookPen,
@@ -24,8 +23,15 @@ import {
   X,
 } from "lucide-react"
 import { cn } from "cn"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "@/components/ui/input-group"
+import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import type {
   PluginDescriptor,
@@ -131,17 +137,14 @@ export function PluginSearch({
   onChange: (value: string) => void
 }) {
   return (
-    <div className="relative min-w-0 flex-[1_1_15rem]">
-      <Search
-        className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
-        aria-hidden="true"
-      />
-      <Input
-        variant="compact"
+    <InputGroup className="min-w-0 flex-[1_1_15rem]">
+      <InputGroupAddon>
+        <Search aria-hidden="true" />
+      </InputGroupAddon>
+      <InputGroupInput
         aria-label={label}
         placeholder={label}
         value={value}
-        className="pr-8 pl-8"
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Escape" && value) {
@@ -151,18 +154,17 @@ export function PluginSearch({
         }}
       />
       {value && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label="清除搜索"
-          className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-          onClick={() => onChange("")}
-        >
-          <X />
-        </Button>
+        <InputGroupAddon align="inline-end">
+          <InputGroupButton
+            size="icon-xs"
+            aria-label="清除搜索"
+            onClick={() => onChange("")}
+          >
+            <X />
+          </InputGroupButton>
+        </InputGroupAddon>
       )}
-    </div>
+    </InputGroup>
   )
 }
 
@@ -173,13 +175,21 @@ export type PluginStatusTone =
   | "pending"
   | "dev"
 
-const statusToneClasses: Record<PluginStatusTone, string> = {
-  destructive: "bg-destructive/12 text-destructive dark:bg-destructive/20",
-  warning:
-    "bg-amber-500/12 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300",
-  update: "bg-primary/10 text-primary dark:bg-primary/20",
-  pending: "bg-muted text-muted-foreground",
-  dev: "bg-violet-500/12 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300",
+const statusToneVariants: Record<
+  PluginStatusTone,
+  {
+    variant: "destructive" | "outline" | "default" | "secondary"
+    className?: string
+  }
+> = {
+  destructive: { variant: "destructive" },
+  warning: {
+    variant: "outline",
+    className: "border-status-warning/35 bg-status-warning/10 text-foreground",
+  },
+  update: { variant: "default" },
+  pending: { variant: "secondary" },
+  dev: { variant: "secondary" },
 }
 
 export function PluginStatusTag({
@@ -191,19 +201,14 @@ export function PluginStatusTag({
   label: string
   title?: string
 }) {
+  const { variant, className } = statusToneVariants[tone]
   return (
-    <span
-      title={title}
-      className={cn(
-        "inline-flex h-5 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] leading-none font-medium select-none",
-        statusToneClasses[tone]
-      )}
-    >
+    <Badge title={title} variant={variant} className={className}>
       {tone === "pending" && (
-        <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />
+        <Spinner data-icon="inline-start" aria-hidden="true" />
       )}
       {label}
-    </span>
+    </Badge>
   )
 }
 
@@ -234,9 +239,7 @@ export function PluginOpenButton({
         onClick()
       }}
     >
-      {pending && (
-        <LoaderCircle data-icon="inline-start" className="animate-spin" />
-      )}
+      {pending && <Spinner data-icon="inline-start" />}
       {pending ? "正在打开…" : "打开"}
       {!pending && external && <ExternalLink data-icon="inline-end" />}
     </Button>
@@ -274,9 +277,9 @@ export function PluginEnableSwitch({
         onCheckedChange={onToggle}
       />
       {toggling && (
-        <LoaderCircle
+        <Spinner
           aria-hidden="true"
-          className="pointer-events-none absolute left-1/2 size-3 -translate-x-1/2 animate-spin text-foreground"
+          className="pointer-events-none absolute left-1/2 size-3 -translate-x-1/2 text-foreground"
         />
       )}
     </span>

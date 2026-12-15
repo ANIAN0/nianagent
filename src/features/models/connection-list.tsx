@@ -148,7 +148,7 @@ export function ConnectionList({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <InputGroup className="h-8 w-full max-w-xs">
                   <InputGroupAddon>
-                    <Search className="size-3.5" />
+                    <Search />
                   </InputGroupAddon>
                   <InputGroupInput
                     aria-label="搜索连接"
@@ -175,13 +175,7 @@ export function ConnectionList({
                   )}
                 </InputGroup>
 
-                <Button
-                  type="button"
-                  size="sm"
-                  className="h-8"
-                  disabled={busy}
-                  onClick={onAdd}
-                >
+                <Button type="button" disabled={busy} onClick={onAdd}>
                   <Plus data-icon="inline-start" />
                   添加连接
                 </Button>
@@ -269,9 +263,8 @@ export function ConnectionList({
                                 render={
                                   <Button
                                     type="button"
-                                    size="icon-sm"
+                                    size="icon"
                                     variant="ghost"
-                                    className="size-8"
                                     disabled={itemBusy}
                                     aria-label={`${item.name} 的操作`}
                                   >

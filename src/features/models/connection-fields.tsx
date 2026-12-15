@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { ChevronDown } from "lucide-react"
+import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import {
   Collapsible,
@@ -159,15 +160,14 @@ export function ConnectionFields({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="sm"
-                  className="-ml-2 h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  className="-ml-2 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
                 >
                   <ChevronDown
-                    className={
-                      headersOpen
-                        ? "size-3.5 transition-transform"
-                        : "size-3.5 -rotate-90 transition-transform"
-                    }
+                    data-icon="inline-start"
+                    className={cn(
+                      "transition-transform",
+                      !headersOpen && "-rotate-90"
+                    )}
                   />
                   高级设置（自定义请求头）
                 </Button>

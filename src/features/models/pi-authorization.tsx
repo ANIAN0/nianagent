@@ -12,6 +12,7 @@ import {
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Spinner } from "@/components/ui/spinner"
 import { Field, FieldLabel } from "@/components/ui/field"
 import {
   Select,
@@ -366,7 +367,13 @@ export function PiAuthorization({
         </DialogHeader>
         <div className="flex max-h-[55vh] flex-col gap-3 overflow-auto text-sm">
           {!state && !failure && !closing && (
-            <p role="status">正在连接授权服务…</p>
+            <p
+              role="status"
+              className="flex items-center gap-2 text-muted-foreground"
+            >
+              <Spinner />
+              正在连接授权服务…
+            </p>
           )}
           {state?.events.map((event, index) => (
             <div key={index} className="flex flex-col gap-2">
@@ -391,7 +398,7 @@ export function PiAuthorization({
               {event.links?.map((link) => (
                 <Button
                   key={link.url}
-                  variant="link"
+                  variant="outline"
                   onClick={() => void open(link.url)}
                 >
                   {link.label || "打开服务链接"}
@@ -469,12 +476,20 @@ export function PiAuthorization({
             />
           )}
           {closing && (
-            <p role="status" className="text-muted-foreground">
+            <p
+              role="status"
+              className="flex items-center gap-2 text-muted-foreground"
+            >
+              <Spinner />
               正在取消授权并读取连接状态…
             </p>
           )}
           {state?.status === "pending" && !closing && !cancelRequested && (
-            <p role="status" className="text-muted-foreground">
+            <p
+              role="status"
+              className="flex items-center gap-2 text-muted-foreground"
+            >
+              <Spinner />
               {state.stage === "preparing"
                 ? "正在保存连接并准备授权；可随时取消。"
                 : state.stage === "settling"

@@ -1,4 +1,5 @@
-import { Card, CardContent } from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Separator } from "@/components/ui/separator"
 
 const groups = [
   {
@@ -36,11 +37,14 @@ export function ArchitectureSettings() {
           </p>
         </header>
         <Card>
+          <CardHeader>
+            <CardTitle className="font-mono text-sm font-semibold">
+              Moon /
+            </CardTitle>
+          </CardHeader>
+          <Separator />
           <CardContent>
             <figure aria-label="按职责分组的项目文件树">
-              <figcaption className="mb-3 font-mono text-sm font-semibold">
-                Moon /
-              </figcaption>
               {groups.map(({ title, root, files }) => (
                 <div
                   key={root}

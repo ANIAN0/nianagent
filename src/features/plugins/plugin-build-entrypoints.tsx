@@ -7,10 +7,13 @@ import { Input } from "@/components/ui/input"
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Separator } from "@/components/ui/separator"
+import { Spinner } from "@/components/ui/spinner"
 import { rpcCall } from "@/lib/rpc/client"
 import type {
   PluginCliReceipt,
@@ -96,15 +99,12 @@ export function PluginBuildEntrypoints({
   )
     return null
   return (
-    <div
-      className="flex min-w-0 flex-col gap-3 border-t border-border/60 pt-4"
-      aria-label="插件调试入口"
-    >
+    <div className="flex min-w-0 flex-col gap-3" aria-label="插件调试入口">
+      <Separator />
       {plugin.staticService && (
         <Button
           type="button"
           variant="outline"
-          size="sm"
           className="self-start"
           disabled={busy}
           onClick={() =>
@@ -133,11 +133,13 @@ export function PluginBuildEntrypoints({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {commands.map((name) => (
-                  <SelectItem key={name} value={name}>
-                    {name}
-                  </SelectItem>
-                ))}
+                <SelectGroup>
+                  {commands.map((name) => (
+                    <SelectItem key={name} value={name}>
+                      {name}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
               </SelectContent>
             </Select>
           </Field>
@@ -184,6 +186,7 @@ export function PluginBuildEntrypoints({
               })
             }
           >
+            {runningCli && <Spinner data-icon="inline-start" />}
             {runningCli ? "执行中…" : "运行"}
           </Button>
           {runningCli && (

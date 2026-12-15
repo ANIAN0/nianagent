@@ -1,16 +1,19 @@
 import { useEffect, useState } from "react"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { notifyToast } from "@/components/ui/notification-toast"
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Spinner } from "@/components/ui/spinner"
 import type { ProxyMode, ProxyPreferences } from "@/contracts/desktop.generated"
 import { desktopCall, DesktopCommandError } from "./desktop-service"
 
@@ -78,9 +81,9 @@ export function ProxySettings() {
               void save()
             }}
           >
-            <div className="flex flex-wrap items-end gap-3">
-              <div className="grid gap-2">
-                <Label htmlFor="app-proxy-mode">代理模式</Label>
+            <FieldGroup className="flex-row flex-wrap items-end gap-3">
+              <Field className="w-auto">
+                <FieldLabel htmlFor="app-proxy-mode">代理模式</FieldLabel>
                 <Select<ProxyMode>
                   value={draft.mode}
                   disabled={saving}
@@ -90,15 +93,17 @@ export function ProxySettings() {
                     <SelectValue>{modeLabels[draft.mode]}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="system">跟随系统</SelectItem>
-                    <SelectItem value="direct">直接连接</SelectItem>
-                    <SelectItem value="manual">手动设置</SelectItem>
+                    <SelectGroup>
+                      <SelectItem value="system">跟随系统</SelectItem>
+                      <SelectItem value="direct">直接连接</SelectItem>
+                      <SelectItem value="manual">手动设置</SelectItem>
+                    </SelectGroup>
                   </SelectContent>
                 </Select>
-              </div>
+              </Field>
               {draft.mode === "manual" && (
-                <div className="grid min-w-48 flex-1 gap-2">
-                  <Label htmlFor="app-proxy-url">HTTP 代理地址</Label>
+                <Field className="min-w-48 flex-1">
+                  <FieldLabel htmlFor="app-proxy-url">HTTP 代理地址</FieldLabel>
                   <Input
                     id="app-proxy-url"
                     type="url"
@@ -110,7 +115,7 @@ export function ProxySettings() {
                     disabled={saving}
                     required
                   />
-                </div>
+                </Field>
               )}
               <Button
                 type="submit"
@@ -121,9 +126,10 @@ export function ProxySettings() {
                     (draft.mode !== "manual" || draft.url.trim() === saved.url))
                 }
               >
+                {saving && <Spinner data-icon="inline-start" />}
                 保存
               </Button>
-            </div>
+            </FieldGroup>
             <p className="text-xs text-muted-foreground">
               {draft.mode === "system" &&
                 "插件联网优先使用代理环境变量，其次使用 Windows 静态代理。仅配置 PAC 或自动检测的网络请选手动设置。"}
@@ -131,20 +137,22 @@ export function ProxySettings() {
             </p>
           </form>
         ) : loadError ? (
-          <div className="flex flex-wrap items-center gap-3" role="alert">
-            <span>{loadError}</span>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setLoadError("")
-                setAttempt((value) => value + 1)
-              }}
-            >
-              重试
-            </Button>
-          </div>
+          <Alert variant="destructive">
+            <AlertDescription className="flex flex-wrap items-center gap-3">
+              <span>{loadError}</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setLoadError("")
+                  setAttempt((value) => value + 1)
+                }}
+              >
+                重试
+              </Button>
+            </AlertDescription>
+          </Alert>
         ) : (
           <p role="status" className="text-sm text-muted-foreground">
             正在读取代理设置…

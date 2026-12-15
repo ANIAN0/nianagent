@@ -51,7 +51,7 @@ export function McpVariableFields({
             />
             <Button
               type="button"
-              size="icon-sm"
+              size="icon"
               variant="ghost"
               disabled={disabled}
               aria-label={`删除${label} ${index + 1}`}
@@ -69,7 +69,7 @@ export function McpVariableFields({
           disabled={disabled}
           onClick={() => onChange([...value, { name: "", value: "" }])}
         >
-          <Plus />
+          <Plus data-icon="inline-start" />
           添加{label}
         </Button>
       </div>

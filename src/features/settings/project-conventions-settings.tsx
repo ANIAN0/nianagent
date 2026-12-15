@@ -1,9 +1,3 @@
-const conventionAnchors = [
-  { id: "core-capabilities", label: "约定一 · 核心能力清单" },
-  { id: "runtime-iron-laws", label: "约定二 · 运行时与性能铁律" },
-  { id: "architecture-boundaries", label: "约定三 · 核心与插件分层边界" },
-] as const
-
 const capabilityGroups = [
   {
     title: "运行托管与诊断",
@@ -153,24 +147,13 @@ export function ProjectConventionsSettings() {
   return (
     <div className="settings-page">
       <div className="settings-page-inner">
-        <header className="space-y-3">
+        <header className="flex flex-col gap-3">
           <div>
             <h2>项目约定</h2>
             <p>
               按独立约定沉淀核心与插件共同遵守的工程底线；新增项目级规范时按条目追加。
             </p>
           </div>
-          <nav aria-label="项目约定目录" className="flex flex-wrap gap-2">
-            {conventionAnchors.map(({ id, label }) => (
-              <a
-                key={id}
-                href={`#${id}`}
-                className="rounded-md border px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              >
-                {label}
-              </a>
-            ))}
-          </nav>
         </header>
 
         <section
@@ -184,7 +167,7 @@ export function ProjectConventionsSettings() {
               开发可插拔功能时，以下能力由核心统一提供。每项说明列出了可用入口和核心负责的部分。
             </p>
           </header>
-          <div className="space-y-6">
+          <div className="flex flex-col gap-6">
             {capabilityGroups.map(({ title, capabilities }) => (
               <section key={title}>
                 <h4 className="mb-2 text-sm font-semibold">{title}</h4>
@@ -245,7 +228,7 @@ export function ProjectConventionsSettings() {
               明确三层运行架构职责与插件四类资源分级，新功能与插件须先归类再接入。
             </p>
           </header>
-          <div className="space-y-6">
+          <div className="flex flex-col gap-6">
             <section>
               <h4 className="mb-2 text-sm font-semibold">三层运行架构</h4>
               <dl className="divide-y border-y">

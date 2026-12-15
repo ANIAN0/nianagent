@@ -25,10 +25,21 @@ import { Skeleton } from "@/components/ui/skeleton"
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Separator } from "@/components/ui/separator"
+import { Spinner } from "@/components/ui/spinner"
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import {
   Dialog,
   DialogContent,
@@ -40,6 +51,7 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
@@ -142,7 +154,7 @@ function PluginWorkspacePage({
             <ArrowLeft data-icon="inline-start" />
             返回插件
           </Button>
-          <span className="h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+          <Separator orientation="vertical" className="h-4 shrink-0" />
           <span className="min-w-0 truncate text-sm font-medium text-foreground">
             {plugin.name}
           </span>
@@ -186,6 +198,8 @@ function PluginWorkspacePage({
           {Page && plugin.state === "active" ? (
             <PageErrorBoundary
               key={`${plugin.id}:${pluginWebGeneration(plugin)}:${page?.id}`}
+              title={`${plugin.name} 页面渲染异常`}
+              description="插件界面遇到未捕获错误，已保存的数据不受影响。"
               onError={(error) => reportPluginRenderFailure(plugin, error)}
             >
               <Page
@@ -465,7 +479,7 @@ function PluginInstalledRow({
         >
           <Settings />
         </Button>
-        <span className="mx-0.5 h-4 w-px bg-border/70" aria-hidden="true" />
+        <Separator orientation="vertical" className="mx-0.5 h-4" />
         <PluginEnableSwitch
           plugin={plugin}
           pending={pending}
@@ -507,38 +521,35 @@ function RemovePluginDialog({
   }
   const label = plugin.installed ? "卸载" : "移除"
   return (
-    <Dialog
+    <AlertDialog
       open
       onOpenChange={(open) => {
         if (!open && !busy) onClose()
       }}
     >
-      <DialogContent showCloseButton={!busy} aria-busy={busy}>
-        <DialogHeader>
-          <DialogTitle>
+      <AlertDialogContent aria-busy={busy}>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
             {label} {plugin.name}
-          </DialogTitle>
-          <DialogDescription>
+          </AlertDialogTitle>
+          <AlertDialogDescription>
             {plugin.removableBuild
               ? "将停用插件并移除安装版本，保留插件配置和业务数据。"
               : plugin.sourceKind === "local"
                 ? "将从列表移除此来源，原文件会保留。"
                 : "将移除此来源及已安装的插件包。"}
-          </DialogDescription>
-        </DialogHeader>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
         {error && (
-          <Alert
-            className="border-destructive/30 text-destructive"
-            data-code={error.code}
-          >
+          <Alert variant="destructive" data-code={error.code}>
             <AlertTitle>{label}失败</AlertTitle>
             <AlertDescription className="break-words">
               {visiblePluginMessage(error.message, developerMode)}
             </AlertDescription>
           </Alert>
         )}
-        <DialogFooter>
-          <Button variant="ghost" disabled={busy} onClick={onClose}>
+        <AlertDialogFooter>
+          <Button variant="outline" disabled={busy} onClick={onClose}>
             取消
           </Button>
           <Button
@@ -546,11 +557,12 @@ function RemovePluginDialog({
             disabled={busy}
             onClick={() => void uninstall()}
           >
+            {busy && <Spinner data-icon="inline-start" />}
             {busy ? `正在${label}…` : label}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }
 
@@ -771,6 +783,7 @@ export function PluginWorkbench({ active }: { active: boolean }) {
             webError={web?.error || web?.runtimeError}
             developerMode={development}
             local={local}
+            ownsConfiguration={Boolean(web?.module?.ownsConfiguration)}
             onBack={() => showOverview()}
             onOpen={() => openPlugin(selected)}
             onDraft={(draft) => setPluginDraft(selected.id, draft)}
@@ -869,14 +882,16 @@ export function PluginWorkbench({ active }: { active: boolean }) {
                     }
                   />
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem onClick={() => setImportOpen(true)}>
-                      <Upload className="size-4" />
-                      导入外部插件…
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onClick={refresh}>
-                      <RefreshCw className="size-4" />
-                      刷新插件列表
-                    </DropdownMenuItem>
+                    <DropdownMenuGroup>
+                      <DropdownMenuItem onClick={() => setImportOpen(true)}>
+                        <Upload />
+                        导入外部插件…
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={refresh}>
+                        <RefreshCw />
+                        刷新插件列表
+                      </DropdownMenuItem>
+                    </DropdownMenuGroup>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
@@ -888,7 +903,7 @@ export function PluginWorkbench({ active }: { active: boolean }) {
             {development && <TabsTrigger value="developer">开发者</TabsTrigger>}
           </TabsList>
           {local && configCorrupted && (
-            <Alert className="border-destructive/30 text-destructive">
+            <Alert variant="destructive">
               <AlertTitle>插件配置无法读取</AlertTitle>
               <AlertDescription className="grid gap-3">
                 <span>
@@ -911,6 +926,7 @@ export function PluginWorkbench({ active }: { active: boolean }) {
                       })
                     }
                   >
+                    {recovering && <Spinner data-icon="inline-start" />}
                     {recovering ? "正在恢复…" : "备份并重置"}
                   </Button>
                 </div>
@@ -935,11 +951,13 @@ export function PluginWorkbench({ active }: { active: boolean }) {
                   <SelectValue>{filters.get(statusFilter)}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  {[...filters].map(([id, label]) => (
-                    <SelectItem key={id} value={id}>
-                      {label}
-                    </SelectItem>
-                  ))}
+                  <SelectGroup>
+                    {[...filters].map(([id, label]) => (
+                      <SelectItem key={id} value={id}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
                 </SelectContent>
               </Select>
             </div>

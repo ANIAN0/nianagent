@@ -18,6 +18,7 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
@@ -296,11 +297,13 @@ export function PluginBuildForm({
                     <SelectValue placeholder="从历史仓库快速选择" />
                   </SelectTrigger>
                   <SelectContent>
-                    {repositories.map((path) => (
-                      <SelectItem key={path} value={path}>
-                        {path}
-                      </SelectItem>
-                    ))}
+                    <SelectGroup>
+                      {repositories.map((path) => (
+                        <SelectItem key={path} value={path}>
+                          {path}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
                   </SelectContent>
                 </Select>
                 {repositories.includes(directory) && (
@@ -374,8 +377,7 @@ export function PluginBuildForm({
                   <Button
                     type="button"
                     variant="ghost"
-                    size="sm"
-                    className="h-6 px-2 text-xs"
+                    size="xs"
                     disabled={pending || availableIds.length === 0}
                     onClick={() =>
                       setSelectedIds(allSelected ? [] : availableIds)
@@ -432,12 +434,11 @@ export function PluginBuildForm({
           )}
 
           {workbenchNotice && (
-            <p
-              role="status"
-              className="rounded-md border border-border/70 bg-muted/40 px-3 py-2 text-xs leading-5 text-muted-foreground"
-            >
-              {workbenchNotice}
-            </p>
+            <Alert role="status">
+              <AlertDescription className="text-xs leading-5">
+                {workbenchNotice}
+              </AlertDescription>
+            </Alert>
           )}
 
           {mode === "develop" && packages && selectedIds.length === 1 && (
@@ -481,7 +482,7 @@ export function PluginBuildForm({
         )}
 
         <div className="flex flex-wrap items-center justify-end gap-3">
-          {submitBlockReason && (
+          {submitBlockReason && submitBlockReason !== workbenchNotice && (
             <span className="text-xs text-muted-foreground">
               {submitBlockReason}
             </span>

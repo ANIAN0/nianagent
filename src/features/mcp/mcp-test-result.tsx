@@ -86,7 +86,7 @@ export function McpTestResult({
                         {tool.description || "此服务未提供工具说明"}
                       </span>
                     </span>
-                    <ChevronDown />
+                    <ChevronDown data-icon="inline-end" />
                   </Button>
                 }
               />

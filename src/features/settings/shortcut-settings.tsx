@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react"
 import { invoke, isTauri } from "@tauri-apps/api/core"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader } from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Kbd } from "@/components/ui/kbd"
 import { Spinner } from "@/components/ui/spinner"
@@ -150,23 +151,23 @@ export function ShortcutSettings() {
 
         {!supported && <p>全局快捷键在 Moon Windows 桌面版可用。</p>}
         {listIssue && (
-          <div className="grid gap-2">
-            <div role="alert" className="text-sm text-destructive">
-              {listIssue}
-            </div>
-            <Button
-              className="w-fit"
-              size="sm"
-              variant="outline"
-              disabled={pending || !!recording}
-              onClick={() => {
-                setListIssue("")
-                setReload((value) => value + 1)
-              }}
-            >
-              重试
-            </Button>
-          </div>
+          <Alert variant="destructive">
+            <AlertDescription className="flex flex-wrap items-center gap-3">
+              <span>{listIssue}</span>
+              <Button
+                className="w-fit"
+                size="sm"
+                variant="outline"
+                disabled={pending || !!recording}
+                onClick={() => {
+                  setListIssue("")
+                  setReload((value) => value + 1)
+                }}
+              >
+                重试
+              </Button>
+            </AlertDescription>
+          </Alert>
         )}
         {supported && !rows && !listIssue && (
           <p role="status" className="flex items-center gap-2">
@@ -187,7 +188,7 @@ export function ShortcutSettings() {
             {[...grouped].map(([group, shortcuts]) => (
               <Card key={group}>
                 <CardHeader>
-                  <h3>{group}</h3>
+                  <CardTitle>{group}</CardTitle>
                 </CardHeader>
                 <CardContent className="divide-y divide-border border-t border-border">
                   {shortcuts.map((row) => {
@@ -198,7 +199,7 @@ export function ShortcutSettings() {
 
                     return (
                       <div key={row.id} className="settings-shortcut-row">
-                        <div className="min-w-0 space-y-1">
+                        <div className="flex min-w-0 flex-col gap-1">
                           <div className="text-sm font-medium wrap-anywhere">
                             {row.label}
                           </div>

@@ -16,7 +16,7 @@ export function desktopIssue(error: unknown): DesktopIssue {
 export function ActivityList({ activities }: { activities: Activity[] }) {
   if (!activities.length) return null
   return (
-    <ul className="space-y-2 text-[13px] leading-5">
+    <ul className="flex flex-col gap-2 text-[13px] leading-5">
       {activities.map((activity) => (
         <li key={activity.id}>{activity.label}</li>
       ))}
@@ -31,7 +31,7 @@ export function DesktopFeedback({
   onRefresh?: () => void
 }) {
   return (
-    <div className="space-y-3">
+    <div className="flex flex-col gap-3">
       <OperationFeedback
         title={
           issue.code === "unavailable"

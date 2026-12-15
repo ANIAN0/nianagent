@@ -306,6 +306,10 @@ export function ScheduleEditor({
     ? thinking
     : levels[0]
   const workspace = workspaces.items.find((item) => item.id === workspaceId)
+  const workspaceInvalid = Boolean(task && !workspace && !workspaces.loading)
+  const modelInvalid = Boolean(
+    task && !hasModel && models.data.modelCatalog?.status === "ready"
+  )
   const disabled = pending || blocked
 
   useEffect(() => {
@@ -410,7 +414,7 @@ export function ScheduleEditor({
                   onChange={(event) => setPrompt(event.target.value)}
                 />
               </Field>
-              <Field>
+              <Field data-invalid={workspaceInvalid || undefined}>
                 <FieldTitle>工作区</FieldTitle>
                 <WorkspacePicker
                   workspaces={workspaces.items}
@@ -426,13 +430,13 @@ export function ScheduleEditor({
                     if (item) setWorkspaceId(item.id)
                   }}
                 />
-                {task && !workspace && !workspaces.loading && (
+                {workspaceInvalid && (
                   <p className="text-destructive">
                     原工作区已移除，请重新选择。
                   </p>
                 )}
               </Field>
-              <Field>
+              <Field data-invalid={modelInvalid || undefined}>
                 <FieldTitle>模型与思考强度</FieldTitle>
                 <ModelPicker
                   {...{
@@ -452,13 +456,9 @@ export function ScheduleEditor({
                     if (level) setThinking(level)
                   }}
                 />
-                {task &&
-                  !hasModel &&
-                  models.data.modelCatalog?.status === "ready" && (
-                    <p className="text-destructive">
-                      原模型不可用，请重新选择。
-                    </p>
-                  )}
+                {modelInvalid && (
+                  <p className="text-destructive">原模型不可用，请重新选择。</p>
+                )}
               </Field>
               <Field>
                 <FieldLabel htmlFor="schedule-permission">会话权限</FieldLabel>
@@ -484,7 +484,11 @@ export function ScheduleEditor({
                 disabled={disabled}
               />
               {timingChanged && feasibleInput && !currentPreview && (
-                <p className="text-muted-foreground" role="status">
+                <p
+                  className="flex items-center gap-2 text-muted-foreground"
+                  role="status"
+                >
+                  <Spinner />
                   正在计算下次运行时间…
                 </p>
               )}

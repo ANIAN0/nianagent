@@ -7,6 +7,7 @@ import {
 } from "@/lib/operations/configuration-recovery-store"
 import "./model-settings.css"
 import { useCallback, useEffect, useRef, useState } from "react"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { RecoveryAction } from "@/components/feedback/recovery-action"
 import {
@@ -390,9 +391,11 @@ export function ModelSettingsContent({
         {!activeEditor && (
           <div className="model-scroll">
             {notice && (
-              <p className="model-page-notice" role="status">
-                {notice}
-              </p>
+              <div className="model-page pb-0">
+                <Alert role="status">
+                  <AlertDescription>{notice}</AlertDescription>
+                </Alert>
+              </div>
             )}
             <div className="model-page pb-0 empty:hidden">
               <ConfigurationRecoveryPanel

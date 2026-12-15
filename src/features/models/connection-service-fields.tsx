@@ -1,4 +1,5 @@
 import { RefreshCw } from "lucide-react"
+import { cn } from "@/lib/utils"
 import { OperationFeedback } from "@/components/feedback/operation-feedback"
 import { RecoveryAction } from "@/components/feedback/recovery-action"
 import { Button } from "@/components/ui/button"
@@ -42,8 +43,6 @@ export function ConnectionServiceFields({
         <Button
           type="button"
           variant="outline"
-          size="sm"
-          className="h-8"
           disabled={
             !!busy ||
             saveUnknown ||
@@ -55,7 +54,7 @@ export function ConnectionServiceFields({
         >
           <RefreshCw
             data-icon="inline-start"
-            className={busy === "test" ? "motion-safe:animate-spin" : ""}
+            className={cn(busy === "test" && "motion-safe:animate-spin")}
           />
           {busy === "test"
             ? "正在读取…"

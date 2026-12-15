@@ -3,13 +3,21 @@ import { ChevronDown } from "lucide-react"
 import { cn } from "cn"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Separator } from "@/components/ui/separator"
 import { feedbackFromError } from "@/lib/operation-issue"
 import { notifyToast } from "@/components/ui/notification-toast"
 import { rpcCall } from "@/lib/rpc/client"
@@ -65,26 +73,33 @@ function CollapsibleCard({
 }) {
   const [open, setOpen] = useState(defaultOpen)
   return (
-    <section className="rounded-xl border bg-card">
-      <button
-        type="button"
-        aria-expanded={open}
-        className="flex w-full cursor-pointer items-center justify-between gap-3 px-5 py-3.5 text-left text-sm leading-5 font-semibold text-foreground transition-colors hover:bg-muted/35"
-        onClick={() => setOpen((current) => !current)}
-      >
-        <span>{title}</span>
-        <ChevronDown
-          className={cn(
-            "size-4 shrink-0 text-muted-foreground transition-transform duration-150",
-            open && "rotate-180"
-          )}
-          aria-hidden="true"
-        />
-      </button>
-      {open && (
-        <div className="border-t border-border/60 px-5 py-4">{children}</div>
-      )}
-    </section>
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <Card className="gap-0 py-0">
+        <CollapsibleTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-auto w-full justify-between rounded-none px-5 py-3.5 text-left text-sm leading-5 font-semibold text-foreground hover:bg-muted/35"
+            />
+          }
+        >
+          <span>{title}</span>
+          <ChevronDown
+            data-icon="inline-end"
+            className={cn(
+              "text-muted-foreground transition-transform duration-150",
+              open && "rotate-180"
+            )}
+            aria-hidden="true"
+          />
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <Separator />
+          <CardContent className="px-5 py-4">{children}</CardContent>
+        </CollapsibleContent>
+      </Card>
+    </Collapsible>
   )
 }
 
@@ -160,11 +175,13 @@ export function PluginDeveloper({ plugins }: { plugins: PluginDescriptor[] }) {
                 </SelectValue>
               </SelectTrigger>
               <SelectContent>
-                {plugins.map((item) => (
-                  <SelectItem key={item.id} value={item.id}>
-                    {pluginOptionLabel(item)}
-                  </SelectItem>
-                ))}
+                <SelectGroup>
+                  {plugins.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {pluginOptionLabel(item)}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
               </SelectContent>
             </Select>
           </div>
@@ -285,9 +302,9 @@ export function PluginDeveloper({ plugins }: { plugins: PluginDescriptor[] }) {
               )}
 
               {buildMessages.length > 0 && (
-                <Alert className="border-destructive/30 bg-destructive/5 text-destructive">
+                <Alert variant="destructive">
                   <AlertTitle>构建诊断</AlertTitle>
-                  <AlertDescription className="space-y-1 break-words whitespace-pre-wrap">
+                  <AlertDescription className="flex flex-col gap-1 break-words whitespace-pre-wrap">
                     {buildMessages.map((message) => (
                       <div key={message}>{message}</div>
                     ))}

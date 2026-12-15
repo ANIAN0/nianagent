@@ -3,6 +3,7 @@ import { OperationFeedback } from "@/components/feedback/operation-feedback"
 import { RecoveryAction } from "@/components/feedback/recovery-action"
 import { useConnectionEditor } from "./use-connection-editor"
 import { ArrowLeft, Plus, LogIn } from "lucide-react"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ConnectionServiceFields } from "./connection-service-fields"
@@ -98,7 +99,7 @@ export function ConnectionEditor({
             disabled={!!busy}
             onClick={() => askLeave(onClose)}
           >
-            <ArrowLeft />
+            <ArrowLeft data-icon="inline-start" />
             连接目录
           </Button>
           <header className="model-editor-head items-center">
@@ -206,7 +207,7 @@ export function ConnectionEditor({
                       else startAuthorization()
                     }}
                   >
-                    <LogIn />
+                    <LogIn data-icon="inline-start" />
                     {draft.account?.loggedIn
                       ? "退出登录"
                       : draft.account
@@ -266,9 +267,9 @@ export function ConnectionEditor({
                     {candidates ? "测试结果" : "操作状态"}
                   </h3>
                 </div>
-                <p role="status" className="text-sm">
-                  {result}
-                </p>
+                <Alert role="status">
+                  <AlertDescription>{result}</AlertDescription>
+                </Alert>
                 {candidates && (
                   <DiscoveredModels
                     key={result}
@@ -308,8 +309,6 @@ export function ConnectionEditor({
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
-                    className="h-8"
                     disabled={
                       !!busy ||
                       (draft.kind === "subscription" && !!service.auth)
@@ -353,12 +352,7 @@ export function ConnectionEditor({
         <div className="model-footer-inner">
           <div className="flex flex-wrap items-center gap-3">
             {(busy === "test" || busy === "check") && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8"
-                onClick={cancelRequest}
-              >
+              <Button variant="outline" onClick={cancelRequest}>
                 取消请求
               </Button>
             )}
@@ -385,8 +379,6 @@ export function ConnectionEditor({
           <div className="model-footer-actions">
             <Button
               variant="outline"
-              size="sm"
-              className="h-8"
               disabled={!!busy}
               onClick={() => askLeave(onClose)}
             >
@@ -395,8 +387,6 @@ export function ConnectionEditor({
             <Button
               form="connection-form"
               type="submit"
-              size="sm"
-              className="h-8"
               disabled={
                 !!busy ||
                 accountBlocked ||

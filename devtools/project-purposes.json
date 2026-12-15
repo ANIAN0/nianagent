@@ -526,7 +526,6 @@
   "src/features/models/model-settings.css": "定义模型设置的列表、编辑区和字段组合布局。",
   "src/features/models/model-types.ts": "定义模型与连接的前端类型及稳定选择身份。",
   "src/features/models/pi-authorization.tsx": "展示 Pi 授权任务的链接、设备码、输入与取消。",
-  "src/features/models/settings-pagination.tsx": "提供设置列表分页控件。",
   "src/features/models/use-connection-editor.ts": "管理连接编辑、校验、保存、冲突及未知回执。",
   "src/features/models/use-model-catalog.ts": "读取并刷新可选择的正式模型目录。",
   "src/features/pet-overlay/pending-approvals-dialog.tsx": "接收桌宠待审批事件并打开对应会话。",

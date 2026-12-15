@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { ChevronDown } from "lucide-react"
+import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -258,14 +259,24 @@ export function ModelEditor({
                     change({ reasoning: value === "yes" })
                   }
                 >
-                  <label>
-                    <RadioGroupItem value="yes" />
-                    支持思考
-                  </label>
-                  <label>
-                    <RadioGroupItem value="no" />
-                    不支持思考
-                  </label>
+                  <Field orientation="horizontal" className="w-auto">
+                    <RadioGroupItem id="model-reasoning-yes" value="yes" />
+                    <FieldLabel
+                      htmlFor="model-reasoning-yes"
+                      className="font-normal"
+                    >
+                      支持思考
+                    </FieldLabel>
+                  </Field>
+                  <Field orientation="horizontal" className="w-auto">
+                    <RadioGroupItem id="model-reasoning-no" value="no" />
+                    <FieldLabel
+                      htmlFor="model-reasoning-no"
+                      className="font-normal"
+                    >
+                      不支持思考
+                    </FieldLabel>
+                  </Field>
                 </RadioGroup>
                 {errors.reasoning && (
                   <FieldError>{errors.reasoning}</FieldError>
@@ -280,8 +291,13 @@ export function ModelEditor({
                         thinkingNames
                       ) as (keyof typeof thinkingNames)[]
                     ).map((level) => (
-                      <label key={level} className="flex items-center gap-2">
+                      <Field
+                        key={level}
+                        orientation="horizontal"
+                        className="w-auto"
+                      >
                         <Checkbox
+                          id={`model-thinking-${level}`}
                           checked={thinkingLevels(draft).includes(level)}
                           onCheckedChange={(checked) =>
                             change({
@@ -292,8 +308,13 @@ export function ModelEditor({
                             })
                           }
                         />
-                        {thinkingNames[level]}
-                      </label>
+                        <FieldLabel
+                          htmlFor={`model-thinking-${level}`}
+                          className="font-normal"
+                        >
+                          {thinkingNames[level]}
+                        </FieldLabel>
+                      </Field>
                     ))}
                   </div>
                   <FieldDescription>
@@ -313,10 +334,14 @@ export function ModelEditor({
                       size="sm"
                       className="-ml-2 gap-1.5 text-muted-foreground"
                     >
-                      <ChevronDown
-                        className={`size-4 transition-transform ${advancedOpen || hasAdvancedError ? "rotate-180" : ""}`}
-                      />
                       高级参数（默认 128K 上下文 / 8K 输出）
+                      <ChevronDown
+                        data-icon="inline-end"
+                        className={cn(
+                          "transition-transform",
+                          (advancedOpen || hasAdvancedError) && "rotate-180"
+                        )}
+                      />
                     </Button>
                   }
                 />
@@ -325,8 +350,13 @@ export function ModelEditor({
                     <FieldLegend variant="label">输入能力</FieldLegend>
                     <div className="model-radio">
                       {(["text", "image"] as const).map((kind) => (
-                        <label key={kind}>
+                        <Field
+                          key={kind}
+                          orientation="horizontal"
+                          className="w-auto"
+                        >
                           <Checkbox
+                            id={`model-input-${kind}`}
                             checked={draft.input.includes(kind)}
                             onCheckedChange={(checked) =>
                               change({
@@ -338,8 +368,13 @@ export function ModelEditor({
                               })
                             }
                           />
-                          {kind === "text" ? "文本" : "图像"}
-                        </label>
+                          <FieldLabel
+                            htmlFor={`model-input-${kind}`}
+                            className="font-normal"
+                          >
+                            {kind === "text" ? "文本" : "图像"}
+                          </FieldLabel>
+                        </Field>
                       ))}
                     </div>
                     {errors.input && <FieldError>{errors.input}</FieldError>}

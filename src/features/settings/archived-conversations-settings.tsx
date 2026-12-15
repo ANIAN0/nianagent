@@ -1,4 +1,4 @@
-import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
+import { cn } from "cn"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArchiveRestore, RefreshCw, Search, X } from "lucide-react"
 import type { ConversationSummary } from "@/contracts/rpc.generated"
@@ -131,15 +131,17 @@ export function ArchivedConversationsSettings({
       notifyToast(`已恢复「${item.title}」`, {
         id: toastId,
         actions: onOpenConversation ? (
-          <ButtonPrimitive
+          <Button
             type="button"
+            variant="outline"
+            size="xs"
             onClick={() => {
               dismissToast(toastId)
               onOpenConversation(item.id)
             }}
           >
             打开会话
-          </ButtonPrimitive>
+          </Button>
         ) : undefined,
       })
     } catch (error) {
@@ -191,7 +193,7 @@ export function ArchivedConversationsSettings({
               {items.length > 0 ? (
                 <InputGroup className="h-8 w-full max-w-xs">
                   <InputGroupAddon>
-                    <Search className="size-3.5" />
+                    <Search />
                   </InputGroupAddon>
                   <InputGroupInput
                     aria-label="筛选已归档会话"
@@ -231,7 +233,7 @@ export function ArchivedConversationsSettings({
               >
                 <RefreshCw
                   data-icon="inline-start"
-                  className={loading ? "animate-spin" : ""}
+                  className={cn(loading && "animate-spin")}
                 />
                 {loading ? "正在刷新…" : "刷新"}
               </Button>
@@ -285,7 +287,6 @@ export function ArchivedConversationsSettings({
                             type="button"
                             variant="outline"
                             size="sm"
-                            className="h-7 px-2.5 text-xs"
                             disabled={restoring}
                             onClick={() => void restore(item)}
                           >

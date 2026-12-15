@@ -174,9 +174,8 @@ export function ModelDirectory({
               render={
                 <Button
                   type="button"
-                  size="icon-sm"
+                  size="icon"
                   variant="ghost"
-                  className="size-8"
                   disabled={busy}
                   aria-label={`${model.name} 的操作`}
                 >
@@ -240,8 +239,6 @@ export function DiscoveredModels({
       toolbarAction={
         <Button
           type="button"
-          size="sm"
-          className="h-8"
           disabled={busy || !addable.length}
           onClick={() => {
             onAdd(models.filter((model) => addable.includes(model.id)))
@@ -356,7 +353,7 @@ function ModelTable({
           {models.length > 0 ? (
             <InputGroup className="h-8 w-full max-w-xs">
               <InputGroupAddon>
-                <Search className="size-3.5" />
+                <Search />
               </InputGroupAddon>
               <InputGroupInput
                 aria-label={`搜索${label}`}

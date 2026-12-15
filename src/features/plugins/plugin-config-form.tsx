@@ -11,6 +11,7 @@ import { Switch } from "@/components/ui/switch"
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
@@ -182,6 +183,7 @@ export function PluginConfigForm({
               isSwitch ? "items-center justify-between gap-4" : undefined
             }
             data-disabled={disabled}
+            data-invalid={invalidJson || undefined}
           >
             <FieldContent>
               <FieldLabel htmlFor={inputId}>{label}</FieldLabel>
@@ -216,14 +218,16 @@ export function PluginConfigForm({
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  {!required && <SelectItem value="unset">未设置</SelectItem>}
-                  {options.map((option, index) => (
-                    <SelectItem key={index} value={String(index)}>
-                      {typeof option === "string"
-                        ? option
-                        : JSON.stringify(option)}
-                    </SelectItem>
-                  ))}
+                  <SelectGroup>
+                    {!required && <SelectItem value="unset">未设置</SelectItem>}
+                    {options.map((option, index) => (
+                      <SelectItem key={index} value={String(index)}>
+                        {typeof option === "string"
+                          ? option
+                          : JSON.stringify(option)}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
                 </SelectContent>
               </Select>
             ) : isSwitch ? (

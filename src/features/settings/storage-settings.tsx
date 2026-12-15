@@ -305,8 +305,6 @@ export function StorageSettings({
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
-                    className="h-8"
                     disabled={busy}
                     onClick={() => {
                       void service.refresh().then(() => {
@@ -350,8 +348,6 @@ export function StorageSettings({
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
-                  className="h-8"
                   disabled={busy || !snapshot.capabilities.openDataDirectory}
                   onClick={() => {
                     setIssue(null)
@@ -366,8 +362,6 @@ export function StorageSettings({
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
-                  className="h-8"
                   disabled={!allowed || busy}
                   onClick={() => openWizard("migrate")}
                 >
@@ -376,8 +370,6 @@ export function StorageSettings({
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
-                  className="h-8"
                   disabled={!allowed || busy}
                   onClick={() => openWizard("import")}
                 >
@@ -410,8 +402,6 @@ export function StorageSettings({
                     <Button
                       type="button"
                       variant="outline"
-                      size="sm"
-                      className="h-8"
                       disabled={!allowed || busy}
                       onClick={() => openWizard("import", true)}
                     >
@@ -602,14 +592,20 @@ export function StorageSettings({
                 </div>
                 <ActivityList activities={activities} />
                 {activities.some((item) => item.stoppable) && (
-                  <label className="flex items-start gap-2 text-xs">
+                  <Field orientation="horizontal" className="items-start">
                     <Checkbox
+                      id="storage-stop-active"
                       checked={stopActive}
                       onCheckedChange={(value) => setStopActive(value === true)}
                       disabled={busy}
                     />
-                    停止列出的运行会话后继续
-                  </label>
+                    <FieldLabel
+                      htmlFor="storage-stop-active"
+                      className="text-xs font-normal"
+                    >
+                      停止列出的运行会话后继续
+                    </FieldLabel>
+                  </Field>
                 )}
               </div>
             )}

@@ -1,4 +1,5 @@
 import { rpcCall } from "@/lib/rpc/client"
+import { cn } from "cn"
 import type { PluginRuntimeSnapshot } from "@/contracts/rpc.generated"
 import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import { useEffect, useRef, useState } from "react"
@@ -134,7 +135,7 @@ function LevelIndicator({ level }: { level: string }) {
     <span className="inline-flex w-12 shrink-0 items-center gap-1.5 font-mono text-xs leading-5">
       <span
         aria-hidden="true"
-        className={`size-1.5 shrink-0 rounded-full ${dot}`}
+        className={cn("size-1.5 shrink-0 rounded-full", dot)}
       />
       <span className={text}>{level}</span>
     </span>
@@ -151,20 +152,20 @@ function StatusIndicator({ status }: { status: string }) {
   const dot = isError
     ? "bg-destructive"
     : isOk
-      ? "bg-emerald-500"
+      ? "bg-status-success"
       : "bg-muted-foreground/45"
   const text = isError
     ? "text-destructive font-medium"
     : isOk
-      ? "text-emerald-600 dark:text-emerald-400"
+      ? "text-status-success"
       : "text-muted-foreground"
   return (
     <span className="inline-flex w-20 shrink-0 items-center gap-1.5 text-xs leading-5">
       <span
         aria-hidden="true"
-        className={`size-1.5 shrink-0 rounded-full ${dot}`}
+        className={cn("size-1.5 shrink-0 rounded-full", dot)}
       />
-      <span className={`truncate ${text}`}>{statusLabel(status)}</span>
+      <span className={cn("truncate", text)}>{statusLabel(status)}</span>
     </span>
   )
 }
@@ -278,7 +279,7 @@ function RuntimePanel() {
             refresh((n) => n + 1)
           }}
         >
-          <RefreshCw />
+          <RefreshCw data-icon="inline-start" />
           刷新
         </Button>
       </div>
@@ -306,7 +307,13 @@ function RuntimePanel() {
                 ))}
               </ul>
             ) : (
-              <p className="text-sm text-muted-foreground">暂无{title}记录</p>
+              <Empty className="border py-4">
+                <EmptyHeader>
+                  <EmptyDescription className="text-xs">
+                    暂无{title}记录
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
             )}
           </section>
         ))}
@@ -563,7 +570,7 @@ export function Page({ service: source = service }: { service?: LogsClient }) {
                   disabled={transportPending || !visibleTransportRecords.length}
                   onClick={exportRecords}
                 >
-                  <Download className="size-3.5" />
+                  <Download data-icon="inline-start" />
                   导出
                 </Button>
               )}
@@ -579,7 +586,7 @@ export function Page({ service: source = service }: { service?: LogsClient }) {
                     : loadActivity(query.offset, query.filter)
                 }
               >
-                <RefreshCw className="size-3.5" />
+                <RefreshCw data-icon="inline-start" />
                 刷新
               </Button>
             </div>
@@ -645,7 +652,7 @@ export function Page({ service: source = service }: { service?: LogsClient }) {
                       setShowTransportFilters((previous) => !previous)
                     }
                   >
-                    <SlidersHorizontal className="size-3.5" />
+                    <SlidersHorizontal data-icon="inline-start" />
                     筛选
                   </Button>
                 </div>
@@ -964,7 +971,7 @@ export function Page({ service: source = service }: { service?: LogsClient }) {
                   className="text-xs"
                   onClick={() => setShowActivityTime((previous) => !previous)}
                 >
-                  <Filter className="size-3.5" />
+                  <Filter data-icon="inline-start" />
                   时间
                 </Button>
                 <Button type="submit" className="text-xs" disabled={pending}>
@@ -1225,7 +1232,7 @@ export function Page({ service: source = service }: { service?: LogsClient }) {
                             copyText(selectedTransport.traceId, "链路 ID")
                           }
                         >
-                          <Copy className="size-3" />
+                          <Copy data-icon="inline-start" />
                           复制
                         </Button>
                         <Button
@@ -1235,7 +1242,7 @@ export function Page({ service: source = service }: { service?: LogsClient }) {
                             filterByTraceId(selectedTransport.traceId)
                           }
                         >
-                          <GitBranch className="size-3" />
+                          <GitBranch data-icon="inline-start" />
                           追踪此链路
                         </Button>
                       </div>

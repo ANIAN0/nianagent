@@ -5,7 +5,8 @@ import {
   feedbackFromError,
   type FeedbackDescription,
 } from "@/lib/operation-issue"
-import { Eye, EyeOff, Copy, Check, LoaderCircle } from "lucide-react"
+import { Eye, EyeOff, Copy, Check } from "lucide-react"
+import { Spinner } from "@/components/ui/spinner"
 import {
   InputGroup,
   InputGroupInput,
@@ -126,13 +127,7 @@ export function ApiKeyField({
             aria-pressed={visible}
             onClick={() => void act(false)}
           >
-            {busy ? (
-              <LoaderCircle className="animate-spin" />
-            ) : visible ? (
-              <EyeOff />
-            ) : (
-              <Eye />
-            )}
+            {busy ? <Spinner /> : visible ? <EyeOff /> : <Eye />}
           </InputGroupButton>
           <InputGroupButton
             type="button"

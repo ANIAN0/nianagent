@@ -512,6 +512,8 @@ export function PluginSessionWorkspace({
             ) => (
               <PageErrorBoundary
                 key={`${entry.descriptor.id}:${pluginWebGeneration(entry.descriptor)}`}
+                title={`${entry.descriptor.name} 页面渲染异常`}
+                description="插件界面遇到未捕获错误，已保存的数据不受影响。"
                 onError={(error) =>
                   reportPluginRenderFailure(entry.descriptor, error)
                 }
@@ -655,21 +657,36 @@ export function PluginSessionWorkspace({
   if (layoutReadError)
     return (
       <SessionContext value={value}>
-        {children}
-        <p role="alert">{layoutReadError}</p>
-        <Button
-          variant="outline"
-          onClick={() => {
-            try {
-              setLayout(readSidebarLayout(sessionId))
-              setLayoutReadError("")
-            } catch {
-              setLayoutReadError("插件面板布局仍无法读取，原记录保留。")
-            }
-          }}
-        >
-          重新读取面板布局
-        </Button>
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="p-3 pb-0">
+            <Alert variant="destructive">
+              <AlertTitle>插件面板布局读取失败</AlertTitle>
+              <AlertDescription className="flex flex-col gap-2">
+                <span>{layoutReadError}</span>
+                <div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      try {
+                        setLayout(readSidebarLayout(sessionId))
+                        setLayoutReadError("")
+                      } catch {
+                        setLayoutReadError(
+                          "插件面板布局仍无法读取，原记录保留。"
+                        )
+                      }
+                    }}
+                  >
+                    重新读取面板布局
+                  </Button>
+                </div>
+              </AlertDescription>
+            </Alert>
+          </div>
+          {children}
+        </div>
       </SessionContext>
     )
   return (
@@ -756,23 +773,30 @@ export function PluginSessionWorkspace({
         }
       >
         {layoutWriteError && (
-          <Alert>
-            <AlertDescription>{layoutWriteError}</AlertDescription>
-            <Button
-              variant="outline"
-              onClick={() => {
-                try {
-                  saveSidebarLayout(sessionId, layout)
-                  setLayoutWriteError("")
-                } catch {
-                  setLayoutWriteError(
-                    "插件面板布局仍未保存，请检查本机存储后重试。"
-                  )
-                }
-              }}
-            >
-              重试保存布局
-            </Button>
+          <Alert variant="destructive">
+            <AlertTitle>插件面板布局未保存</AlertTitle>
+            <AlertDescription className="flex flex-col gap-2">
+              <span>{layoutWriteError}</span>
+              <div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    try {
+                      saveSidebarLayout(sessionId, layout)
+                      setLayoutWriteError("")
+                    } catch {
+                      setLayoutWriteError(
+                        "插件面板布局仍未保存，请检查本机存储后重试。"
+                      )
+                    }
+                  }}
+                >
+                  重试保存布局
+                </Button>
+              </div>
+            </AlertDescription>
           </Alert>
         )}
         {children}
@@ -870,10 +894,13 @@ class DeliveryBoundary extends ReactComponent<
   }
   render() {
     return this.state.failed ? (
-      <div role="alert">
-        <p>交付视图加载失败。以下为已保存的交付摘要：</p>
-        <p>{this.props.fallback}</p>
-      </div>
+      <Alert variant="destructive">
+        <AlertTitle>交付视图加载失败</AlertTitle>
+        <AlertDescription className="flex flex-col gap-1">
+          <span>以下为已保存的交付摘要：</span>
+          <span>{this.props.fallback}</span>
+        </AlertDescription>
+      </Alert>
     ) : (
       this.props.children
     )

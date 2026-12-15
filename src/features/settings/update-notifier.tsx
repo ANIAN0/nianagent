@@ -85,7 +85,7 @@ export function UpdateNotifier() {
           </AlertDialogDescription>
         </AlertDialogHeader>
         {hasActiveSessions && activeSessionsError && (
-          <ul className="max-h-40 space-y-1.5 overflow-auto rounded-lg border bg-muted/40 px-3 py-2 text-[13px] leading-5">
+          <ul className="flex max-h-40 flex-col gap-1.5 overflow-auto rounded-lg border bg-muted/40 px-3 py-2 text-[13px] leading-5">
             {activeSessionsError.activeSessions.map((session) => (
               <li key={session.id} className="truncate">
                 {session.title}

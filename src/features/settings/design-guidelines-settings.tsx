@@ -2,6 +2,19 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { Check, Copy, Search, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
+  Empty,
+  EmptyContent,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "@/components/ui/input-group"
+import { Kbd } from "@/components/ui/kbd"
+import {
   GUIDELINE_SPECIMENS,
   type GuidelineSpecimen,
   type SpecimenMode,
@@ -96,14 +109,14 @@ export function DesignGuidelinesSettings() {
         <header className="vocab-header">
           <h2>应用开发规范</h2>
 
-          <label className="vocab-search" aria-label="筛选规范">
-            <Search
-              className="size-3.5 shrink-0 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <input
+          <InputGroup className="vocab-search-group w-46 shrink-0 rounded-full transition-[width] focus-within:w-54">
+            <InputGroupAddon align="inline-start">
+              <Search />
+            </InputGroupAddon>
+            <InputGroupInput
               ref={searchInputRef}
               type="text"
+              aria-label="筛选规范"
               value={query}
               placeholder="筛选规范…"
               onChange={(event) => setQuery(event.target.value)}
@@ -114,24 +127,25 @@ export function DesignGuidelinesSettings() {
                 }
               }}
             />
-            {query ? (
-              <button
-                type="button"
-                aria-label="清空搜索"
-                className="inline-flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
-                onClick={() => {
-                  setQuery("")
-                  searchInputRef.current?.focus()
-                }}
-              >
-                <X className="size-3" />
-              </button>
-            ) : (
-              <span className="vocab-kbd" aria-hidden="true">
-                /
-              </span>
-            )}
-          </label>
+            <InputGroupAddon align="inline-end">
+              {query ? (
+                <InputGroupButton
+                  size="icon-xs"
+                  aria-label="清空搜索"
+                  onClick={() => {
+                    setQuery("")
+                    searchInputRef.current?.focus()
+                  }}
+                >
+                  <X />
+                </InputGroupButton>
+              ) : (
+                <Kbd className="vocab-kbd" aria-hidden="true">
+                  /
+                </Kbd>
+              )}
+            </InputGroupAddon>
+          </InputGroup>
         </header>
 
         <div className="vocab-workspace">
@@ -220,7 +234,7 @@ export function DesignGuidelinesSettings() {
                       onClick={() => void handleCopyGuideline(activeItem)}
                     >
                       {copiedId === activeItem.id ? (
-                        <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <Check className="size-3.5 text-status-success" />
                       ) : (
                         <Copy className="size-3.5" />
                       )}
@@ -230,16 +244,20 @@ export function DesignGuidelinesSettings() {
                 </div>
               </article>
             ) : (
-              <div className="vocab-empty">
-                <p className="text-sm">未找到匹配的规范词条</p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setQuery("")}
-                >
-                  清空筛选
-                </Button>
-              </div>
+              <Empty className="min-h-60 border bg-card">
+                <EmptyHeader>
+                  <EmptyTitle>未找到匹配的规范词条</EmptyTitle>
+                </EmptyHeader>
+                <EmptyContent>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setQuery("")}
+                  >
+                    清空筛选
+                  </Button>
+                </EmptyContent>
+              </Empty>
             )}
           </div>
         </div>

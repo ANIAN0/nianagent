@@ -275,7 +275,7 @@ function TaskDetail({
                 </Button>
               )}
               <Button
-                variant="ghost"
+                variant="outline"
                 size="sm"
                 disabled={blocked}
                 onClick={() => onEdit(task)}
@@ -283,7 +283,7 @@ function TaskDetail({
                 编辑
               </Button>
               <Button
-                variant="ghost"
+                variant="destructive"
                 size="sm"
                 disabled={blocked || !!active}
                 onClick={() => onRemove(task)}
@@ -338,7 +338,13 @@ function TaskDetail({
               />
             )}
             {history?.value?.items.length === 0 && (
-              <p className="mt-3 text-sm text-muted-foreground">暂无运行记录</p>
+              <Empty className="mt-3 border py-6">
+                <EmptyHeader>
+                  <EmptyTitle className="text-sm font-normal">
+                    暂无运行记录
+                  </EmptyTitle>
+                </EmptyHeader>
+              </Empty>
             )}
             {history?.value && (
               <>

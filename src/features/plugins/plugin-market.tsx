@@ -1,21 +1,39 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react"
-import { Check, ExternalLink, LoaderCircle, RefreshCw, X } from "lucide-react"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { AlertCircle, Check, ExternalLink, RefreshCw, X } from "lucide-react"
+import { cn } from "cn"
+import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
+} from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty"
+import { Progress } from "@/components/ui/progress"
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
 import { notifyToast } from "@/components/ui/notification-toast"
 import { feedbackFromError } from "@/lib/operation-issue"
 import { rpcCall } from "@/lib/rpc/client"
@@ -154,11 +172,13 @@ export function PluginMarket() {
             <SelectValue>{categories.get(category)}</SelectValue>
           </SelectTrigger>
           <SelectContent>
-            {[...categories].map(([id, label]) => (
-              <SelectItem key={id} value={id}>
-                {label}
-              </SelectItem>
-            ))}
+            <SelectGroup>
+              {[...categories].map(([id, label]) => (
+                <SelectItem key={id} value={id}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectGroup>
           </SelectContent>
         </Select>
         <Button
@@ -170,80 +190,108 @@ export function PluginMarket() {
           disabled={loading}
           onClick={() => void refreshPluginMarket()}
         >
-          <RefreshCw className={loading ? "animate-spin" : ""} />
+          <RefreshCw className={cn(loading && "animate-spin")} />
         </Button>
       </div>
       {statusError && (
-        <Alert>
+        <Alert variant="destructive">
+          <AlertCircle />
           <AlertTitle>无法读取插件安装状态</AlertTitle>
           <AlertDescription className="break-words">
             {statusError}
           </AlertDescription>
         </Alert>
       )}
-      {install && (
-        <div className="grid gap-2 rounded-xl border p-3 text-sm">
-          {install.phase === "running" ? (
-            <>
-              <span>
-                {install.plugin ? labelFor(install.plugin) + " · " : ""}
-                {install.stage}
-                {install.total > 0 &&
-                  ` · ${(install.received / 1048576).toFixed(1)} / ${(install.total / 1048576).toFixed(1)} MiB`}
-              </span>
-              {install.total > 0 && (
-                <progress
-                  className="w-full"
-                  aria-label="下载进度"
-                  value={install.received}
-                  max={install.total}
-                />
-              )}
+      {install &&
+        (install.phase === "running" ? (
+          <Card size="sm">
+            <CardHeader>
+              <CardTitle>
+                {install.plugin ? labelFor(install.plugin) : "正在安装插件"}
+              </CardTitle>
+              <CardDescription
+                role="status"
+                className="flex items-center gap-1.5"
+              >
+                <Spinner />
+                <span>{install.stage}</span>
+              </CardDescription>
               {install.stage !== "应用构建" && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="justify-self-start"
-                  onClick={() =>
-                    void rpcCall("pluginPublishedInstallCancel", {
-                      taskId: install.taskId,
-                    }).catch((error) =>
-                      notifyToast(feedbackFromError(error).message, {
-                        tone: "error",
-                      })
-                    )
-                  }
-                >
-                  取消安装
-                </Button>
+                <CardAction className="self-center">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      void rpcCall("pluginPublishedInstallCancel", {
+                        taskId: install.taskId,
+                      }).catch((error) =>
+                        notifyToast(feedbackFromError(error).message, {
+                          tone: "error",
+                        })
+                      )
+                    }
+                  >
+                    取消安装
+                  </Button>
+                </CardAction>
               )}
-            </>
-          ) : (
-            <div className="flex items-start justify-between gap-2">
-              <span role="status">
-                {install.phase === "done"
-                  ? `已完成：${install.ids.map(labelFor).join("、")}`
-                  : install.error ||
-                    install.results
-                      .filter((item) => !item.ok)
-                      .map((item) => labelFor(item.id) + "：" + item.message)
-                      .join("；")}
-              </span>
+            </CardHeader>
+            {install.total > 0 && (
+              <CardContent className="flex flex-col gap-2 pt-0">
+                <Progress
+                  className="h-1.5"
+                  aria-label="下载进度"
+                  value={Math.min(
+                    100,
+                    Math.round((install.received / install.total) * 100)
+                  )}
+                />
+                <div className="flex items-center justify-between text-xs text-muted-foreground tabular-nums">
+                  <span>
+                    {(install.received / 1048576).toFixed(1)} /{" "}
+                    {(install.total / 1048576).toFixed(1)} MiB
+                  </span>
+                  <span>
+                    {Math.min(
+                      100,
+                      Math.round((install.received / install.total) * 100)
+                    )}
+                    %
+                  </span>
+                </div>
+              </CardContent>
+            )}
+          </Card>
+        ) : (
+          <Alert variant={install.phase === "done" ? "default" : "destructive"}>
+            {install.phase === "done" ? <Check /> : <AlertCircle />}
+            <AlertTitle>
+              {install.phase === "done" ? "插件安装完成" : "插件安装未完成"}
+            </AlertTitle>
+            <AlertDescription role="status" className="break-words">
+              {install.phase === "done"
+                ? `已完成：${install.ids.map(labelFor).join("、")}`
+                : install.error ||
+                  install.results
+                    .filter((item) => !item.ok)
+                    .map((item) => labelFor(item.id) + "：" + item.message)
+                    .join("；")}
+            </AlertDescription>
+            <AlertAction>
               <Button
                 type="button"
-                size="icon"
+                size="icon-xs"
                 variant="ghost"
-                className="size-6 shrink-0"
                 aria-label="关闭安装状态"
                 title="关闭"
                 onClick={dismissPublishedInstall}
               >
-                <X className="size-4" />
+                <X />
               </Button>
-            </div>
-          )}
-        </div>
-      )}
+            </AlertAction>
+          </Alert>
+        ))}
       {marketError && (
         <Alert>
           <AlertTitle>无法读取官方插件目录</AlertTitle>
@@ -278,7 +326,8 @@ export function PluginMarket() {
                   <Skeleton className="h-3.5 w-full" />
                 </div>
               </div>
-              <div className="mt-2 flex items-center justify-between border-t border-border/60 pt-3">
+              <Separator className="mt-2" />
+              <div className="flex items-center justify-between">
                 <Skeleton className="h-3.5 w-24" />
                 <Skeleton className="h-7 w-14 rounded-md" />
               </div>
@@ -361,7 +410,8 @@ export function PluginMarket() {
                   </p>
                 )}
 
-                <div className="mt-auto flex items-center justify-between gap-3 border-t border-border/60 pt-3">
+                <Separator className="mt-auto" />
+                <div className="flex items-center justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
                     {item.version && (
                       <span className="truncate tabular-nums">
@@ -401,12 +451,7 @@ export function PluginMarket() {
                       aria-busy={busy || undefined}
                       onClick={() => void apply(item, plan)}
                     >
-                      {busy && (
-                        <LoaderCircle
-                          data-icon="inline-start"
-                          className="animate-spin"
-                        />
-                      )}
+                      {busy && <Spinner data-icon="inline-start" />}
                       {pending === "install"
                         ? "正在安装…"
                         : pending === "update"

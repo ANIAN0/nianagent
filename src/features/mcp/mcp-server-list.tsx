@@ -2,7 +2,6 @@ import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import { useState } from "react"
 import {
   Ellipsis,
-  Loader2,
   Pencil,
   Plus,
   RefreshCw,
@@ -37,6 +36,7 @@ import {
 } from "@/components/ui/input-group"
 import { DataTablePagination } from "@/components/ui/pagination"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import {
   Table,
@@ -263,7 +263,7 @@ export function McpServerList({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <InputGroup className="h-8 w-full max-w-xs">
                   <InputGroupAddon>
-                    <Search className="size-3.5" />
+                    <Search />
                   </InputGroupAddon>
                   <InputGroupInput
                     aria-label="搜索 MCP 服务"
@@ -294,8 +294,6 @@ export function McpServerList({
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
-                    className="h-8"
                     onClick={onRetry}
                     disabled={
                       loading ||
@@ -305,22 +303,13 @@ export function McpServerList({
                     }
                   >
                     {loading ? (
-                      <Loader2
-                        data-icon="inline-start"
-                        className="animate-spin"
-                      />
+                      <Spinner data-icon="inline-start" />
                     ) : (
                       <RefreshCw data-icon="inline-start" />
                     )}
                     {loading ? "正在刷新…" : "刷新状态"}
                   </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    className="h-8"
-                    disabled={busy}
-                    onClick={onAdd}
-                  >
+                  <Button type="button" disabled={busy} onClick={onAdd}>
                     <Plus data-icon="inline-start" />
                     添加服务
                   </Button>
@@ -427,9 +416,8 @@ export function McpServerList({
                                 render={
                                   <Button
                                     type="button"
-                                    size="icon-sm"
+                                    size="icon"
                                     variant="ghost"
-                                    className="size-8"
                                     disabled={
                                       rowBusy ||
                                       unknown ||

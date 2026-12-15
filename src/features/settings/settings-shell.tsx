@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
@@ -88,17 +89,19 @@ export function SettingsShell({
                 align="end"
                 className="max-h-72 w-64 overflow-y-auto"
               >
-                {pendingConversations.map(({ id, title, pending }) => (
-                  <DropdownMenuItem
-                    key={id}
-                    onSelect={() => onOpenConversation(id)}
-                  >
-                    <span className="min-w-0 flex-1 truncate">{title}</span>
-                    <span className="shrink-0 text-muted-foreground">
-                      {(pending?.approvals ?? 0) + (pending?.answers ?? 0)} 项
-                    </span>
-                  </DropdownMenuItem>
-                ))}
+                <DropdownMenuGroup>
+                  {pendingConversations.map(({ id, title, pending }) => (
+                    <DropdownMenuItem
+                      key={id}
+                      onSelect={() => onOpenConversation(id)}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{title}</span>
+                      <span className="shrink-0 text-muted-foreground">
+                        {(pending?.approvals ?? 0) + (pending?.answers ?? 0)} 项
+                      </span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuGroup>
               </DropdownMenuContent>
             </DropdownMenu>
           )}

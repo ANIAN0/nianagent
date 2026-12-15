@@ -1,10 +1,18 @@
 import { useEffect, useId, useRef, useState } from "react"
 import { Check, Copy, RefreshCw } from "lucide-react"
+import { cn } from "cn"
 import type { WorkbenchDependency } from "@/contracts/rpc.generated"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Separator } from "@/components/ui/separator"
+import { Spinner } from "@/components/ui/spinner"
 import { rpcCall } from "@/lib/rpc/client"
 import { refreshBrowserPlugins, usePluginStore } from "./plugin-store"
 
@@ -179,11 +187,12 @@ export function PluginWorkbenchLink() {
             <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
               <span
                 aria-hidden="true"
-                className={
+                className={cn(
+                  "size-2 rounded-full",
                   status.developmentConnected
-                    ? "size-2 rounded-full bg-emerald-500"
-                    : "size-2 rounded-full bg-muted-foreground/40"
-                }
+                    ? "bg-status-success"
+                    : "bg-muted-foreground/40"
+                )}
               />
               {status.developmentConnected ? "已连接" : "已断开"}
             </span>
@@ -204,28 +213,26 @@ export function PluginWorkbenchLink() {
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-7 px-2 text-xs"
                 disabled={busy}
                 onClick={regenerateCredentials}
               >
-                <RefreshCw className="size-3.5" aria-hidden="true" />
+                <RefreshCw data-icon="inline-start" aria-hidden="true" />
                 重新生成
               </Button>
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-7 px-2 text-xs"
                 onClick={() => void copyCommand()}
               >
                 {copied ? (
                   <>
-                    <Check className="size-3.5" aria-hidden="true" />
+                    <Check data-icon="inline-start" aria-hidden="true" />
                     已复制
                   </>
                 ) : (
                   <>
-                    <Copy className="size-3.5" aria-hidden="true" />
+                    <Copy data-icon="inline-start" aria-hidden="true" />
                     复制命令
                   </>
                 )}
@@ -246,59 +253,71 @@ export function PluginWorkbenchLink() {
           void setConnection(true)
         }}
       >
-        <div className="grid gap-3 sm:grid-cols-[140px_minmax(0,1fr)]">
-          <Field>
-            <FieldLabel htmlFor={`${fieldId}-port`}>端口</FieldLabel>
-            <Input
-              id={`${fieldId}-port`}
-              variant="compact"
-              type="number"
-              min={1024}
-              max={65535}
-              placeholder="19831"
-              value={port}
-              disabled={busy}
-              onChange={(event) => setPort(event.target.value)}
-            />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor={`${fieldId}-identity`}>开发实例 ID</FieldLabel>
-            <Input
-              id={`${fieldId}-identity`}
-              variant="compact"
-              placeholder="MOON_WORKBENCH_DEV_ID"
-              value={identity}
-              disabled={busy}
-              onChange={(event) => setIdentity(event.target.value)}
-            />
-          </Field>
-        </div>
+        <FieldGroup>
+          <div className="grid gap-3 sm:grid-cols-[140px_minmax(0,1fr)]">
+            <Field>
+              <FieldLabel htmlFor={`${fieldId}-port`}>端口</FieldLabel>
+              <Input
+                id={`${fieldId}-port`}
+                variant="compact"
+                type="number"
+                min={1024}
+                max={65535}
+                placeholder="19831"
+                value={port}
+                disabled={busy}
+                onChange={(event) => setPort(event.target.value)}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor={`${fieldId}-identity`}>
+                开发实例 ID
+              </FieldLabel>
+              <Input
+                id={`${fieldId}-identity`}
+                variant="compact"
+                placeholder="MOON_WORKBENCH_DEV_ID"
+                value={identity}
+                disabled={busy}
+                onChange={(event) => setIdentity(event.target.value)}
+              />
+            </Field>
+          </div>
 
-        <Field>
-          <FieldLabel htmlFor={`${fieldId}-token`}>连接凭据</FieldLabel>
-          <Input
-            id={`${fieldId}-token`}
-            variant="compact"
-            type="password"
-            autoComplete="off"
-            placeholder="MOON_WORKBENCH_LINK_TOKEN（至少 24 位）"
-            value={token}
-            disabled={busy}
-            onChange={(event) => setToken(event.target.value)}
-          />
-          {token.length > 0 && token.trim().length < 24 && (
-            <FieldDescription>连接凭据至少需要 24 个字符。</FieldDescription>
-          )}
-        </Field>
+          <Field
+            data-invalid={
+              (token.length > 0 && token.trim().length < 24) || undefined
+            }
+          >
+            <FieldLabel htmlFor={`${fieldId}-token`}>连接凭据</FieldLabel>
+            <Input
+              id={`${fieldId}-token`}
+              variant="compact"
+              type="password"
+              autoComplete="off"
+              aria-invalid={
+                (token.length > 0 && token.trim().length < 24) || undefined
+              }
+              placeholder="MOON_WORKBENCH_LINK_TOKEN（至少 24 位）"
+              value={token}
+              disabled={busy}
+              onChange={(event) => setToken(event.target.value)}
+            />
+            {token.length > 0 && token.trim().length < 24 && (
+              <FieldDescription>连接凭据至少需要 24 个字符。</FieldDescription>
+            )}
+          </Field>
+        </FieldGroup>
 
         {error && (
-          <Alert className="border-destructive/30 bg-destructive/5 text-destructive">
+          <Alert variant="destructive">
             <AlertTitle>连接未完成</AlertTitle>
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         )}
 
-        <div className="flex flex-wrap justify-end gap-2 border-t border-border/60 pt-4">
+        <Separator />
+        <div className="flex flex-wrap justify-end gap-2">
           <Button
             type="button"
             variant="outline"
@@ -315,6 +334,7 @@ export function PluginWorkbenchLink() {
               busy || !port || !identity.trim() || token.trim().length < 24
             }
           >
+            {busy && <Spinner data-icon="inline-start" />}
             {busy ? "连接中…" : "连接"}
           </Button>
         </div>

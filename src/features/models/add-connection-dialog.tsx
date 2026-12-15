@@ -46,31 +46,31 @@ export function AddConnectionDialog({
           ))}
           <Button
             variant="outline"
-            className="h-auto min-h-[66px] justify-start px-4 py-3"
+            className="h-auto min-h-16 justify-start px-4 py-3"
             onClick={() => onChoose(blankConnection("api"))}
           >
-            <KeyRound className="size-5" />
+            <KeyRound data-icon="inline-start" />
             <span className="flex flex-1 flex-col gap-1 text-left">
               自定义 API 连接
               <small className="font-normal text-muted-foreground">
                 密钥、环境变量或无凭据服务
               </small>
             </span>
-            <ChevronRight />
+            <ChevronRight data-icon="inline-end" />
           </Button>
           <Button
             variant="outline"
-            className="h-auto min-h-[66px] justify-start px-4 py-3"
+            className="h-auto min-h-16 justify-start px-4 py-3"
             onClick={() => onChoose(blankConnection("subscription"))}
           >
-            <LogIn className="size-5" />
+            <LogIn data-icon="inline-start" />
             <span className="flex flex-1 flex-col gap-1 text-left">
               订阅账号连接
               <small className="font-normal text-muted-foreground">
                 使用 OAuth 登录订阅服务
               </small>
             </span>
-            <ChevronRight />
+            <ChevronRight data-icon="inline-end" />
           </Button>
         </div>
       </DialogContent>

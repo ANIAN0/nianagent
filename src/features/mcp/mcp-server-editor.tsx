@@ -1,5 +1,5 @@
 import { useMcpEditor } from "./use-mcp-editor"
-import { ArrowLeft, Loader2, PlugZap } from "lucide-react"
+import { ArrowLeft, PlugZap } from "lucide-react"
 import { OperationFeedback } from "@/components/feedback/operation-feedback"
 import { RecoveryAction } from "@/components/feedback/recovery-action"
 import { Badge } from "@/components/ui/badge"
@@ -20,6 +20,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { SettingsConfirmDialog } from "@/components/operations/settings-confirmation"
 import type { LeaveGuard } from "@/lib/navigation/leave-guard"
@@ -84,7 +85,7 @@ export function McpServerEditor({
             disabled={!!busy}
             onClick={() => leave(onClose)}
           >
-            <ArrowLeft />
+            <ArrowLeft data-icon="inline-start" />
             服务目录
           </Button>
           <header className="model-editor-head items-center">
@@ -104,31 +105,20 @@ export function McpServerEditor({
                 <h3 id="mcp-connection-heading">连接配置</h3>
                 <div className="flex items-center gap-2">
                   {busy === "test" && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-8"
-                      onClick={cancelTest}
-                    >
+                    <Button type="button" variant="ghost" onClick={cancelTest}>
                       取消测试
                     </Button>
                   )}
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
-                    className="h-8"
                     disabled={
                       !!busy || saveUnknown || saveConflict || testBlocked
                     }
                     onClick={() => void request("test")}
                   >
                     {busy === "test" ? (
-                      <Loader2
-                        data-icon="inline-start"
-                        className="animate-spin"
-                      />
+                      <Spinner data-icon="inline-start" />
                     ) : (
                       <PlugZap data-icon="inline-start" />
                     )}
@@ -394,16 +384,12 @@ export function McpServerEditor({
           <div className="model-footer-actions">
             <Button
               variant="outline"
-              size="sm"
-              className="h-8"
               disabled={!!busy}
               onClick={() => leave(onClose)}
             >
               取消
             </Button>
             <Button
-              size="sm"
-              className="h-8"
               disabled={
                 !!busy ||
                 saveUnknown ||
@@ -416,7 +402,7 @@ export function McpServerEditor({
               onClick={() => void request("save")}
             >
               {(busy === "save" || busy === "check") && (
-                <Loader2 data-icon="inline-start" className="animate-spin" />
+                <Spinner data-icon="inline-start" />
               )}
               {busy === "save"
                 ? "正在保存…"

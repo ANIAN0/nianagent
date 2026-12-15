@@ -8,6 +8,7 @@ import {
   Info,
   ShieldCheck,
 } from "lucide-react"
+import { cn } from "cn"
 import type {
   PluginDescriptor,
   PluginPackageTask,
@@ -19,9 +20,12 @@ import { rpcCall } from "@/lib/rpc/client"
 import { notifyToast } from "@/components/ui/notification-toast"
 import { openLocalPluginUrl } from "./plugin-web"
 import { Input } from "@/components/ui/input"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert"
 import { Field, FieldLabel } from "@/components/ui/field"
+import { Separator } from "@/components/ui/separator"
+import { Spinner } from "@/components/ui/spinner"
 import { feedbackFromError } from "@/lib/operation-issue"
 import {
   PluginConfigForm,
@@ -200,7 +204,7 @@ function ConfigurationEditor({
       )}
       {!!errors.length && (
         <ul
-          className="list-disc space-y-1 pl-4 text-xs leading-5 text-destructive"
+          className="flex list-disc flex-col gap-1 pl-4 text-xs leading-5 text-destructive"
           role="status"
         >
           {errors.map((error) => (
@@ -208,7 +212,8 @@ function ConfigurationEditor({
           ))}
         </ul>
       )}
-      <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-4">
+      <Separator />
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
           size="sm"
@@ -258,6 +263,7 @@ export function PluginDetail({
   readError,
   developerMode,
   local,
+  ownsConfiguration,
   onBack,
   onDraft,
   onSave,
@@ -276,6 +282,7 @@ export function PluginDetail({
   readError?: string
   developerMode: boolean
   local: boolean
+  ownsConfiguration?: boolean
   onBack: () => void
   onDraft: (draft: ConfigurationDraft) => void
   onSave: (draft: ConfigurationDraft) => void
@@ -443,7 +450,7 @@ export function PluginDetail({
                 disabled={busy}
                 onClick={onOpen}
               />
-              <span className="h-4 w-px bg-border/70" aria-hidden="true" />
+              <Separator orientation="vertical" className="h-4" />
             </>
           )}
           <PluginEnableSwitch
@@ -457,16 +464,21 @@ export function PluginDetail({
 
       {!!messages.length && (
         <Alert
-          data-tone={tone}
+          variant={
+            tone === "destructive"
+              ? "destructive"
+              : tone === "warning"
+                ? "warning"
+                : "default"
+          }
           role={tone === "info" ? "status" : "alert"}
-          className="data-[tone=destructive]:border-destructive/30 data-[tone=destructive]:bg-destructive/5 data-[tone=destructive]:text-destructive data-[tone=info]:bg-muted/40 data-[tone=warning]:border-amber-500/35 data-[tone=warning]:bg-amber-500/5"
         >
           {tone === "destructive" ? (
-            <AlertCircle className="size-4" />
+            <AlertCircle />
           ) : tone === "warning" ? (
-            <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400" />
+            <AlertTriangle />
           ) : (
-            <Info className="size-4 text-muted-foreground" />
+            <Info />
           )}
           <AlertTitle>
             {tone === "destructive"
@@ -555,11 +567,12 @@ export function PluginDetail({
             >
               <span
                 aria-hidden="true"
-                className={
+                className={cn(
+                  "size-2 rounded-full",
                   workbench.status?.running
-                    ? "size-2 rounded-full bg-emerald-500"
-                    : "size-2 rounded-full bg-muted-foreground/40"
-                }
+                    ? "bg-status-success"
+                    : "bg-muted-foreground/40"
+                )}
               />
               {workbench.status
                 ? workbench.status.running
@@ -617,13 +630,16 @@ export function PluginDetail({
               disabled={busy || !workbench.status}
               onClick={() => void workbench.operate({ action: "reload" })}
             >
+              {pending === "workbenchService" && (
+                <Spinner data-icon="inline-start" />
+              )}
               {pending === "workbenchService" ? "处理中…" : "重启服务"}
             </Button>
           </form>
         </section>
       )}
 
-      {configuration && (
+      {configuration && !(ownsConfiguration && page) && (
         <ConfigurationEditor
           plugin={plugin}
           pending={busy}
@@ -691,28 +707,25 @@ export function PluginDetail({
             {capabilities.length || callers.length ? (
               <ul className="flex flex-wrap items-center gap-1.5">
                 {capabilities.map((id) => (
-                  <li
-                    key={id}
-                    title={id}
-                    className="inline-flex h-6 items-center gap-1 rounded-md bg-muted/70 px-2 text-xs leading-none text-foreground/85"
-                  >
-                    <ShieldCheck
-                      className="size-3 shrink-0 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                    {capabilityLabels.get(id) ?? id}
+                  <li key={id}>
+                    <Badge variant="secondary" title={id}>
+                      <ShieldCheck
+                        data-icon="inline-start"
+                        aria-hidden="true"
+                      />
+                      {capabilityLabels.get(id) ?? id}
+                    </Badge>
                   </li>
                 ))}
                 {callers.map((id) => (
-                  <li
-                    key={`call:${id}`}
-                    className="inline-flex h-6 items-center gap-1 rounded-md bg-muted/70 px-2 text-xs leading-none text-foreground/85"
-                  >
-                    <ShieldCheck
-                      className="size-3 shrink-0 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                    调用 {pluginsById[id]?.name ?? id}
+                  <li key={`call:${id}`}>
+                    <Badge variant="secondary">
+                      <ShieldCheck
+                        data-icon="inline-start"
+                        aria-hidden="true"
+                      />
+                      调用 {pluginsById[id]?.name ?? id}
+                    </Badge>
                   </li>
                 ))}
               </ul>

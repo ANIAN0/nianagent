@@ -198,7 +198,7 @@ export function GeneralSettings({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <InputGroup className="h-8 w-full max-w-xs">
                 <InputGroupAddon>
-                  <Search className="size-3.5" />
+                  <Search />
                 </InputGroupAddon>
                 <InputGroupInput
                   aria-label="筛选工作目录"

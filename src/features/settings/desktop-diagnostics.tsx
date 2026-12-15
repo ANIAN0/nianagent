@@ -6,6 +6,7 @@ import type {
 } from "@/contracts/desktop.generated"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
+import { Spinner } from "@/components/ui/spinner"
 import { useDesktopService } from "./desktop-service"
 import { DesktopFeedback, desktopIssue } from "./settings-feedback"
 
@@ -91,7 +92,11 @@ export function DesktopDiagnostics({
                   .finally(() => setExporting(false))
               }}
             >
-              <Download data-icon="inline-start" />
+              {exporting ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <Download data-icon="inline-start" />
+              )}
               {exporting ? "正在导出…" : "导出诊断信息"}
             </Button>
           </div>

@@ -24,7 +24,15 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field"
 import { Progress } from "@/components/ui/progress"
+import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { useDesktopService, useDesktopView } from "./desktop-service"
@@ -271,7 +279,7 @@ export function UpdateSettings({
               </CardHeader>
 
               {update.phase === "downloading" && (
-                <CardContent className="space-y-2 pt-0">
+                <CardContent className="flex flex-col gap-2 pt-0">
                   <Progress
                     className="h-1.5"
                     aria-label="更新下载进度"
@@ -292,82 +300,88 @@ export function UpdateSettings({
               )}
 
               {visibleError && (
-                <CardContent className="space-y-3 border-t pt-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p className="text-[13px] text-foreground">
-                      {visibleError.message}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-8"
-                        disabled={disabled}
-                        onClick={() => {
-                          if (
-                            visibleError.code === "installFailed" &&
-                            release
-                          ) {
-                            void run(() =>
-                              service.call("update_install", {
-                                releaseId: release.releaseId,
-                                forceStop: false,
-                              })
-                            )
-                          } else if (release) {
-                            void run(() =>
-                              service.call("update_download", {
-                                releaseId: release.releaseId,
-                              })
-                            )
-                          } else {
-                            void run(() =>
-                              service.call("update_check", undefined)
-                            )
-                          }
-                        }}
-                      >
-                        <RotateCcw data-icon="inline-start" />
-                        重试
-                      </Button>
-                      {release?.releaseUrl && (
+                <>
+                  <Separator />
+                  <CardContent className="flex flex-col gap-3 pt-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <p className="text-[13px] text-foreground">
+                        {visibleError.message}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
                         <Button
                           type="button"
-                          variant="ghost"
+                          variant="outline"
                           size="sm"
                           className="h-8"
-                          onClick={() => openExternalUrl(release.releaseUrl)}
+                          disabled={disabled}
+                          onClick={() => {
+                            if (
+                              visibleError.code === "installFailed" &&
+                              release
+                            ) {
+                              void run(() =>
+                                service.call("update_install", {
+                                  releaseId: release.releaseId,
+                                  forceStop: false,
+                                })
+                              )
+                            } else if (release) {
+                              void run(() =>
+                                service.call("update_download", {
+                                  releaseId: release.releaseId,
+                                })
+                              )
+                            } else {
+                              void run(() =>
+                                service.call("update_check", undefined)
+                              )
+                            }
+                          }}
                         >
-                          <ExternalLink data-icon="inline-start" />
-                          浏览器下载
+                          <RotateCcw data-icon="inline-start" />
+                          重试
                         </Button>
-                      )}
-                    </div>
-                  </div>
-                  {visibleError.detail && (
-                    <Collapsible open={detailOpen} onOpenChange={setDetailOpen}>
-                      <CollapsibleTrigger
-                        render={
+                        {release?.releaseUrl && (
                           <Button
                             type="button"
                             variant="ghost"
-                            size="xs"
-                            className="-ml-2 text-muted-foreground"
+                            size="sm"
+                            className="h-8"
+                            onClick={() => openExternalUrl(release.releaseUrl)}
                           >
-                            {detailOpen ? "收起详情" : "查看详情"}
-                            <ChevronDown data-icon="inline-end" />
+                            <ExternalLink data-icon="inline-start" />
+                            浏览器下载
                           </Button>
-                        }
-                      />
-                      <CollapsibleContent>
-                        <pre className="mt-2 max-h-32 overflow-auto rounded-md bg-muted/50 p-2.5 text-xs [overflow-wrap:anywhere] whitespace-pre-wrap text-muted-foreground">
-                          {visibleError.detail}
-                        </pre>
-                      </CollapsibleContent>
-                    </Collapsible>
-                  )}
-                </CardContent>
+                        )}
+                      </div>
+                    </div>
+                    {visibleError.detail && (
+                      <Collapsible
+                        open={detailOpen}
+                        onOpenChange={setDetailOpen}
+                      >
+                        <CollapsibleTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              className="-ml-2 text-muted-foreground"
+                            >
+                              {detailOpen ? "收起详情" : "查看详情"}
+                              <ChevronDown data-icon="inline-end" />
+                            </Button>
+                          }
+                        />
+                        <CollapsibleContent>
+                          <pre className="mt-2 max-h-32 overflow-auto rounded-md bg-muted/50 p-2.5 text-xs [overflow-wrap:anywhere] whitespace-pre-wrap text-muted-foreground">
+                            {visibleError.detail}
+                          </pre>
+                        </CollapsibleContent>
+                      </Collapsible>
+                    )}
+                  </CardContent>
+                </>
               )}
 
               {snapshot.development &&
@@ -403,55 +417,59 @@ export function UpdateSettings({
               <CardHeader>
                 <CardTitle>更新偏好</CardTitle>
               </CardHeader>
-              <CardContent className="grid grid-cols-1 divide-y divide-border lg:grid-cols-2 lg:divide-x lg:divide-y-0">
-                <div className="settings-preference pb-4 lg:pr-6 lg:pb-0">
-                  <div>
-                    <label
-                      htmlFor="auto-check"
-                      className="text-sm font-medium text-foreground"
-                    >
-                      自动检查更新
-                    </label>
-                    <p>启动后及每 6 小时静默检查新版本。</p>
-                  </div>
-                  <Switch
-                    id="auto-check"
-                    checked={snapshot.updatePreferences.autoCheck}
-                    disabled={disabled || !snapshot.capabilities.checkUpdates}
-                    onCheckedChange={(value) =>
-                      void run(() =>
-                        service.call("update_set_preferences", {
-                          ...snapshot.updatePreferences,
-                          autoCheck: value,
-                        })
-                      )
-                    }
-                  />
-                </div>
-                <div className="settings-preference pt-4 lg:pt-0 lg:pl-6">
-                  <div>
-                    <label
-                      htmlFor="auto-download"
-                      className="text-sm font-medium text-foreground"
-                    >
-                      自动下载更新
-                    </label>
-                    <p>发现新版本后后台下载并校验，准备好后提醒重启。</p>
-                  </div>
-                  <Switch
-                    id="auto-download"
-                    checked={snapshot.updatePreferences.autoDownload}
-                    disabled={disabled || !snapshot.capabilities.checkUpdates}
-                    onCheckedChange={(value) =>
-                      void run(() =>
-                        service.call("update_set_preferences", {
-                          ...snapshot.updatePreferences,
-                          autoDownload: value,
-                        })
-                      )
-                    }
-                  />
-                </div>
+              <CardContent>
+                <FieldGroup className="grid grid-cols-1 gap-0 divide-y divide-border lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+                  <Field
+                    orientation="horizontal"
+                    className="justify-between gap-4 pb-4 lg:pr-6 lg:pb-0"
+                  >
+                    <FieldContent>
+                      <FieldLabel htmlFor="auto-check">自动检查更新</FieldLabel>
+                      <FieldDescription>
+                        启动后及每 6 小时静默检查新版本。
+                      </FieldDescription>
+                    </FieldContent>
+                    <Switch
+                      id="auto-check"
+                      checked={snapshot.updatePreferences.autoCheck}
+                      disabled={disabled || !snapshot.capabilities.checkUpdates}
+                      onCheckedChange={(value) =>
+                        void run(() =>
+                          service.call("update_set_preferences", {
+                            ...snapshot.updatePreferences,
+                            autoCheck: value,
+                          })
+                        )
+                      }
+                    />
+                  </Field>
+                  <Field
+                    orientation="horizontal"
+                    className="justify-between gap-4 pt-4 lg:pt-0 lg:pl-6"
+                  >
+                    <FieldContent>
+                      <FieldLabel htmlFor="auto-download">
+                        自动下载更新
+                      </FieldLabel>
+                      <FieldDescription>
+                        发现新版本后后台下载并校验，准备好后提醒重启。
+                      </FieldDescription>
+                    </FieldContent>
+                    <Switch
+                      id="auto-download"
+                      checked={snapshot.updatePreferences.autoDownload}
+                      disabled={disabled || !snapshot.capabilities.checkUpdates}
+                      onCheckedChange={(value) =>
+                        void run(() =>
+                          service.call("update_set_preferences", {
+                            ...snapshot.updatePreferences,
+                            autoDownload: value,
+                          })
+                        )
+                      }
+                    />
+                  </Field>
+                </FieldGroup>
               </CardContent>
             </Card>
           </>
