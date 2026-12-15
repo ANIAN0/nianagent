@@ -15,8 +15,8 @@ const RECONNECT_DELAYS_MS = [1000, 2000, 5000, 10000, 30000]
 const TUNNEL_COOKIE_NAME = "moon_tunnel_key"
 const HOP_BY_HOP_HEADERS = new Set([
   "host",
-  "origin",
-  "referer",
+  "forwarded",
+  "proxy-authorization",
   "accept-encoding",
   "connection",
   "keep-alive",
@@ -27,56 +27,109 @@ const HOP_BY_HOP_HEADERS = new Set([
   "x-tunnel-token",
 ])
 
-/**
- * Prefixes a root-absolute URL path (starting with a single `/`) with `basePath`.
+/** @param {string} path @param {string} prefix */
+function underPrefix(path, prefix) {
+  return (
+    path === prefix ||
+    path.startsWith(prefix + "/") ||
+    path.startsWith(prefix + "?") ||
+    path.startsWith(prefix + "#")
+  )
+}
+
+/** Map the local application's base directory onto its public mount.
  * @param {string} rawUrl
  * @param {string} basePath
- * @returns {string}
+ * @param {URL} [target]
  */
-export function rewriteRootPath(rawUrl, basePath) {
-  if (
-    !basePath ||
-    !rawUrl.startsWith("/") ||
-    rawUrl.startsWith("//") ||
-    rawUrl === basePath ||
-    rawUrl.startsWith(`${basePath}?`) ||
-    rawUrl.startsWith(`${basePath}#`) ||
-    rawUrl.startsWith(`${basePath}/`)
-  ) {
-    return rawUrl
+export function rewriteRootPath(rawUrl, basePath, target) {
+  if (!basePath) return rawUrl
+  let path = rawUrl
+  if (target && /^(?:https?:)?\/\//i.test(path)) {
+    const url = URL.parse(path, target)
+    if (
+      !url ||
+      url.username ||
+      url.password ||
+      url.protocol !== target.protocol ||
+      url.port !== target.port ||
+      !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+    )
+      return rawUrl
+    path = url.pathname + url.search + url.hash
   }
-  return `${basePath}${rawUrl}`
+  if (
+    !path.startsWith("/") ||
+    path.startsWith("//") ||
+    underPrefix(path, basePath)
+  )
+    return path
+  const local = target?.pathname.replace(/\/+$/, "")
+  if (local && underPrefix(path, local)) path = path.slice(local.length)
+  return basePath + (path.startsWith("/") ? path : "/" + path)
 }
 
 /**
  * Rewrites root-absolute `url(...)` and `@import` references inside CSS text.
  * @param {string} css
  * @param {string} basePath
+ * @param {URL} [target]
  * @returns {string}
  */
-export function rewriteCssText(css, basePath) {
+export function rewriteCssText(css, basePath, target) {
   if (!basePath || !css) return css
   return css
     .replace(
-      /url\(\s*(['"]?)(\/(?!\/)[^)'"\s]+)\1\s*\)/gi,
+      /url\(\s*(['"]?)((?:https?:\/\/|\/)[^)'"\s]+)\1\s*\)/gi,
       (_, quote, urlPath) =>
-        `url(${quote}${rewriteRootPath(urlPath, basePath)}${quote})`
+        `url(${quote}${rewriteRootPath(urlPath, basePath, target)}${quote})`
     )
     .replace(
-      /(@import\s+['"])(\/(?!\/)[^'"]+)(['"])/gi,
+      /(@import\s+['"])((?:https?:\/\/|\/)[^'"]+)(['"])/gi,
       (_, pre, urlPath, post) =>
-        `${pre}${rewriteRootPath(urlPath, basePath)}${post}`
+        `${pre}${rewriteRootPath(urlPath, basePath, target)}${post}`
     )
 }
 
 /**
  * Builds a synchronous client-side shim that prefixes root-absolute fetch/XHR/DOM/history/navigation URLs.
  * @param {string} basePath
+ * @param {URL} [target]
  * @returns {string}
  */
-function buildTunnelRuntimeShim(basePath) {
-  const encodedBase = JSON.stringify(basePath)
-  const script = `(function(){var B=${encodedBase};if(!B)return;function p(u){if(typeof URL!=="undefined"&&u instanceof URL)u=u.href;if(typeof u!=="string")return u;if(u.charAt(0)==="/"&&u.charAt(1)!=="/"){return(u===B||u.indexOf(B+"?")===0||u.indexOf(B+"#")===0||u.indexOf(B+"/")===0)?u:B+u;}try{var l=window.location,x=new URL(u,l.href);if(l.origin!=="null"&&x.origin===l.origin&&x.pathname.charAt(0)==="/"&&x.pathname!==B&&x.pathname.indexOf(B+"/")!==0){return x.origin+B+x.pathname+x.search+x.hash;}}catch(e){}return u;}var f=window.fetch;if(typeof f==="function"){window.fetch=function(i,n){if(typeof i==="string"||(typeof URL!=="undefined"&&i instanceof URL)){i=p(i);}else if(typeof Request!=="undefined"&&i instanceof Request){var r=p(i.url);if(r!==i.url){i=new Request(r,i);}}return f.call(this,i,n);};}if(typeof XMLHttpRequest!=="undefined"){var xo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){var a=Array.prototype.slice.call(arguments);if(a.length>1)a[1]=p(u);return xo.apply(this,a);};}if(typeof history!=="undefined"){["pushState","replaceState"].forEach(function(k){var orig=history[k];if(typeof orig==="function"){history[k]=function(s,t,u){return orig.call(this,s,t,p(u));};}});}if(typeof Element!=="undefined"){var sa=Element.prototype.setAttribute;Element.prototype.setAttribute=function(k,v){if(typeof k==="string"&&typeof v==="string"&&/^(src|href|action|poster|formaction)$/i.test(k)){v=p(v);}return sa.call(this,k,v);};}[["HTMLImageElement","src"],["HTMLMediaElement","src"],["HTMLSourceElement","src"],["HTMLScriptElement","src"],["HTMLIFrameElement","src"],["HTMLTrackElement","src"],["HTMLInputElement","src"],["HTMLVideoElement","poster"],["HTMLLinkElement","href"],["HTMLAnchorElement","href"],["HTMLAreaElement","href"],["HTMLFormElement","action"],["HTMLInputElement","formAction"],["HTMLButtonElement","formAction"]].forEach(function(pair){var C=window[pair[0]],k=pair[1];if(!C||!C.prototype)return;var d=Object.getOwnPropertyDescriptor(C.prototype,k);if(d&&d.set&&d.configurable){Object.defineProperty(C.prototype,k,{configurable:true,enumerable:d.enumerable,get:d.get,set:function(v){return d.set.call(this,p(v));}});}});if(typeof EventSource!=="undefined"){var ES=window.EventSource;window.EventSource=function(u,c){return new ES(p(u),c);};window.EventSource.prototype=ES.prototype;}if(typeof window.open==="function"){var wo=window.open;window.open=function(){var a=Array.prototype.slice.call(arguments);if(a.length>0)a[0]=p(a[0]);return wo.apply(this,a);};}if(typeof navigator!=="undefined"&&typeof navigator.sendBeacon==="function"){var sb=navigator.sendBeacon;navigator.sendBeacon=function(u,d){return sb.call(this,p(u),d);};}})();`
+function buildTunnelRuntimeShim(basePath, target) {
+  const settings = JSON.stringify([
+    basePath,
+    target?.origin,
+    target?.pathname.replace(/\/+$/, ""),
+  ]).replaceAll("<", "\\u003c")
+  const script =
+    "(function(){var [B,O,L]=" +
+    settings +
+    ";" +
+    String.raw`
+function mounted(path,base){
+  return base && (path===base || path.startsWith(base+"/") || path.startsWith(base+"?") || path.startsWith(base+"#"))
+}
+function prefix(path){
+  if(mounted(path,B))return path;
+  if(mounted(path,L))path=path.slice(L.length);
+  return B+(path.startsWith("/")?path:"/"+path);
+}
+function p(u){
+  if(u instanceof URL)u=u.href;
+  if(typeof u!=="string")return u;
+  if(u.startsWith("/")&&!u.startsWith("//"))return prefix(u);
+  try{
+    var loc=window.location,x=new URL(u,loc.href);
+    if(!/^https?:$/.test(x.protocol))return u;
+    if(x.origin===O || (x.origin===loc.origin&&!mounted(x.pathname,B))){
+      return loc.origin+prefix(x.pathname+x.search+x.hash);
+    }
+  }catch(e){}
+  return u;
+}
+var f=window.fetch;if(typeof f==="function"){window.fetch=function(i,n){if(typeof i==="string"||(typeof URL!=="undefined"&&i instanceof URL)){i=p(i);}else if(typeof Request!=="undefined"&&i instanceof Request){var r=p(i.url);if(r!==i.url){i=new Request(r,i);}}return f.call(this,i,n);};}if(typeof XMLHttpRequest!=="undefined"){var xo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){var a=Array.prototype.slice.call(arguments);if(a.length>1)a[1]=p(u);return xo.apply(this,a);};}if(typeof history!=="undefined"){["pushState","replaceState"].forEach(function(k){var orig=history[k];if(typeof orig==="function"){history[k]=function(s,t,u){return orig.call(this,s,t,p(u));};}});}if(typeof Element!=="undefined"){var sa=Element.prototype.setAttribute;Element.prototype.setAttribute=function(k,v){if(typeof k==="string"&&typeof v==="string"&&/^(src|href|action|poster|formaction)$/i.test(k)){v=p(v);}return sa.call(this,k,v);};}[["HTMLImageElement","src"],["HTMLMediaElement","src"],["HTMLSourceElement","src"],["HTMLScriptElement","src"],["HTMLIFrameElement","src"],["HTMLTrackElement","src"],["HTMLInputElement","src"],["HTMLVideoElement","poster"],["HTMLLinkElement","href"],["HTMLAnchorElement","href"],["HTMLAreaElement","href"],["HTMLFormElement","action"],["HTMLInputElement","formAction"],["HTMLButtonElement","formAction"]].forEach(function(pair){var C=window[pair[0]],k=pair[1];if(!C||!C.prototype)return;var d=Object.getOwnPropertyDescriptor(C.prototype,k);if(d&&d.set&&d.configurable){Object.defineProperty(C.prototype,k,{configurable:true,enumerable:d.enumerable,get:d.get,set:function(v){return d.set.call(this,p(v));}});}});if(typeof EventSource!=="undefined"){var ES=window.EventSource;window.EventSource=function(u,c){return new ES(p(u),c);};window.EventSource.prototype=ES.prototype;}if(typeof window.open==="function"){var wo=window.open;window.open=function(){var a=Array.prototype.slice.call(arguments);if(a.length>0)a[0]=p(a[0]);return wo.apply(this,a);};}if(typeof navigator!=="undefined"&&typeof navigator.sendBeacon==="function"){var sb=navigator.sendBeacon;navigator.sendBeacon=function(u,d){return sb.call(this,p(u),d);};}})();`
   return `<script data-moon-tunnel-shim="1">${script}</script>`
 }
 
@@ -84,37 +137,40 @@ function buildTunnelRuntimeShim(basePath) {
  * Rewrites root-absolute asset/link attributes in HTML and injects the runtime shim in `<head>`.
  * @param {string} html
  * @param {string} basePath
+ * @param {URL} [target]
  * @returns {string}
  */
-export function rewriteHtmlText(html, basePath) {
+export function rewriteHtmlText(html, basePath, target) {
   if (!basePath || !html) return html
   let out = html
     .replace(
-      /\b(src|href|action|poster)\s*=\s*(["'])(\/(?!\/)[^"']*)\2/gi,
+      /\b(src|href|action|poster|formaction)\s*=\s*(["'])((?:https?:\/\/|\/)[^"']*)\2/gi,
       (_, attr, quote, urlPath) =>
-        `${attr}=${quote}${rewriteRootPath(urlPath, basePath)}${quote}`
+        `${attr}=${quote}${rewriteRootPath(urlPath, basePath, target)}${quote}`
     )
     .replace(/\bsrcset\s*=\s*(["'])([^"']+)\1/gi, (_, quote, srcset) => {
+      if (/data:/i.test(srcset)) return _
       const rewritten = srcset
         .split(",")
         .map((part) => {
           const trimmed = part.trim()
           if (!trimmed) return part
           const spaceIdx = trimmed.search(/\s/)
-          if (spaceIdx === -1) return rewriteRootPath(trimmed, basePath)
+          if (spaceIdx === -1) return rewriteRootPath(trimmed, basePath, target)
           const urlPart = trimmed.slice(0, spaceIdx)
           const rest = trimmed.slice(spaceIdx)
-          return `${rewriteRootPath(urlPart, basePath)}${rest}`
+          return `${rewriteRootPath(urlPart, basePath, target)}${rest}`
         })
         .join(", ")
       return `srcset=${quote}${rewritten}${quote}`
     })
     .replace(
       /(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
-      (_, open, css, close) => `${open}${rewriteCssText(css, basePath)}${close}`
+      (_, open, css, close) =>
+        `${open}${rewriteCssText(css, basePath, target)}${close}`
     )
 
-  const shim = buildTunnelRuntimeShim(basePath)
+  const shim = buildTunnelRuntimeShim(basePath, target)
   if (/<head\b[^>]*>/i.test(out)) {
     out = out.replace(/<head\b[^>]*>/i, (tag) => `${tag}${shim}`)
   } else if (/<html\b[^>]*>/i.test(out)) {
@@ -392,25 +448,38 @@ function buildTargetUrl(targetBase, reqPath, isMcp) {
   if (isMcp) {
     if (path === "/") return targetBase
     if (path.startsWith("?")) return `${targetBase}${path}`
+    return targetBase.replace(/\/+$/, "") + path
   }
-  const base = targetBase.replace(/\/+$/, "")
-  return `${base}${path.startsWith("/") ? path : `/${path}`}`
+  const target = new URL(targetBase)
+  const local = target.pathname.replace(/\/+$/, "")
+  const relative =
+    local && underPrefix(path, local) ? path.slice(local.length) : path
+  const url = new URL(
+    target.origin +
+      local +
+      (relative.startsWith("/") ? relative : "/" + relative)
+  )
+  if (
+    url.origin !== target.origin ||
+    (local && !underPrefix(url.pathname, local))
+  )
+    throw new Error("请求超出挂载路径。")
+  return url.href
 }
 
 /**
  * Rewrites a local Set-Cookie Path attribute so it stays scoped to mountBasePath.
  * @param {string} cookie
  * @param {string} mountBasePath
+ * @param {URL} target
  * @returns {string}
  */
-function rewriteSetCookiePath(cookie, mountBasePath) {
+function rewriteSetCookiePath(cookie, mountBasePath, target) {
   if (!mountBasePath) return cookie
   if (/;\s*path\s*=\s*\/([^;\s]*)/i.test(cookie)) {
     return cookie.replace(/;\s*path\s*=\s*(\/[^;\s]*)/i, (_, p) => {
-      if (p === mountBasePath || p.startsWith(`${mountBasePath}/`)) {
-        return `; Path=${p}`
-      }
-      return `; Path=${mountBasePath}${p === "/" ? "" : p}`
+      const path = rewriteRootPath(p, mountBasePath, target)
+      return "; Path=" + (path === mountBasePath + "/" ? mountBasePath : path)
     })
   }
   return `${cookie}; Path=${mountBasePath}`
@@ -570,7 +639,8 @@ export function createTunnelManager(deps) {
       mount.targetUrl = gateway.url
     }
 
-    const isHttps = deps.getContext().origin.startsWith("https:")
+    const relay = new URL(deps.getContext().origin)
+    const isHttps = relay.protocol === "https:"
     const mountBasePath = `/moon/t/${tunnelId}/${mount.name}`
     const accept = getHeader(entry.headers, "accept")
     const wantsHtml = accept.includes("text/html")
@@ -683,9 +753,11 @@ export function createTunnelManager(deps) {
     }
 
     let targetUrl
+    let target
     let parsedTarget
     try {
       const safeBase = validateLoopbackTarget(mount.targetUrl)
+      target = new URL(safeBase)
       targetUrl = buildTargetUrl(safeBase, effectivePath, mount.builtIn)
       parsedTarget = new URL(targetUrl)
     } catch (error) {
@@ -704,6 +776,9 @@ export function createTunnelManager(deps) {
       const lower = k.toLowerCase()
       if (
         HOP_BY_HOP_HEADERS.has(lower) ||
+        lower.startsWith("x-forwarded-") ||
+        lower.startsWith("sec-websocket-") ||
+        (mount.builtIn && (lower === "origin" || lower === "referer")) ||
         (consumedBearer && lower === "authorization")
       )
         continue
@@ -713,7 +788,7 @@ export function createTunnelManager(deps) {
         continue
       }
       if (Array.isArray(vals) && vals.length)
-        forwardHeaders[k] = vals.join(", ")
+        forwardHeaders[lower] = vals.join(", ")
     }
     if (
       mount.builtIn &&
@@ -724,6 +799,21 @@ export function createTunnelManager(deps) {
     }
     forwardHeaders["accept-encoding"] = "identity"
     if (!mount.builtIn && mountBasePath) {
+      // Only map our own public origin. Preserve foreign origins for upstream checks.
+      if (forwardHeaders.origin === relay.origin)
+        forwardHeaders.origin = target.origin
+      if (forwardHeaders.referer) {
+        const ref = URL.parse(forwardHeaders.referer)
+        if (ref?.origin === relay.origin) {
+          if (underPrefix(ref.pathname, mountBasePath)) {
+            const path = ref.pathname.slice(mountBasePath.length) || "/"
+            forwardHeaders.referer = buildTargetUrl(target.href, path, false)
+          } else delete forwardHeaders.referer
+        }
+      }
+      forwardHeaders["x-forwarded-host"] = relay.host
+      forwardHeaders["x-forwarded-port"] =
+        relay.port || (isHttps ? "443" : "80")
       forwardHeaders["x-forwarded-prefix"] = mountBasePath
       forwardHeaders["x-forwarded-proto"] = isHttps ? "https" : "http"
     }
@@ -751,16 +841,23 @@ export function createTunnelManager(deps) {
           return
         const lower = key.toLowerCase()
         if (lower === "set-cookie") return
-        if (
-          lower === "location" &&
-          !mount.builtIn &&
-          mountBasePath &&
-          value.startsWith("/") &&
-          !value.startsWith("//") &&
-          !value.startsWith(`${mountBasePath}/`) &&
-          value !== mountBasePath
-        ) {
-          resHeaders[key] = [`${mountBasePath}${value}`]
+        if (lower === "location" && !mount.builtIn) {
+          const redirect = URL.parse(value, parsedTarget)
+          if (redirect && redirect.origin === relay.origin) {
+            resHeaders[key] = [
+              rewriteRootPath(
+                redirect.pathname + redirect.search + redirect.hash,
+                mountBasePath,
+                target
+              ),
+            ]
+          } else {
+            resHeaders[key] = [
+              redirect
+                ? rewriteRootPath(redirect.href, mountBasePath, target)
+                : value,
+            ]
+          }
           return
         }
         if (!resHeaders[key]) resHeaders[key] = []
@@ -770,7 +867,9 @@ export function createTunnelManager(deps) {
       if (setCookies.length) {
         resHeaders["set-cookie"] = mount.builtIn
           ? setCookies
-          : setCookies.map((c) => rewriteSetCookiePath(c, mountBasePath))
+          : setCookies.map((c) =>
+              rewriteSetCookiePath(c, mountBasePath, target)
+            )
       }
 
       const contentType = response.headers.get("content-type") || ""
@@ -845,8 +944,8 @@ export function createTunnelManager(deps) {
         if (!entry.abort.signal.aborted && !overflowed) {
           const rawText = Buffer.concat(buffered).toString("utf8")
           const rewritten = isHtml
-            ? rewriteHtmlText(rawText, mountBasePath)
-            : rewriteCssText(rawText, mountBasePath)
+            ? rewriteHtmlText(rawText, mountBasePath, target)
+            : rewriteCssText(rawText, mountBasePath, target)
           const outBuf = Buffer.from(rewritten, "utf8")
           delete resHeaders.etag
           delete resHeaders["content-md5"]

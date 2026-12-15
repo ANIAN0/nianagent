@@ -323,6 +323,23 @@ test("rewriteHtmlText and rewriteCssText prefix root-absolute assets and inject 
     `${base}/assets/app.js`
   )
 
+  const app = new URL("http://127.0.0.1:3000/admin")
+  assert.equal(
+    rewriteRootPath("http://localhost:3000/admin/login?next=x#tab", base, app),
+    base + "/login?next=x#tab"
+  )
+  assert.equal(
+    rewriteRootPath("/admin/assets/a.js", base, app),
+    base + "/assets/a.js"
+  )
+  assert.equal(
+    rewriteRootPath("/administrator", base, app),
+    base + "/administrator"
+  )
+  assert.equal(
+    rewriteRootPath("https://example.org/login", base, app),
+    "https://example.org/login"
+  )
   const css = `body{background:url("/bg.png")}@import '/theme.css';`
   assert.equal(
     rewriteCssText(css, base),
