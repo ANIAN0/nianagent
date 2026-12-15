@@ -6,10 +6,12 @@ import {
   DialogBody,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
+import { cn } from "@/lib/utils"
 import type { StartupDetailsViewProps } from "../startup-surface"
 import "./startup-details-dialog.css"
 
@@ -61,11 +63,10 @@ export function StartupDetailsDialog({
       )}
       <DialogContent
         variant="reader"
-        className={
-          locked
-            ? "startup-details-dialog startup-details-locked max-w-[440px]"
-            : "startup-details-dialog max-w-[440px]"
-        }
+        className={cn(
+          "startup-details-dialog max-w-[440px]",
+          locked && "startup-details-locked"
+        )}
         showCloseButton={!locked}
         initialFocus={
           locked
@@ -143,12 +144,11 @@ export function StartupDetailsDialog({
         </DialogBody>
         {/* 一个弹窗只有一处动作：诊断复制靠左随行，退出与重试组成右侧决定组。 */}
         {(copyAction || decisionVisible) && (
-          <div
-            className={
-              decisionVisible
-                ? "startup-dialog-footer"
-                : "startup-dialog-footer startup-dialog-footer-solo"
-            }
+          <DialogFooter
+            className={cn(
+              "startup-dialog-footer mx-0 mb-0 flex-row justify-start rounded-none bg-transparent sm:justify-start",
+              !decisionVisible && "startup-dialog-footer-solo sm:justify-end"
+            )}
           >
             {copyAction}
             {decisionVisible && (
@@ -157,7 +157,7 @@ export function StartupDetailsDialog({
                 {retryAction}
               </div>
             )}
-          </div>
+          </DialogFooter>
         )}
       </DialogContent>
     </Dialog>

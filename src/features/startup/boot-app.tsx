@@ -9,6 +9,7 @@ import {
 } from "react"
 import type { BootStage } from "@/contracts/desktop.generated"
 import { ThemeProvider } from "@/components/theme-provider"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { recoverStartupProfile } from "@/features/settings/startup-recovery"
 import { createBootService } from "./boot-service"
 import { StartupSurface, type StartupStep } from "./startup-surface"
@@ -310,17 +311,20 @@ export default function BootApp({
     (!desktop || (view.listening && loadedPageIdentity === pageIdentity)) ? (
       <>
         {!desktop && view.issue && (
-          <p role="status" className="border-b p-2 text-sm">
-            {view.issue}
-          </p>
+          <Alert
+            variant="destructive"
+            className="rounded-none border-x-0 border-t-0"
+          >
+            <AlertDescription>{view.issue}</AlertDescription>
+          </Alert>
         )}
         {!desktop && view.degraded && (
-          <p
-            role="status"
-            className="border-b bg-amber-500/10 p-2 text-sm text-amber-600 dark:text-amber-400"
+          <Alert
+            variant="warning"
+            className="rounded-none border-x-0 border-t-0"
           >
-            {view.degraded}
-          </p>
+            <AlertDescription>{view.degraded}</AlertDescription>
+          </Alert>
         )}
         <Workbench />
       </>

@@ -5,21 +5,43 @@ import {
   ChevronRight,
   Copy,
   ExternalLink,
+  Globe,
   KeyRound,
-  Link2,
-  Loader2,
+  MonitorSmartphone,
   Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
+  Server,
   Trash2,
 } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Skeleton } from "@/components/ui/skeleton"
-import { notifyToast } from "@/components/ui/notification-toast"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import {
   Dialog,
   DialogClose,
@@ -28,15 +50,41 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog"
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
+  EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "@/components/ui/input-group"
+import { Input } from "@/components/ui/input"
+import { notifyToast } from "@/components/ui/notification-toast"
+import { Separator } from "@/components/ui/separator"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { rpcCall } from "@/lib/rpc/client"
 
 export type RemoteStatus = {
@@ -50,6 +98,46 @@ type RemoteConfigState = {
   revision: number
   enabled: boolean
   origin: string
+}
+
+type DeviceRecord = {
+  id: string
+  state: "trusted" | "pending"
+  online: boolean
+}
+
+type UploadReservation = {
+  token: string
+  version: string
+  name: string
+  bytes: number | null
+  offset: number | null
+  uncertain: boolean
+}
+
+type TunnelMountItem = {
+  name: string
+  targetUrl: string
+  enabled: boolean
+  accessToken: string
+  hasAccessToken: boolean
+  description: string
+  publicUrl: string
+  shareUrl: string
+}
+
+type TunnelStatusState = {
+  revision: number
+  online: boolean
+  issue: string
+  mcp: {
+    name: string
+    enabled: boolean
+    targetUrl: string
+    publicUrl: string
+    gatewayRunning: boolean
+  }
+  mounts: TunnelMountItem[]
 }
 
 const errorMessage = (reason: unknown, fallback: string) =>
@@ -84,6 +172,13 @@ function validateOriginDraft(value: string): string {
   return ""
 }
 
+function generateShareKey(length = 16): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+  const bytes = new Uint8Array(length)
+  crypto.getRandomValues(bytes)
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("")
+}
+
 export function Page() {
   const [status, setStatus] = useState<RemoteStatus>()
   const [qr, setQr] = useState({ url: "", data: "", error: "" })
@@ -93,6 +188,9 @@ export function Page() {
   const [configState, setConfigState] = useState<RemoteConfigState>()
   const [originDraft, setOriginDraft] = useState("")
   const [savingOrigin, setSavingOrigin] = useState(false)
+  const [tunnel, setTunnel] = useState<TunnelStatusState>()
+  const [tunnelError, setTunnelError] = useState("")
+  const [activeTab, setActiveTab] = useState("chat")
 
   useEffect(() => {
     const controller = new AbortController()
@@ -139,20 +237,50 @@ export function Page() {
   }, [])
 
   useEffect(() => {
+    if (!configState?.enabled) return
+    const controller = new AbortController()
+    const load = () => {
+      if (document.hidden || controller.signal.aborted) return
+      void rpcCall("remoteAccessTunnelStatus", {}, controller.signal)
+        .then((res) => {
+          if (!controller.signal.aborted) {
+            setTunnel((prev) =>
+              prev && prev.revision > res.revision ? prev : res
+            )
+            setTunnelError("")
+          }
+        })
+        .catch((reason) => {
+          if (!controller.signal.aborted) {
+            setTunnelError(errorMessage(reason, "服务隧道状态读取失败。"))
+          }
+        })
+    }
+    load()
+    const timer = window.setInterval(load, 5000)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+    }
+  }, [configState?.enabled])
+
+  useEffect(() => {
     let active = true
-    if (status?.url)
+    if (status?.url) {
       void QRCode.toDataURL(status.url, { width: 240, margin: 2 })
         .then((value) => {
           if (active) setQr({ url: status.url, data: value, error: "" })
         })
         .catch(() => {
-          if (active)
+          if (active) {
             setQr({
               url: status.url,
               data: "",
               error: "二维码未能生成，请使用连接链接。",
             })
+          }
         })
+    }
     return () => {
       active = false
     }
@@ -163,7 +291,7 @@ export function Page() {
     const trimmedDraft = originDraft.trim()
     const effectiveOrigin = trimmedDraft || configState.origin.trim()
     if (enabled && !effectiveOrigin) {
-      setError("请先在下方填写网页入口地址（evework origin），再启用远程访问。")
+      setError("请先填写远程中继地址（evework），再开启服务。")
       return
     }
     setSavingOrigin(true)
@@ -210,7 +338,7 @@ export function Page() {
       })
       setOriginDraft(updated.origin)
       setStatus(updated)
-      notifyToast("网页入口地址已更新", { tone: "success" })
+      notifyToast("中继地址已更新", { tone: "success" })
     } catch (reason) {
       setError(errorMessage(reason, "配置保存失败。"))
     } finally {
@@ -218,76 +346,357 @@ export function Page() {
     }
   }
 
-  return (
-    <div className="flex min-w-0 flex-col gap-4">
-      <div className="flex min-h-14 flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3">
-        <h3>远程访问服务</h3>
-        <div className="flex shrink-0 items-center gap-2">
-          <Switch
-            checked={configState?.enabled ?? false}
-            disabled={!configState || savingOrigin || busy}
-            aria-label="启用远程访问"
-            onCheckedChange={(checked) => void toggleEnabled(checked)}
-          />
-          {configState && (
-            <span className="text-xs text-muted-foreground">
-              {configState.enabled ? "已启用" : "已停用"}
-            </span>
-          )}
-        </div>
-      </div>
-      <RemoteConnectionView
-        status={status}
-        qr={qr.url === status?.url ? qr.data : ""}
-        error={error || (qr.url === status?.url ? qr.error : "")}
-        busy={busy || savingOrigin}
-        copied={copied}
-        origin={originDraft}
-        originConfigured={!configState || Boolean(configState.origin.trim())}
-        originDirty={originDraft.trim() !== configState?.origin}
-        savingOrigin={savingOrigin}
-        onOriginChange={setOriginDraft}
-        onSaveOrigin={() => void saveOrigin()}
-        onCopy={() => {
-          if (!status?.url) return
-          void navigator.clipboard
-            .writeText(status.url)
-            .then(() => {
-              setCopied(true)
-              notifyToast("连接链接已复制", { tone: "success" })
-              window.setTimeout(() => setCopied(false), 1600)
-            })
-            .catch(() => setError("链接复制失败，请重新复制。"))
-        }}
-        onReset={async () => {
-          setBusy(true)
-          setError("")
-          try {
-            const result = await rpcCall("remoteAccessReset", {})
-            setStatus(result)
-            notifyToast("远程连接已重置", { tone: "success" })
-          } catch (reason) {
-            setError(errorMessage(reason, "重置未确认。"))
-          } finally {
-            setBusy(false)
-          }
-        }}
-      />
-      {configState?.enabled && (
-        <>
-          <TunnelMounts />
-          <Devices />
-          <UploadReservations />
-        </>
+  const originConfigured = !configState || Boolean(configState.origin.trim())
+  const originDirty = originDraft.trim() !== (configState?.origin ?? "")
+  const originValidationError = originDirty
+    ? validateOriginDraft(originDraft)
+    : ""
+
+  const serviceStatusBadge = !configState ? null : !configState.enabled ? (
+    <Badge variant="outline">已停用</Badge>
+  ) : status?.online ? (
+    <Badge variant="secondary" className="tabular-nums">
+      {status.clients > 0 ? `在线 · ${status.clients} 端` : "在线"}
+    </Badge>
+  ) : (
+    <Badge variant="outline">
+      {busy || savingOrigin ? (
+        <span className="inline-flex items-center gap-1">
+          <Spinner className="size-3" />
+          连接中
+        </span>
+      ) : (
+        "未连接"
       )}
-    </div>
+    </Badge>
+  )
+
+  return (
+    <TooltipProvider>
+      <div className="flex min-w-0 flex-col gap-4">
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <CardTitle>远程访问</CardTitle>
+              {serviceStatusBadge}
+            </div>
+            <CardDescription>
+              通过 evework 中继在手机或外部浏览器访问工作台，或共享本机 MCP
+              与网页服务。
+            </CardDescription>
+            <CardAction>
+              <Switch
+                checked={configState?.enabled ?? false}
+                disabled={!configState || savingOrigin || busy}
+                aria-label="启用远程访问"
+                onCheckedChange={(checked) => void toggleEnabled(checked)}
+              />
+            </CardAction>
+          </CardHeader>
+
+          <CardContent className="flex flex-col gap-3">
+            {error && (
+              <Alert variant="destructive">
+                <AlertTitle>操作未完成</AlertTitle>
+                <AlertDescription className="wrap-anywhere">
+                  {error}
+                </AlertDescription>
+              </Alert>
+            )}
+
+            <Collapsible defaultOpen={!originConfigured}>
+              <CollapsibleTrigger className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground select-none hover:text-foreground [&[data-panel-open]>svg]:rotate-90">
+                <ChevronRight className="size-3.5 transition-transform" />
+                <span>中继地址</span>
+                {!originConfigured ? (
+                  <Badge variant="secondary" className="font-normal">
+                    启用前必填
+                  </Badge>
+                ) : (
+                  <code className="font-mono text-xs font-normal text-foreground/80">
+                    {configState?.origin}
+                  </code>
+                )}
+              </CollapsibleTrigger>
+              <CollapsibleContent className="pt-3">
+                <FieldGroup>
+                  <Field
+                    data-invalid={Boolean(originValidationError) || undefined}
+                  >
+                    <FieldLabel htmlFor="remote-relay-origin">
+                      evework 服务地址
+                    </FieldLabel>
+                    <InputGroup>
+                      <InputGroupInput
+                        id="remote-relay-origin"
+                        aria-invalid={
+                          Boolean(originValidationError) || undefined
+                        }
+                        className="font-mono"
+                        disabled={!status || busy}
+                        value={originDraft}
+                        placeholder="https://your-evework-host"
+                        onChange={(event) => setOriginDraft(event.target.value)}
+                      />
+                      <InputGroupAddon align="inline-end">
+                        <InputGroupButton
+                          disabled={
+                            !status ||
+                            busy ||
+                            !originDirty ||
+                            !originDraft.trim() ||
+                            Boolean(originValidationError)
+                          }
+                          onClick={() => void saveOrigin()}
+                        >
+                          {savingOrigin ? "保存中…" : "保存"}
+                        </InputGroupButton>
+                      </InputGroupAddon>
+                    </InputGroup>
+                    {originValidationError ? (
+                      <FieldError>{originValidationError}</FieldError>
+                    ) : (
+                      <FieldDescription>
+                        公网部署请填写 HTTPS 地址；本地调试支持回环 HTTP 地址。
+                      </FieldDescription>
+                    )}
+                  </Field>
+                </FieldGroup>
+              </CollapsibleContent>
+            </Collapsible>
+          </CardContent>
+        </Card>
+
+        {configState?.enabled && (
+          <Tabs
+            value={activeTab}
+            onValueChange={setActiveTab}
+            className="flex flex-col gap-4"
+          >
+            <TabsList className="w-full sm:w-fit">
+              <TabsTrigger value="chat">
+                <MonitorSmartphone data-icon="inline-start" />
+                Chat 工作台
+              </TabsTrigger>
+              <TabsTrigger value="mcp">
+                <Server data-icon="inline-start" />
+                MCP 共享
+              </TabsTrigger>
+              <TabsTrigger value="web">
+                <Globe data-icon="inline-start" />
+                网页服务共享
+              </TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="chat" className="flex flex-col gap-4">
+              <RemoteConnectionView
+                status={status}
+                qr={qr.url === status?.url ? qr.data : ""}
+                error={qr.url === status?.url ? qr.error : ""}
+                busy={busy || savingOrigin}
+                copied={copied}
+                onCopy={() => {
+                  if (!status?.url) return
+                  void navigator.clipboard
+                    .writeText(status.url)
+                    .then(() => {
+                      setCopied(true)
+                      notifyToast("连接链接已复制", { tone: "success" })
+                      window.setTimeout(() => setCopied(false), 1600)
+                    })
+                    .catch(() => setError("链接复制失败，请重新复制。"))
+                }}
+                onReset={async () => {
+                  setBusy(true)
+                  setError("")
+                  try {
+                    const result = await rpcCall("remoteAccessReset", {})
+                    setStatus(result)
+                    notifyToast("远程连接已重置", { tone: "success" })
+                  } catch (reason) {
+                    setError(errorMessage(reason, "重置未确认。"))
+                  } finally {
+                    setBusy(false)
+                  }
+                }}
+              />
+              <Devices />
+              <UploadReservations />
+            </TabsContent>
+
+            <TabsContent value="mcp" className="flex flex-col gap-4">
+              <McpShareCard
+                tunnel={tunnel}
+                error={tunnelError}
+                onUpdate={setTunnel}
+                onError={setTunnelError}
+              />
+            </TabsContent>
+
+            <TabsContent value="web" className="flex flex-col gap-4">
+              <WebMountsCard
+                tunnel={tunnel}
+                error={tunnelError}
+                onUpdate={setTunnel}
+                onError={setTunnelError}
+              />
+            </TabsContent>
+          </Tabs>
+        )}
+      </div>
+    </TooltipProvider>
   )
 }
 
-type DeviceRecord = {
-  id: string
-  state: "trusted" | "pending"
-  online: boolean
+export function RemoteConnectionView({
+  status,
+  qr,
+  error,
+  busy,
+  copied = false,
+  onCopy,
+  onReset,
+}: {
+  status?: RemoteStatus
+  qr: string
+  error: string
+  busy: boolean
+  copied?: boolean
+  origin?: string
+  originConfigured?: boolean
+  originDirty?: boolean
+  savingOrigin?: boolean
+  originNotice?: string
+  onOriginChange?: (next: string) => void
+  onSaveOrigin?: () => void
+  onCopy: () => void
+  onReset: () => void
+}) {
+  return (
+    <Card aria-label="远程访问连接">
+      <CardHeader>
+        <CardTitle>连接方式</CardTitle>
+        <CardDescription>
+          扫码或在浏览器打开链接，配对后即可远程使用桌面端会话与工作区。
+        </CardDescription>
+        <CardAction>
+          <AlertDialog>
+            <AlertDialogTrigger
+              render={
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  disabled={busy || !status}
+                >
+                  <RotateCcw data-icon="inline-start" />
+                  重置连接
+                </Button>
+              }
+            />
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>重置全部远程连接？</AlertDialogTitle>
+                <AlertDialogDescription>
+                  现有连接链接和所有已信任设备都会立即失效，需要重新扫码配对。
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>取消</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" onClick={onReset}>
+                  确认重置
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </CardAction>
+      </CardHeader>
+
+      <CardContent className="flex flex-col gap-4">
+        {error && (
+          <Alert variant="destructive">
+            <AlertTitle>二维码异常</AlertTitle>
+            <AlertDescription className="wrap-anywhere">
+              {error}
+            </AlertDescription>
+          </Alert>
+        )}
+
+        {!status && !error && (
+          <div role="status" aria-label="正在读取远程连接">
+            <Skeleton className="h-24 w-full rounded-lg" />
+          </div>
+        )}
+
+        {status && (
+          <>
+            {status.issue && (
+              <Alert>
+                <AlertTitle>连接状态提示</AlertTitle>
+                <AlertDescription className="wrap-anywhere">
+                  {status.issue}
+                </AlertDescription>
+              </Alert>
+            )}
+
+            {status.url && (
+              <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
+                {qr && (
+                  <div className="w-fit shrink-0 rounded-xl border bg-background p-2">
+                    <img
+                      src={qr}
+                      width={144}
+                      height={144}
+                      alt="连接本机 Moon 的二维码"
+                      className="block"
+                    />
+                  </div>
+                )}
+                <div className="flex w-full min-w-0 flex-1 flex-col gap-3">
+                  <Field>
+                    <FieldLabel htmlFor="remote-pair-url">连接链接</FieldLabel>
+                    <InputGroup>
+                      <InputGroupInput
+                        id="remote-pair-url"
+                        readOnly
+                        className="font-mono text-xs"
+                        value={status.url}
+                      />
+                      <InputGroupAddon align="inline-end">
+                        <InputGroupButton onClick={onCopy}>
+                          {copied ? (
+                            <Check data-icon="inline-start" />
+                          ) : (
+                            <Copy data-icon="inline-start" />
+                          )}
+                          {copied ? "已复制" : "复制"}
+                        </InputGroupButton>
+                      </InputGroupAddon>
+                    </InputGroup>
+                    <FieldDescription>
+                      链接内含一次性配对凭据，仅向可信设备提供。
+                    </FieldDescription>
+                  </Field>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      render={
+                        <a href={status.url} target="_blank" rel="noreferrer">
+                          <ExternalLink data-icon="inline-start" />
+                          在浏览器打开工作台
+                        </a>
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </CardContent>
+    </Card>
+  )
 }
 
 /** 设备信任区：新设备完成配对后须在此确认；未确认设备无任何远程操作。 */
@@ -351,125 +760,131 @@ function Devices() {
     }
   }
 
+  const sortedItems = items
+    ? [...items].sort((a, b) => {
+        if (a.state !== b.state) return a.state === "pending" ? -1 : 1
+        return Number(b.online) - Number(a.online)
+      })
+    : undefined
+
   return (
-    <section className="settings-panel" aria-label="设备信任">
-      <h3>设备信任</h3>
-      {(error || readError) && (
-        <Alert>
-          <AlertTitle>操作未完成</AlertTitle>
-          <AlertDescription className="wrap-anywhere">
-            {error || readError}
-          </AlertDescription>
-        </Alert>
-      )}
-      {!items ? (
-        !readError && (
-          <div role="status" aria-label="正在读取设备列表">
-            <Skeleton className="h-12 w-full" />
-          </div>
-        )
-      ) : !items.length ? (
-        <Empty className="border py-6">
-          <EmptyHeader>
-            <EmptyTitle>暂无已配对或待确认设备</EmptyTitle>
-            <EmptyDescription>
-              远程客户端扫码握手后将在此显示，确认信任后方可执行远程操作。
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : (
-        <ul className="divide-y rounded-lg border">
-          {items.map((item) => (
-            <li
-              key={`${item.state}:${item.id}`}
-              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  aria-hidden="true"
-                  className={
-                    item.online
-                      ? "size-2 shrink-0 rounded-full bg-emerald-500"
-                      : "size-2 shrink-0 rounded-full bg-muted-foreground/40"
-                  }
-                />
-                <Badge
-                  variant={item.state === "pending" ? "secondary" : "outline"}
-                  className="font-normal"
-                >
-                  {item.state === "pending" ? "待确认" : "已信任"}
-                </Badge>
-                <code
-                  title={item.id}
-                  className="font-mono text-muted-foreground"
-                >
-                  {item.id.slice(0, 12)}…
-                </code>
-                <span className="text-muted-foreground">
-                  {item.online ? "在线" : "离线"}
-                </span>
-              </div>
-              {item.state === "pending" ? (
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => void act("trust", item.id)}
-                >
-                  信任
-                </Button>
-              ) : (
-                <Dialog>
-                  <DialogTrigger
-                    render={
-                      <Button size="sm" variant="destructive" disabled={busy}>
-                        移除
-                      </Button>
+    <Card aria-label="设备信任">
+      <CardHeader>
+        <CardTitle>设备信任</CardTitle>
+        <CardDescription>
+          新客户端首次扫码握手后需在此确认信任，方可访问会话。
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        {(error || readError) && (
+          <Alert variant="destructive">
+            <AlertTitle>操作未完成</AlertTitle>
+            <AlertDescription className="wrap-anywhere">
+              {error || readError}
+            </AlertDescription>
+          </Alert>
+        )}
+
+        {!sortedItems ? (
+          !readError && (
+            <div role="status" aria-label="正在读取设备列表">
+              <Skeleton className="h-14 w-full rounded-lg" />
+            </div>
+          )
+        ) : !sortedItems.length ? (
+          <Empty className="border py-6">
+            <EmptyHeader>
+              <EmptyTitle>暂无设备</EmptyTitle>
+              <EmptyDescription>
+                客户端扫码连接后会出现在这里等待确认。
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : (
+          <ul className="divide-y rounded-lg border">
+            {sortedItems.map((item) => (
+              <li
+                key={`${item.state}:${item.id}`}
+                className="flex min-h-11 flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className={
+                      item.online
+                        ? "size-2 shrink-0 rounded-full bg-primary"
+                        : "size-2 shrink-0 rounded-full bg-muted-foreground/40"
                     }
                   />
-                  <DialogContent showCloseButton={false}>
-                    <DialogHeader>
-                      <DialogTitle>移除此设备的远程信任？</DialogTitle>
-                      <DialogDescription>
-                        设备{" "}
-                        <code className="font-mono">
+                  <Badge
+                    variant={item.state === "pending" ? "secondary" : "outline"}
+                    className="font-normal"
+                  >
+                    {item.state === "pending" ? "待确认" : "已信任"}
+                  </Badge>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <code className="cursor-default font-mono text-foreground">
                           {item.id.slice(0, 12)}…
-                        </code>{" "}
-                        将立即断开连接，后续访问需要重新确认信任。
-                      </DialogDescription>
-                    </DialogHeader>
-                    <DialogFooter>
-                      <DialogClose
-                        render={<Button variant="outline">取消</Button>}
-                      />
-                      <DialogClose
-                        render={
-                          <Button
-                            variant="destructive"
-                            onClick={() => void act("forget", item.id)}
-                          >
-                            确认移除
-                          </Button>
-                        }
-                      />
-                    </DialogFooter>
-                  </DialogContent>
-                </Dialog>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+                        </code>
+                      }
+                    />
+                    <TooltipContent>{item.id}</TooltipContent>
+                  </Tooltip>
+                  <span className="text-muted-foreground">
+                    {item.online ? "在线" : "离线"}
+                  </span>
+                </div>
+                {item.state === "pending" ? (
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => void act("trust", item.id)}
+                  >
+                    信任
+                  </Button>
+                ) : (
+                  <AlertDialog>
+                    <AlertDialogTrigger
+                      render={
+                        <Button size="sm" variant="destructive" disabled={busy}>
+                          移除
+                        </Button>
+                      }
+                    />
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>
+                          移除此设备的远程信任？
+                        </AlertDialogTitle>
+                        <AlertDialogDescription>
+                          设备{" "}
+                          <code className="font-mono">
+                            {item.id.slice(0, 12)}…
+                          </code>{" "}
+                          将立即断开连接，后续访问需要重新确认信任。
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>取消</AlertDialogCancel>
+                        <AlertDialogAction
+                          variant="destructive"
+                          onClick={() => void act("forget", item.id)}
+                        >
+                          确认移除
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
   )
-}
-
-type UploadReservation = {
-  token: string
-  version: string
-  name: string
-  bytes: number | null
-  offset: number | null
-  uncertain: boolean
 }
 
 function UploadReservations() {
@@ -507,6 +922,10 @@ function UploadReservations() {
       clearInterval(timer)
     }
   }, [revision])
+
+  if (!issue && (!items || items.length === 0)) {
+    return null
+  }
 
   return (
     <UploadReservationsView
@@ -554,360 +973,258 @@ export function UploadReservationsView({
   onCancel: (item: UploadReservation) => void
 }) {
   return (
-    <section className="settings-panel" aria-label="未完成的远程上传">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3>未完成的远程上传</h3>
-        <Button variant="outline" size="sm" disabled={busy} onClick={onRefresh}>
-          <RefreshCw className="size-3.5" />
-          刷新
-        </Button>
-      </div>
-      {issue && (
-        <Alert>
-          <AlertTitle>操作未完成</AlertTitle>
-          <AlertDescription className="wrap-anywhere">{issue}</AlertDescription>
-        </Alert>
-      )}
-      {!items ? (
-        !issue && (
-          <div role="status" aria-label="正在读取远程上传记录">
-            <Skeleton className="h-12 w-full" />
-          </div>
-        )
-      ) : !items.length ? (
-        <p role="status" className="text-xs text-muted-foreground">
-          没有未完成的接收占位。
-        </p>
-      ) : (
-        <div className="divide-y rounded-lg border">
-          {items.map((item) => (
-            <div
-              key={item.token}
-              className="flex flex-wrap items-center justify-between gap-3 px-3 py-2"
-            >
-              <div className="min-w-0 flex-1 break-all">
-                <div className="text-sm font-medium">{item.name}</div>
-                <p className="text-xs text-muted-foreground tabular-nums">
-                  {item.offset ?? "未知"} / {item.bytes ?? "未知"} 字节
-                  {item.uncertain ? " · 待核对，原副本保留" : " · 接收未结束"}
-                </p>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                onClick={() => onCancel(item)}
-              >
-                取消并保留临时副本
-              </Button>
+    <Card aria-label="未完成的远程上传">
+      <CardHeader>
+        <CardTitle>未完成的远程上传</CardTitle>
+        <CardAction>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={onRefresh}
+          >
+            <RefreshCw data-icon="inline-start" />
+            刷新
+          </Button>
+        </CardAction>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        {issue && (
+          <Alert variant="destructive">
+            <AlertTitle>操作未完成</AlertTitle>
+            <AlertDescription className="wrap-anywhere">
+              {issue}
+            </AlertDescription>
+          </Alert>
+        )}
+        {!items ? (
+          !issue && (
+            <div role="status" aria-label="正在读取远程上传记录">
+              <Skeleton className="h-12 w-full rounded-lg" />
             </div>
-          ))}
-        </div>
-      )}
-      {more && (
-        <p className="text-xs text-muted-foreground">
-          还有其他记录，处理后刷新查看。
-        </p>
-      )}
-    </section>
+          )
+        ) : !items.length ? (
+          <Empty className="border py-6">
+            <EmptyHeader>
+              <EmptyDescription role="status" className="text-xs">
+                没有未完成的接收占位。
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : (
+          <div className="divide-y rounded-lg border">
+            {items.map((item) => (
+              <div
+                key={item.token}
+                className="flex flex-wrap items-center justify-between gap-3 px-3 py-2"
+              >
+                <div className="min-w-0 flex-1 break-all">
+                  <div className="text-sm font-medium">{item.name}</div>
+                  <p className="text-xs text-muted-foreground tabular-nums">
+                    {item.offset ?? "未知"} / {item.bytes ?? "未知"} 字节
+                    {item.uncertain ? " · 待核对，原副本保留" : " · 接收未结束"}
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => onCancel(item)}
+                >
+                  取消并保留临时副本
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+        {more && (
+          <p className="text-xs text-muted-foreground">
+            还有其他记录，处理后刷新查看。
+          </p>
+        )}
+      </CardContent>
+    </Card>
   )
 }
 
-export function RemoteConnectionView({
-  status,
-  qr,
+function McpShareCard({
+  tunnel,
   error,
-  busy,
-  copied = false,
-  origin = "",
-  originConfigured = true,
-  originDirty = false,
-  savingOrigin = false,
-  onOriginChange,
-  onSaveOrigin,
-  onCopy,
-  onReset,
+  onUpdate,
+  onError,
 }: {
-  status?: RemoteStatus
-  qr: string
+  tunnel?: TunnelStatusState
   error: string
-  busy: boolean
-  copied?: boolean
-  origin?: string
-  originConfigured?: boolean
-  originDirty?: boolean
-  savingOrigin?: boolean
-  originNotice?: string
-  onOriginChange?: (next: string) => void
-  onSaveOrigin?: () => void
-  onCopy: () => void
-  onReset: () => void
+  onUpdate: (next: TunnelStatusState) => void
+  onError: (msg: string) => void
 }) {
-  const originValidationError = originDirty ? validateOriginDraft(origin) : ""
+  const [busy, setBusy] = useState(false)
+  const [copied, setCopied] = useState(false)
+
+  async function toggleMcp(enabled: boolean) {
+    if (!tunnel) return
+    setBusy(true)
+    onError("")
+    try {
+      const next = await rpcCall("remoteAccessTunnelConfigureMcp", {
+        revision: tunnel.revision,
+        enabled,
+      })
+      onUpdate(next)
+      notifyToast(enabled ? "已开启 MCP 云端共享" : "已关闭 MCP 云端共享", {
+        tone: "success",
+      })
+    } catch (reason) {
+      onError(errorMessage(reason, "更新 MCP 共享状态失败。"))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function copyPublicUrl(url: string) {
+    void navigator.clipboard
+      .writeText(url)
+      .then(() => {
+        setCopied(true)
+        notifyToast("云端 MCP 地址已复制", { tone: "success" })
+        window.setTimeout(() => setCopied(false), 1600)
+      })
+      .catch(() => onError("复制失败，请手动复制。"))
+  }
+
   return (
-    <section
-      className="flex flex-col gap-4 rounded-xl border bg-card p-4"
-      aria-label="远程访问连接"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3>远程连接</h3>
-          {status && (
-            <Badge variant={status.online ? "secondary" : "outline"}>
-              {busy && !status.online ? (
-                <span className="inline-flex items-center gap-1">
-                  <Loader2 className="size-3 animate-spin" />
-                  连接中
-                </span>
-              ) : status.online ? (
-                "在线"
-              ) : (
-                "未连接"
-              )}
-            </Badge>
-          )}
-          {status && status.clients > 0 && (
-            <span className="text-xs text-muted-foreground tabular-nums">
-              已连接 {status.clients} 端
-            </span>
-          )}
+    <Card aria-label="MCP 云端共享">
+      <CardHeader>
+        <div className="flex items-center gap-2">
+          <CardTitle>MCP 云端共享</CardTitle>
+          <Badge variant="secondary" className="font-normal">
+            Streamable HTTP
+          </Badge>
         </div>
-        <Dialog>
-          <DialogTrigger
-            render={
-              <Button
-                variant="destructive"
-                size="sm"
-                disabled={busy || !status}
-              >
-                <RotateCcw className="size-3.5" />
-                重置连接
-              </Button>
-            }
+        <CardDescription>
+          将本机「入站 MCP 服务」通过 evework 反向隧道暴露给远端
+          Agent，沿用已勾选的共享工具与 Bearer 凭据。
+        </CardDescription>
+        <CardAction>
+          <Switch
+            aria-label="开启场端 MCP 云端共享"
+            checked={tunnel?.mcp.enabled ?? false}
+            disabled={!tunnel || busy}
+            onCheckedChange={(checked) => void toggleMcp(checked)}
           />
-          <DialogContent showCloseButton={false}>
-            <DialogHeader>
-              <DialogTitle>重置全部远程连接？</DialogTitle>
-              <DialogDescription>
-                现有连接链接和所有已信任设备都会立即失效，需要重新扫码配对。
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <DialogClose render={<Button variant="outline">取消</Button>} />
-              <DialogClose
-                render={
-                  <Button variant="destructive" onClick={onReset}>
-                    确认重置
-                  </Button>
-                }
-              />
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      </div>
+        </CardAction>
+      </CardHeader>
 
-      {error && (
-        <Alert>
-          <AlertTitle>操作未完成</AlertTitle>
-          <AlertDescription className="wrap-anywhere">{error}</AlertDescription>
-        </Alert>
-      )}
+      <CardContent className="flex flex-col gap-3">
+        {error && (
+          <Alert variant="destructive">
+            <AlertTitle>隧道操作失败</AlertTitle>
+            <AlertDescription className="wrap-anywhere">
+              {error}
+            </AlertDescription>
+          </Alert>
+        )}
 
-      {!status && !error && (
-        <div role="status" aria-label="正在读取远程连接">
-          <Skeleton className="h-16 w-full rounded-lg" />
-        </div>
-      )}
-      {status && (
-        <>
-          {status.issue && (
-            <p role="status" className="wrap-anywhere">
-              {status.issue}
-            </p>
-          )}
-          {status.url && (
-            <div className="settings-remote-pairing">
-              {qr && (
-                <div className="w-fit shrink-0 rounded-xl border bg-white p-2">
-                  <img
-                    src={qr}
-                    width={160}
-                    height={160}
-                    alt="连接本机 Moon 的二维码"
-                    className="block"
-                  />
-                </div>
-              )}
-              <div className="flex w-full min-w-0 flex-1 flex-col gap-2">
-                <div className="settings-actions items-center">
-                  <Input
-                    readOnly
-                    aria-label="远程连接地址"
-                    className="max-w-full flex-[1_0_10rem] font-mono"
-                    value={status.url}
-                  />
-                  <Button variant="outline" size="sm" onClick={onCopy}>
-                    {copied ? (
-                      <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-                    ) : (
-                      <Copy className="size-3.5" />
-                    )}
-                    {copied ? "已复制" : "复制"}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    title="在新标签页打开远程工作台（含当前连接凭据）"
-                    render={
-                      <a href={status.url} target="_blank" rel="noreferrer">
-                        <ExternalLink className="size-3.5" />
-                        打开
-                      </a>
-                    }
-                  />
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  仅向信任对象提供此链接或二维码。
-                </p>
-              </div>
-            </div>
-          )}
-        </>
-      )}
+        {!tunnel && !error && <Skeleton className="h-16 w-full rounded-lg" />}
 
-      {onOriginChange && onSaveOrigin && (
-        <details
-          className="group border-t pt-3"
-          open={!originConfigured ? true : undefined}
-        >
-          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-muted-foreground select-none [&::-webkit-details-marker]:hidden">
-            <ChevronRight className="size-3.5 transition-transform group-open:rotate-90" />
-            <span>远程中继服务地址（evework）</span>
-            {!originConfigured && (
-              <Badge variant="secondary" className="font-normal">
-                启用前必填
-              </Badge>
+        {tunnel && (
+          <>
+            {tunnel.mcp.enabled && !tunnel.mcp.gatewayRunning && (
+              <Alert variant="destructive">
+                <AlertTitle>本地入站 MCP 服务未运行</AlertTitle>
+                <AlertDescription>
+                  请先前往「设置 → 入站 MCP 服务」启动本地网关后再使用云端地址。
+                </AlertDescription>
+              </Alert>
             )}
-          </summary>
-          {!originConfigured && (
-            <p className="mt-2 text-xs text-muted-foreground">
-              启用远程访问前，请先填写部署了 Moon 中继的 evework 地址（例如
-              https://hunian003-evework.hf.space）。
-            </p>
-          )}
-          <div className="settings-actions mt-3 items-center">
-            <Input
-              aria-label="evework 网页地址"
-              className="max-w-full flex-[1_0_12rem] font-mono"
-              disabled={!status || busy}
-              value={origin}
-              placeholder="https://..."
-              onChange={(event) => onOriginChange(event.target.value)}
-            />
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={
-                !status ||
-                busy ||
-                !originDirty ||
-                !origin.trim() ||
-                Boolean(originValidationError)
-              }
-              onClick={onSaveOrigin}
-            >
-              {savingOrigin ? "保存中…" : "保存"}
-            </Button>
-          </div>
-          {originValidationError && (
-            <p role="alert" className="mt-2 text-xs text-destructive">
-              {originValidationError}
-            </p>
-          )}
-        </details>
-      )}
-    </section>
+
+            {tunnel.mcp.enabled && tunnel.mcp.publicUrl ? (
+              <FieldGroup>
+                <Field>
+                  <FieldLabel htmlFor="remote-mcp-url">
+                    云端 MCP 地址
+                  </FieldLabel>
+                  <InputGroup>
+                    <InputGroupInput
+                      id="remote-mcp-url"
+                      readOnly
+                      className="font-mono text-xs"
+                      value={tunnel.mcp.publicUrl}
+                    />
+                    <InputGroupAddon align="inline-end">
+                      <InputGroupButton
+                        onClick={() => copyPublicUrl(tunnel.mcp.publicUrl)}
+                      >
+                        {copied ? (
+                          <Check data-icon="inline-start" />
+                        ) : (
+                          <Copy data-icon="inline-start" />
+                        )}
+                        {copied ? "已复制" : "复制"}
+                      </InputGroupButton>
+                    </InputGroupAddon>
+                  </InputGroup>
+                  <FieldDescription>
+                    目标转发：{tunnel.mcp.targetUrl} · 支持 Bearer Token 或
+                    ?key= 鉴权。
+                  </FieldDescription>
+                </Field>
+              </FieldGroup>
+            ) : (
+              !tunnel.mcp.enabled && (
+                <Empty className="border py-6">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <Server />
+                    </EmptyMedia>
+                    <EmptyTitle>尚未开启 MCP 云端共享</EmptyTitle>
+                    <EmptyDescription>
+                      打开右上角开关即可生成可从公网接入的 MCP 端点地址。
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              )
+            )}
+
+            {tunnel.issue && (
+              <p className="text-xs text-muted-foreground">
+                隧道状态：{tunnel.issue}
+              </p>
+            )}
+          </>
+        )}
+      </CardContent>
+    </Card>
   )
 }
 
-export function RemoteAccessSettings() {
-  return <Page />
-}
-
-type TunnelMountItem = {
-  name: string
-  targetUrl: string
-  enabled: boolean
-  accessToken: string
-  hasAccessToken: boolean
-  description: string
-  publicUrl: string
-  shareUrl: string
-}
-
-type TunnelStatusState = {
-  revision: number
-  online: boolean
-  issue: string
-  mcp: {
-    name: string
-    enabled: boolean
-    targetUrl: string
-    publicUrl: string
-    gatewayRunning: boolean
-  }
-  mounts: TunnelMountItem[]
-}
-
-function generateShareKey(length = 16): string {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
-  const bytes = new Uint8Array(length)
-  crypto.getRandomValues(bytes)
-  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("")
-}
-
-function TunnelMounts() {
-  const [tunnel, setTunnel] = useState<TunnelStatusState>()
-  const [error, setError] = useState("")
+function WebMountsCard({
+  tunnel,
+  error,
+  onUpdate,
+  onError,
+}: {
+  tunnel?: TunnelStatusState
+  error: string
+  onUpdate: (next: TunnelStatusState) => void
+  onError: (msg: string) => void
+}) {
   const [busy, setBusy] = useState(false)
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [dialogRevision, setDialogRevision] = useState(0)
+  const [saveError, setSaveError] = useState("")
   const [editingName, setEditingName] = useState<string | null>(null)
   const [name, setName] = useState("")
   const [targetUrl, setTargetUrl] = useState("http://127.0.0.1:3000")
   const [accessToken, setAccessToken] = useState("")
   const [description, setDescription] = useState("")
 
-  useEffect(() => {
-    const controller = new AbortController()
-    const load = () => {
-      if (document.hidden || controller.signal.aborted) return
-      void rpcCall("remoteAccessTunnelStatus", {}, controller.signal)
-        .then((res) => {
-          if (!controller.signal.aborted) {
-            setTunnel(res)
-            setError("")
-          }
-        })
-        .catch((reason) => {
-          if (!controller.signal.aborted) {
-            setError(errorMessage(reason, "服务隧道状态读取失败。"))
-          }
-        })
-    }
-    load()
-    const timer = window.setInterval(load, 5000)
-    return () => {
-      controller.abort()
-      window.clearInterval(timer)
-    }
-  }, [])
-
   function copyText(text: string, label: string) {
     if (!text) return
     void navigator.clipboard
       .writeText(text)
       .then(() => notifyToast(`${label}已复制`, { tone: "success" }))
-      .catch(() => setError("复制失败，请手动复制。"))
+      .catch(() => onError("复制失败，请手动复制。"))
   }
 
   function openCreateDialog() {
@@ -916,6 +1233,8 @@ function TunnelMounts() {
     setTargetUrl("http://127.0.0.1:3000")
     setAccessToken(generateShareKey())
     setDescription("")
+    setDialogRevision(tunnel?.revision ?? 0)
+    setSaveError("")
     setDialogOpen(true)
   }
 
@@ -925,36 +1244,15 @@ function TunnelMounts() {
     setTargetUrl(mount.targetUrl)
     setAccessToken(mount.accessToken)
     setDescription(mount.description)
+    setDialogRevision(tunnel?.revision ?? 0)
+    setSaveError("")
     setDialogOpen(true)
-  }
-
-  async function toggleMcp(enabled: boolean) {
-    if (!tunnel) return
-    setBusy(true)
-    setError("")
-    try {
-      const next = await rpcCall("remoteAccessTunnelConfigureMcp", {
-        revision: tunnel.revision,
-        enabled,
-      })
-      setTunnel(next)
-      notifyToast(
-        enabled ? "已开启场端 MCP 云端共享" : "已关闭场端 MCP 云端共享",
-        {
-          tone: "success",
-        }
-      )
-    } catch (reason) {
-      setError(errorMessage(reason, "更新场端 MCP 共享状态失败。"))
-    } finally {
-      setBusy(false)
-    }
   }
 
   async function toggleMount(mount: TunnelMountItem, enabled: boolean) {
     if (!tunnel) return
     setBusy(true)
-    setError("")
+    onError("")
     try {
       const next = await rpcCall("remoteAccessTunnelSaveMount", {
         revision: tunnel.revision,
@@ -964,12 +1262,12 @@ function TunnelMounts() {
         accessToken: mount.accessToken,
         description: mount.description,
       })
-      setTunnel(next)
+      onUpdate(next)
       notifyToast(enabled ? `已启用 ${mount.name}` : `已停用 ${mount.name}`, {
         tone: "success",
       })
     } catch (reason) {
-      setError(errorMessage(reason, "切换挂载状态失败。"))
+      onError(errorMessage(reason, "切换挂载状态失败。"))
     } finally {
       setBusy(false)
     }
@@ -978,27 +1276,39 @@ function TunnelMounts() {
   async function saveMount() {
     if (!tunnel) return
     setBusy(true)
-    setError("")
+    onError("")
     try {
+      if (dialogRevision !== tunnel.revision) {
+        setSaveError("挂载配置已变化，请关闭后重新打开。")
+        return
+      }
+      const normalizedName = name.trim().toLowerCase()
+      if (
+        !editingName &&
+        tunnel.mounts.some((mount) => mount.name === normalizedName)
+      ) {
+        setSaveError("服务标识已存在，请更换标识或编辑已有挂载。")
+        return
+      }
       const existing = editingName
         ? tunnel.mounts.find((m) => m.name === editingName)
         : undefined
       const next = await rpcCall("remoteAccessTunnelSaveMount", {
-        revision: tunnel.revision,
-        name: name.trim().toLowerCase(),
+        revision: dialogRevision,
+        name: normalizedName,
         targetUrl: targetUrl.trim(),
         enabled: existing ? existing.enabled : true,
         accessToken: accessToken.trim(),
         description: description.trim(),
       })
-      setTunnel(next)
+      onUpdate(next)
       setDialogOpen(false)
       setEditingName(null)
       notifyToast(editingName ? "挂载配置已更新" : "本地服务挂载已保存", {
         tone: "success",
       })
     } catch (reason) {
-      setError(errorMessage(reason, "保存本地挂载失败。"))
+      setSaveError(errorMessage(reason, "保存本地挂载失败。"))
     } finally {
       setBusy(false)
     }
@@ -1007,211 +1317,175 @@ function TunnelMounts() {
   async function removeMount(mountName: string) {
     if (!tunnel) return
     setBusy(true)
-    setError("")
+    onError("")
     try {
       const next = await rpcCall("remoteAccessTunnelRemoveMount", {
         revision: tunnel.revision,
         name: mountName,
       })
-      setTunnel(next)
+      onUpdate(next)
       notifyToast("已移除挂载", { tone: "success" })
     } catch (reason) {
-      setError(errorMessage(reason, "移除挂载失败。"))
+      onError(errorMessage(reason, "移除挂载失败。"))
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <section className="settings-card space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold">
-              云端服务挂载（MCP 与本地网页 / API）
-            </h2>
-            {tunnel && (
-              <Badge variant={tunnel.online ? "default" : "secondary"}>
-                {tunnel.online ? "隧道在线" : "未连接"}
-              </Badge>
-            )}
-          </div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            通过 evework 反向隧道将本机 MCP
-            网关或网页服务共享到当前中继。网页可选访问密钥，MCP
-            使用网关凭据。中继可读取转发内容。
-          </p>
+    <Card aria-label="网页服务共享">
+      <CardHeader>
+        <div className="flex items-center gap-2">
+          <CardTitle>网页服务共享</CardTitle>
+          {tunnel && (
+            <Badge variant={tunnel.online ? "secondary" : "outline"}>
+              {tunnel.online ? "隧道在线" : "未连接"}
+            </Badge>
+          )}
         </div>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!tunnel || busy}
-          onClick={openCreateDialog}
-        >
-          <Plus className="size-3.5" />
-          挂载本地服务
-        </Button>
-      </div>
+        <CardDescription>
+          将本机回环 HTTP 服务挂载到 evework，生成可带访问密钥的公网预览地址。
+        </CardDescription>
+        <CardAction>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!tunnel || busy}
+            onClick={openCreateDialog}
+          >
+            <Plus data-icon="inline-start" />
+            挂载本地服务
+          </Button>
+        </CardAction>
+      </CardHeader>
 
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>
-              {editingName ? `编辑挂载 · ${editingName}` : "挂载本地网络服务"}
-            </DialogTitle>
-            <DialogDescription>
-              仅支持本机回环 HTTP 地址（如
-              http://127.0.0.1:3000）。留空密钥将公开服务。免密链接包含密钥，请仅分享给可信用户。HTTP
-              隧道内容对中继可见。
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3 py-2">
-            <div className="space-y-1">
-              <label className="text-xs font-medium">
-                服务标识（URL 路径名）
-              </label>
-              <Input
-                value={name}
-                disabled={Boolean(editingName)}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="如 web、ollama"
-                className="font-mono"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium">本地回环地址</label>
-              <Input
-                value={targetUrl}
-                onChange={(e) => setTargetUrl(e.target.value)}
-                placeholder="http://127.0.0.1:3000"
-                className="font-mono"
-              />
-            </div>
-            <div className="space-y-1">
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-medium">访问密钥（可选）</label>
-                <div className="flex items-center gap-1">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => setAccessToken(generateShareKey())}
-                  >
-                    <RefreshCw className="size-3" />
-                    随机生成
-                  </Button>
-                  {accessToken && (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      onClick={() => setAccessToken("")}
-                    >
-                      清空
-                    </Button>
-                  )}
-                </div>
-              </div>
-              <Input
-                value={accessToken}
-                onChange={(e) => setAccessToken(e.target.value)}
-                placeholder="留空表示公开访问"
-                className="font-mono"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium">
-                说明（可选，会展示在密钥验证页）
-              </label>
-              <Input
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="本地预览站点"
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <DialogClose render={<Button variant="outline">取消</Button>} />
-            <Button
-              disabled={busy || !name.trim() || !targetUrl.trim()}
-              onClick={() => void saveMount()}
-            >
-              {editingName ? "保存修改" : "保存并挂载"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {error && (
-        <Alert className="border-destructive/50 text-destructive">
-          <AlertTitle>隧道操作失败</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
-
-      {tunnel && (
-        <div className="space-y-3">
-          <div className="rounded-lg border p-3">
-            <div className="flex items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
-                  <span>场端 MCP 云端共享（mcp）</span>
-                  <Badge variant="secondary" className="font-normal">
-                    Streamable HTTP
-                  </Badge>
-                  {tunnel.mcp.enabled && !tunnel.mcp.gatewayRunning && (
-                    <Badge variant="destructive" className="font-normal">
-                      本地入站 MCP 服务未运行
-                    </Badge>
-                  )}
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  转发到本地 {tunnel.mcp.targetUrl}，沿用「入站 MCP
-                  服务」的共享工具勾选与 Bearer 凭据鉴权，也支持 ?key= 参数。
-                </p>
-              </div>
-              <Switch
-                aria-label="开启场端 MCP 云端共享"
-                checked={tunnel.mcp.enabled}
-                disabled={busy}
-                onCheckedChange={(checked) => void toggleMcp(checked)}
-              />
-            </div>
-            {tunnel.mcp.enabled && tunnel.mcp.publicUrl && (
-              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+      <CardContent className="flex flex-col gap-3">
+        <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>
+                {editingName ? `编辑挂载 · ${editingName}` : "挂载本地网络服务"}
+              </DialogTitle>
+              <DialogDescription>
+                仅支持本机回环 HTTP 地址；HTTP 隧道转发内容对中继可见。
+              </DialogDescription>
+            </DialogHeader>
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="mount-name">服务标识</FieldLabel>
                 <Input
-                  readOnly
-                  aria-label="云端 MCP 访问地址"
-                  className="max-w-full flex-[1_0_12rem] font-mono text-xs"
-                  value={tunnel.mcp.publicUrl}
+                  id="mount-name"
+                  value={name}
+                  disabled={Boolean(editingName)}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="如 web、ollama"
+                  className="font-mono"
                 />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    copyText(tunnel.mcp.publicUrl, "云端 MCP 地址")
-                  }
-                >
-                  <Copy className="size-3.5" />
-                  复制地址
-                </Button>
-              </div>
-            )}
-          </div>
+                <FieldDescription>
+                  将作为公网路径 /moon/t/主机/{name || "服务标识"}/
+                </FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="mount-target">本地回环地址</FieldLabel>
+                <Input
+                  id="mount-target"
+                  value={targetUrl}
+                  onChange={(e) => setTargetUrl(e.target.value)}
+                  placeholder="http://127.0.0.1:3000"
+                  className="font-mono"
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="mount-token">访问密钥（可选）</FieldLabel>
+                <InputGroup>
+                  <InputGroupInput
+                    id="mount-token"
+                    value={accessToken}
+                    onChange={(e) => setAccessToken(e.target.value)}
+                    placeholder="留空表示公开访问"
+                    className="font-mono"
+                  />
+                  <InputGroupAddon align="inline-end">
+                    <InputGroupButton
+                      onClick={() => setAccessToken(generateShareKey())}
+                    >
+                      <RefreshCw data-icon="inline-start" />
+                      随机
+                    </InputGroupButton>
+                    {accessToken && (
+                      <InputGroupButton onClick={() => setAccessToken("")}>
+                        清空
+                      </InputGroupButton>
+                    )}
+                  </InputGroupAddon>
+                </InputGroup>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="mount-desc">说明（可选）</FieldLabel>
+                <Input
+                  id="mount-desc"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="展示在密钥验证页"
+                />
+              </Field>
+            </FieldGroup>
+            {saveError && <FieldError>{saveError}</FieldError>}
+            <DialogFooter>
+              <DialogClose render={<Button variant="outline">取消</Button>} />
+              <Button
+                disabled={busy || !name.trim() || !targetUrl.trim()}
+                onClick={() => void saveMount()}
+              >
+                {editingName ? "保存修改" : "保存并挂载"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
-          {tunnel.mounts.length > 0 && (
-            <div className="space-y-2">
+        {error && (
+          <Alert variant="destructive">
+            <AlertTitle>隧道操作失败</AlertTitle>
+            <AlertDescription className="wrap-anywhere">
+              {error}
+            </AlertDescription>
+          </Alert>
+        )}
+
+        {!tunnel && !error && <Skeleton className="h-20 w-full rounded-lg" />}
+
+        {tunnel && !tunnel.mounts.length ? (
+          <Empty className="border py-6">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <Globe />
+              </EmptyMedia>
+              <EmptyTitle>暂未挂载本地网页服务</EmptyTitle>
+              <EmptyDescription>
+                可将本地开发服务器或内网 Web 工具安全映射到云端链接。
+              </EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <Button size="sm" variant="outline" onClick={openCreateDialog}>
+                <Plus data-icon="inline-start" />
+                挂载本地服务
+              </Button>
+            </EmptyContent>
+          </Empty>
+        ) : (
+          tunnel && (
+            <div className="flex flex-col gap-3">
               {tunnel.mounts.map((mount) => (
                 <div
                   key={mount.name}
-                  className="space-y-2.5 rounded-lg border p-3"
+                  className="flex flex-col gap-3 rounded-lg border p-3"
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex min-w-0 flex-1 flex-col gap-1">
                       <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
                         <span className="font-mono">{mount.name}</span>
                         <span className="text-muted-foreground">→</span>
-                        <span className="font-mono text-muted-foreground">
+                        <span className="truncate font-mono text-muted-foreground">
                           {mount.targetUrl}
                         </span>
                         <Badge variant="secondary" className="font-normal">
@@ -1224,7 +1498,8 @@ function TunnelMounts() {
                         </p>
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5">
+
+                    <div className="flex shrink-0 items-center gap-1.5">
                       <Switch
                         aria-label={`启停 ${mount.name}`}
                         checked={mount.enabled}
@@ -1233,92 +1508,147 @@ function TunnelMounts() {
                           void toggleMount(mount, checked)
                         }
                       />
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busy}
-                        aria-label={`编辑 ${mount.name}`}
-                        onClick={() => openEditDialog(mount)}
-                      >
-                        <Pencil className="size-3.5" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busy}
-                        aria-label={`移除 ${mount.name}`}
-                        onClick={() => void removeMount(mount.name)}
-                      >
-                        <Trash2 className="size-3.5 text-destructive" />
-                      </Button>
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              disabled={busy}
+                              aria-label={`编辑 ${mount.name}`}
+                              onClick={() => openEditDialog(mount)}
+                            >
+                              <Pencil />
+                            </Button>
+                          }
+                        />
+                        <TooltipContent>编辑挂载</TooltipContent>
+                      </Tooltip>
+                      <AlertDialog>
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <AlertDialogTrigger
+                                render={
+                                  <Button
+                                    size="icon-sm"
+                                    variant="ghost"
+                                    disabled={busy}
+                                    aria-label={`移除 ${mount.name}`}
+                                  >
+                                    <Trash2 className="text-destructive" />
+                                  </Button>
+                                }
+                              />
+                            }
+                          />
+                          <TooltipContent>移除挂载</TooltipContent>
+                        </Tooltip>
+                        <AlertDialogContent>
+                          <AlertDialogHeader>
+                            <AlertDialogTitle>
+                              移除挂载「{mount.name}」？
+                            </AlertDialogTitle>
+                            <AlertDialogDescription>
+                              移除后公网分享地址将立即失效，不影响本地服务本身运行。
+                            </AlertDialogDescription>
+                          </AlertDialogHeader>
+                          <AlertDialogFooter>
+                            <AlertDialogCancel>取消</AlertDialogCancel>
+                            <AlertDialogAction
+                              variant="destructive"
+                              onClick={() => void removeMount(mount.name)}
+                            >
+                              确认移除
+                            </AlertDialogAction>
+                          </AlertDialogFooter>
+                        </AlertDialogContent>
+                      </AlertDialog>
                     </div>
                   </div>
+
                   {mount.enabled && mount.publicUrl && (
-                    <div className="flex flex-wrap items-center gap-2 border-t pt-2.5">
-                      <Input
-                        readOnly
-                        aria-label={`${mount.name} 分享地址`}
-                        className="max-w-full flex-[1_0_12rem] font-mono text-xs"
-                        value={mount.publicUrl}
-                      />
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => copyText(mount.publicUrl, "分享链接")}
-                      >
-                        <Link2 className="size-3.5" />
-                        复制链接
-                      </Button>
-                      {mount.hasAccessToken && (
-                        <>
+                    <>
+                      <Separator />
+                      <div className="flex flex-col gap-2">
+                        <InputGroup>
+                          <InputGroupInput
+                            readOnly
+                            aria-label={`${mount.name} 分享地址`}
+                            className="font-mono text-xs"
+                            value={mount.publicUrl}
+                          />
+                          <InputGroupAddon align="inline-end">
+                            <InputGroupButton
+                              onClick={() =>
+                                copyText(mount.publicUrl, "分享链接")
+                              }
+                            >
+                              <Copy data-icon="inline-start" />
+                              复制
+                            </InputGroupButton>
+                          </InputGroupAddon>
+                        </InputGroup>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          {mount.hasAccessToken && (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  copyText(mount.shareUrl, "免密链接")
+                                }
+                              >
+                                <Copy data-icon="inline-start" />
+                                复制免密链接
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  copyText(mount.accessToken, "访问密钥")
+                                }
+                              >
+                                <KeyRound data-icon="inline-start" />
+                                复制密钥
+                              </Button>
+                            </>
+                          )}
                           <Button
                             size="sm"
                             variant="outline"
-                            onClick={() => copyText(mount.shareUrl, "免密链接")}
-                          >
-                            <Copy className="size-3.5" />
-                            免密链接
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              copyText(mount.accessToken, "访问密钥")
+                            render={
+                              <a
+                                href={mount.shareUrl || mount.publicUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                <ExternalLink data-icon="inline-start" />
+                                打开
+                              </a>
                             }
-                          >
-                            <KeyRound className="size-3.5" />
-                            复制密钥
-                          </Button>
-                        </>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        render={
-                          <a
-                            href={mount.shareUrl || mount.publicUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            <ExternalLink className="size-3.5" />
-                            打开
-                          </a>
-                        }
-                      />
-                    </div>
+                          />
+                        </div>
+                      </div>
+                    </>
                   )}
                 </div>
               ))}
             </div>
-          )}
+          )
+        )}
 
-          {tunnel.issue && (
-            <p className="text-xs text-muted-foreground">
-              状态：{tunnel.issue}
-            </p>
-          )}
-        </div>
-      )}
-    </section>
+        {tunnel?.issue && (
+          <p className="text-xs text-muted-foreground">
+            隧道状态：{tunnel.issue}
+          </p>
+        )}
+      </CardContent>
+    </Card>
   )
+}
+
+export function RemoteAccessSettings() {
+  return <Page />
 }

@@ -8,9 +8,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Field, FieldLabel } from "@/components/ui/field"
+import { Spinner } from "@/components/ui/spinner"
 import { rpcCall } from "@/lib/rpc/client"
 import type { WorkspaceRecord } from "@/contracts/rpc.generated"
 
@@ -113,20 +116,22 @@ function DirectoryChooser({
             浏览电脑上的已有目录，登记后仅改变此网页的当前选择。
           </DialogDescription>
         </DialogHeader>
-        <Field>
-          <FieldLabel htmlFor="remote-directory">主机绝对路径</FieldLabel>
-          <Input
-            id="remote-directory"
-            value={path}
-            onChange={(event) => setPath(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault()
-                void browse(path)
-              }
-            }}
-          />
-        </Field>
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="remote-directory">主机绝对路径</FieldLabel>
+            <Input
+              id="remote-directory"
+              value={path}
+              onChange={(event) => setPath(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault()
+                  void browse(path)
+                }
+              }}
+            />
+          </Field>
+        </FieldGroup>
         <div className="flex gap-2">
           <Button
             variant="outline"
@@ -136,7 +141,7 @@ function DirectoryChooser({
             浏览此目录
           </Button>
           <Button
-            variant="ghost"
+            variant="outline"
             disabled={busy}
             onClick={() => void browse(listing?.parent || "")}
           >
@@ -147,23 +152,43 @@ function DirectoryChooser({
           className="flex max-h-64 flex-col overflow-auto"
           aria-label="主机目录列表"
         >
-          {listing?.entries.map((item) => (
-            <Button
-              variant="ghost"
-              className="justify-start"
-              key={item.path}
-              disabled={busy}
-              onClick={() => void browse(item.path)}
-            >
-              {item.name}
-            </Button>
-          ))}
+          {listing && listing.entries.length === 0 ? (
+            <Empty className="border py-6">
+              <EmptyHeader>
+                <EmptyTitle className="text-sm font-normal">
+                  当前目录下没有子目录
+                </EmptyTitle>
+              </EmptyHeader>
+            </Empty>
+          ) : (
+            listing?.entries.map((item) => (
+              <Button
+                variant="ghost"
+                className="justify-start"
+                key={item.path}
+                disabled={busy}
+                onClick={() => void browse(item.path)}
+              >
+                {item.name}
+              </Button>
+            ))
+          )}
         </div>
-        {listing?.truncated && <p>本层仅列出1000个目录，可输入完整路径。</p>}
-        {error && <p role="alert">{error}</p>}
+        {listing?.truncated && (
+          <Alert>
+            <AlertDescription>
+              本层仅列出1000个目录，可输入完整路径。
+            </AlertDescription>
+          </Alert>
+        )}
+        {error && (
+          <Alert variant="destructive">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
         <DialogFooter>
           <Button
-            variant="ghost"
+            variant="outline"
             disabled={committing}
             onClick={() => finish(null)}
           >
@@ -173,6 +198,7 @@ function DirectoryChooser({
             disabled={busy || !path.trim()}
             onClick={() => void confirm()}
           >
+            {committing && <Spinner data-icon="inline-start" />}
             登记并选择
           </Button>
         </DialogFooter>

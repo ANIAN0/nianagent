@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useState } from "react"
-import { Loader2, Monitor, ShieldAlert, Trash2, WifiOff } from "lucide-react"
+import { Monitor, ShieldAlert, Trash2, WifiOff } from "lucide-react"
 import { ThemeProvider } from "@/components/theme-provider"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
+import { Field } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Separator } from "@/components/ui/separator"
+import { Spinner } from "@/components/ui/spinner"
 import {
   connectRemoteHost,
   readRemoteConnection,
@@ -343,12 +348,12 @@ export default function RemoteEntry({
     return (
       <div className="flex h-dvh flex-col">
         {!ready && (
-          <div
-            role="status"
-            className="flex flex-wrap items-center justify-between gap-2 border-b bg-amber-500/10 px-4 py-2 text-xs text-amber-800 dark:text-amber-200"
+          <Alert
+            variant="warning"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-none border-x-0 border-t-0 px-4 py-2 text-xs"
           >
             <div className="flex min-w-0 items-center gap-2">
-              <WifiOff className="size-3.5 shrink-0" />
+              <WifiOff className="size-3.5 shrink-0 text-status-warning" />
               <span className="truncate">
                 {issue || "连接已中断，正在重连…"}
               </span>
@@ -356,12 +361,11 @@ export default function RemoteEntry({
             <Button
               variant="outline"
               size="sm"
-              className="h-7 px-2.5 text-xs"
               onClick={() => setReadyOnce(false)}
             >
               切换连接
             </Button>
-          </div>
+          </Alert>
         )}
         <BootApp loadWorkbench={loadWorkbench} />
       </div>
@@ -377,45 +381,50 @@ export default function RemoteEntry({
           <h1 className="text-[20px] leading-7 font-semibold tracking-[-0.015em]">
             等待本机 Moon 确认信任
           </h1>
-          <div className="w-full rounded-xl border bg-card p-5 text-left shadow-xs">
-            <div className="flex items-center gap-2.5 text-sm font-medium">
-              <ShieldAlert className="size-4 shrink-0 text-amber-500" />
-              <span>加密通道已建立，等待电脑端授权</span>
-            </div>
-            <div className="mt-3 flex flex-col gap-2 rounded-lg border bg-muted/40 p-3 text-xs">
-              {target && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-muted-foreground">目标主机</span>
-                  <span className="font-mono">
-                    {target.gatewayHost} ({target.serverShort})
-                  </span>
-                </div>
-              )}
-              {deviceId && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-muted-foreground">本设备标识</span>
-                  <Badge variant="secondary" className="font-mono font-normal">
-                    {deviceId.slice(0, 12)}…
-                  </Badge>
-                </div>
-              )}
-            </div>
-            <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-              请在电脑端 Moon 的「设置 → 远程访问 →
-              设备信任」中核对设备标识并点击
-              <strong className="font-medium text-foreground">信任</strong>
-              ，确认后本页面将自动进入工作台。
-            </p>
-            <div className="mt-4 flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                <Loader2 className="size-3.5 animate-spin" />
-                正在等待本机确认…
-              </span>
-              <Button variant="outline" size="sm" onClick={cancelConnect}>
-                取消连接
-              </Button>
-            </div>
-          </div>
+          <Card className="w-full py-5 text-left">
+            <CardContent className="px-5">
+              <div className="flex items-center gap-2.5 text-sm font-medium">
+                <ShieldAlert className="size-4 shrink-0 text-status-warning" />
+                <span>加密通道已建立，等待电脑端授权</span>
+              </div>
+              <div className="mt-3 flex flex-col gap-2 rounded-lg border bg-muted/40 p-3 text-xs">
+                {target && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">目标主机</span>
+                    <span className="font-mono">
+                      {target.gatewayHost} ({target.serverShort})
+                    </span>
+                  </div>
+                )}
+                {deviceId && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">本设备标识</span>
+                    <Badge
+                      variant="secondary"
+                      className="font-mono font-normal"
+                    >
+                      {deviceId.slice(0, 12)}…
+                    </Badge>
+                  </div>
+                )}
+              </div>
+              <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+                请在电脑端 Moon 的「设置 → 远程访问 →
+                设备信任」中核对设备标识并点击
+                <strong className="font-medium text-foreground">信任</strong>
+                ，确认后本页面将自动进入工作台。
+              </p>
+              <div className="mt-4 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Spinner className="size-3.5" />
+                  正在等待本机确认…
+                </span>
+                <Button variant="outline" size="sm" onClick={cancelConnect}>
+                  取消连接
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
         </main>
       </ThemeProvider>
     )
@@ -428,114 +437,131 @@ export default function RemoteEntry({
         <h1 className="text-[20px] leading-7 font-semibold tracking-[-0.015em]">
           连接本机 Moon
         </h1>
-        <div className="flex w-full flex-col gap-3 rounded-xl border bg-card p-5 text-left shadow-xs">
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            请确保电脑端 Moon
-            已运行并启用远程访问，选择或粘贴连接链接后手动确认连接。
-          </p>
-          {connecting && target ? (
-            <div className="flex flex-col gap-3 rounded-lg border bg-muted/40 p-3.5">
-              <div className="flex items-center gap-2 text-sm font-medium">
-                <Loader2 className="size-4 shrink-0 animate-spin text-primary" />
-                <span>正在连接 {target.gatewayHost}</span>
-                <span className="font-mono text-xs text-muted-foreground">
-                  ({target.serverShort})
-                </span>
-              </div>
-              {issue && (
-                <p role="status" className="text-xs text-muted-foreground">
-                  {issue}
-                </p>
-              )}
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <Button variant="outline" size="sm" onClick={cancelConnect}>
-                  取消连接
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <>
-              <Input
-                aria-label="Moon连接链接"
-                placeholder="https://.../#server=...&key=..."
-                value={link}
-                onChange={(event) => setLink(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !connecting) connect()
-                }}
-              />
-              {target && (
-                <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs">
-                  <span className="text-muted-foreground">待连接主机</span>
-                  <span className="font-mono">
-                    {target.gatewayHost} ({target.serverShort})
+        <Card className="w-full py-5 text-left">
+          <CardContent className="flex flex-col gap-3 px-5">
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              请确保电脑端 Moon
+              已运行并启用远程访问，选择或粘贴连接链接后手动确认连接。
+            </p>
+            {connecting && target ? (
+              <div className="flex flex-col gap-3 rounded-lg border bg-muted/40 p-3.5">
+                <div className="flex items-center gap-2 text-sm font-medium">
+                  <Spinner className="shrink-0 text-primary" />
+                  <span>正在连接 {target.gatewayHost}</span>
+                  <span className="font-mono text-xs text-muted-foreground">
+                    ({target.serverShort})
                   </span>
                 </div>
-              )}
-              <div className="flex flex-wrap items-center gap-2">
-                <Button onClick={connect} disabled={!link.trim()}>
-                  连接
-                </Button>
-                {(savedExists || link) && (
-                  <Button variant="ghost" onClick={clearSaved}>
-                    清除链接
-                  </Button>
+                {issue && (
+                  <Alert className="py-1.5">
+                    <AlertDescription className="text-xs">
+                      {issue}
+                    </AlertDescription>
+                  </Alert>
                 )}
-              </div>
-              {issue && (
-                <p role="status" className="text-xs text-destructive">
-                  {issue}
-                </p>
-              )}
-              {savedHosts.length > 0 && (
-                <div className="flex flex-col gap-2 border-t pt-3">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    已保存的本机客户端（点击切换）
-                  </span>
-                  <div className="flex flex-col gap-1.5">
-                    {savedHosts.map((host) => {
-                      const selected = link.trim() === host.link
-                      return (
-                        <div
-                          key={hostId(host.link)}
-                          className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setLink(host.link)
-                              setIssue("")
-                            }}
-                            className="flex min-w-0 flex-1 items-center gap-2 text-left hover:text-primary"
-                          >
-                            <Monitor className="size-3.5 shrink-0 text-muted-foreground" />
-                            <span className="truncate font-mono">
-                              {host.gatewayHost} ({host.server.slice(0, 8)}…)
-                            </span>
-                            {selected && (
-                              <Badge variant="secondary" className="shrink-0">
-                                已选中
-                              </Badge>
-                            )}
-                          </button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="size-6 shrink-0 text-muted-foreground hover:text-destructive"
-                            aria-label={`移除 ${host.server.slice(0, 8)}`}
-                            onClick={() => removeHost(host)}
-                          >
-                            <Trash2 className="size-3.5" />
-                          </Button>
-                        </div>
-                      )
-                    })}
-                  </div>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <Button variant="outline" size="sm" onClick={cancelConnect}>
+                    取消连接
+                  </Button>
                 </div>
-              )}
-            </>
-          )}
-        </div>
+              </div>
+            ) : (
+              <>
+                <Field>
+                  <Input
+                    aria-label="Moon连接链接"
+                    placeholder="https://.../#server=...&key=..."
+                    value={link}
+                    onChange={(event) => setLink(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && !connecting) connect()
+                    }}
+                  />
+                </Field>
+                {target && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs">
+                    <span className="text-muted-foreground">待连接主机</span>
+                    <span className="font-mono">
+                      {target.gatewayHost} ({target.serverShort})
+                    </span>
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button onClick={connect} disabled={!link.trim()}>
+                    连接
+                  </Button>
+                  {(savedExists || link) && (
+                    <Button variant="ghost" onClick={clearSaved}>
+                      清除链接
+                    </Button>
+                  )}
+                </div>
+                {issue && (
+                  <Alert variant="destructive" className="py-1.5">
+                    <AlertDescription className="text-xs">
+                      {issue}
+                    </AlertDescription>
+                  </Alert>
+                )}
+                {savedHosts.length > 0 && (
+                  <>
+                    <Separator />
+                    <div className="flex flex-col gap-2">
+                      <span className="text-xs font-medium text-muted-foreground">
+                        已保存的本机客户端（点击切换）
+                      </span>
+                      <div className="flex flex-col gap-1.5">
+                        {savedHosts.map((host) => {
+                          const selected = link.trim() === host.link
+                          return (
+                            <div
+                              key={hostId(host.link)}
+                              className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs"
+                            >
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => {
+                                  setLink(host.link)
+                                  setIssue("")
+                                }}
+                                className="h-auto min-w-0 flex-1 justify-start gap-2 px-1 py-0.5 font-normal hover:bg-transparent hover:text-primary"
+                              >
+                                <Monitor className="size-3.5 shrink-0 text-muted-foreground" />
+                                <span className="truncate font-mono">
+                                  {host.gatewayHost} ({host.server.slice(0, 8)}
+                                  …)
+                                </span>
+                                {selected && (
+                                  <Badge
+                                    variant="secondary"
+                                    className="shrink-0"
+                                  >
+                                    已选中
+                                  </Badge>
+                                )}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon-xs"
+                                className="shrink-0 text-muted-foreground hover:text-destructive"
+                                aria-label={`移除 ${host.server.slice(0, 8)}`}
+                                onClick={() => removeHost(host)}
+                              >
+                                <Trash2 />
+                              </Button>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+          </CardContent>
+        </Card>
       </main>
     </ThemeProvider>
   )

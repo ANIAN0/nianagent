@@ -5,8 +5,9 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react"
-import { Loader2, RefreshCw } from "lucide-react"
+import { RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
 import { StartupDetailsDialog } from "./breathing/startup-details-dialog"
 import { bootElapsed } from "./boot-epoch"
 import "./startup-surface.css"
@@ -135,9 +136,9 @@ export function StartupSurface({
       onClick={onExit}
     >
       {pending === "exit" && (
-        <Loader2
+        <Spinner
           data-icon="inline-start"
-          className="animate-spin motion-reduce:animate-none"
+          className="motion-reduce:animate-none"
           aria-hidden="true"
         />
       )}
