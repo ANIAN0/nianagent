@@ -1,4 +1,3 @@
-import { LoaderCircle } from "lucide-react"
 import { OperationFeedback } from "@/components/feedback/operation-feedback"
 import { RecoveryAction } from "@/components/feedback/recovery-action"
 import {
@@ -6,6 +5,7 @@ import {
   type FeedbackDescription,
 } from "@/lib/operation-issue"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
 import type { HistoryState } from "@/lib/submission/conversation-handoff"
 
 export type ConversationListFeedbackProps = {
@@ -33,7 +33,7 @@ export function ConversationListFeedback({
         <span className="sr-only">正在读取会话…</span>
         {hasItems && (
           <span className="flex items-center gap-2 text-xs text-muted-foreground">
-            <LoaderCircle aria-hidden className="size-4 animate-spin" />
+            <Spinner aria-hidden />
             正在更新会话…
           </span>
         )}

@@ -1,12 +1,15 @@
-import { Button } from "@/components/ui/button"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
 import { conversationIsRunning } from "./conversation-history-layout"
 import type { Conversation } from "@/lib/composer/types"
 
@@ -28,18 +31,18 @@ export function ConversationArchiveDialog({
 }) {
   const running = !!conversation && conversationIsRunning(conversation)
   return (
-    <Dialog
+    <AlertDialog
       open={!!conversation}
       onOpenChange={(open) => {
         if (!open) onClose()
       }}
     >
-      <DialogContent className="sm:max-w-sm">
-        <DialogHeader>
-          <DialogTitle>
+      <AlertDialogContent className="sm:max-w-sm">
+        <AlertDialogHeader>
+          <AlertDialogTitle>
             {running ? "停止并归档会话？" : "归档会话？"}
-          </DialogTitle>
-          <DialogDescription>
+          </AlertDialogTitle>
+          <AlertDialogDescription>
             {running
               ? conversation
                 ? `「${conversation.title}」正在运行。停止当前运行后归档；已写入的消息和真实工具结果会保留。`
@@ -47,31 +50,31 @@ export function ConversationArchiveDialog({
               : conversation
                 ? `「${conversation.title}」尚有待处理请求。处理请求后才可归档。`
                 : ""}
-          </DialogDescription>
-        </DialogHeader>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
         {issue && (
-          <p role="alert" className="text-sm text-destructive">
-            {issue}
-          </p>
+          <Alert variant="destructive">
+            <AlertDescription>{issue}</AlertDescription>
+          </Alert>
         )}
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="ghost"
+        <AlertDialogFooter>
+          <AlertDialogCancel
+            variant="outline"
             disabled={pending}
             onClick={onClose}
           >
             取消
-          </Button>
+          </AlertDialogCancel>
           <Button
             type="button"
             disabled={pending}
             onClick={() => conversation && onConfirm(conversation)}
           >
+            {pending && <Spinner data-icon="inline-start" />}
             {pending ? "正在归档…" : running ? "停止并归档" : "归档"}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }

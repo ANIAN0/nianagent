@@ -1,13 +1,17 @@
 import { HoverHint } from "@/components/feedback/hover-hint"
 import { useRemoteConnectionRevision } from "@/lib/rpc/use-remote-connection"
 import { useContext, useEffect, useId, useRef, useState } from "react"
+import { ChevronDown, ShieldAlert, ShieldCheck, ShieldHalf } from "lucide-react"
 import {
-  ChevronDown,
-  LoaderCircle,
-  ShieldAlert,
-  ShieldCheck,
-  ShieldHalf,
-} from "lucide-react"
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldLabel } from "@/components/ui/field"
@@ -19,14 +23,7 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
 } from "@/components/ui/dropdown-menu"
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from "@/components/ui/dialog"
+import { Spinner } from "@/components/ui/spinner"
 import { OperationFeedback } from "@/components/feedback/operation-feedback"
 import {
   Popover,
@@ -85,7 +82,7 @@ export function PermissionPicker({
   const acknowledgeId = useId()
   const selected = permissionModes.find((item) => item.value === mode)!
   const busy = loading || saving
-  const Icon = busy ? LoaderCircle : selected.icon
+  const Icon = selected.icon
   const label = saving
     ? "正在保存权限…"
     : loading
@@ -119,10 +116,11 @@ export function PermissionPicker({
                 aria-label={accessibleLabel}
                 aria-busy={busy || undefined}
               >
-                <Icon
-                  data-icon="inline-start"
-                  className={busy ? "animate-spin" : undefined}
-                />
+                {busy ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <Icon data-icon="inline-start" />
+                )}
                 <span className="moon-permission-label" data-hint-label>
                   {label}
                 </span>
@@ -169,14 +167,14 @@ export function PermissionPicker({
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
-      <Dialog open={confirm} onOpenChange={setConfirm}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>允许完全权限</DialogTitle>
-            <DialogDescription>
+      <AlertDialog open={confirm} onOpenChange={setConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>允许完全权限</AlertDialogTitle>
+            <AlertDialogDescription>
               此会话的工具可访问工作区外文件、执行命令并连接网络，无需逐次审批。已启用的插件同样拥有宿主进程权限。
-            </DialogDescription>
-          </DialogHeader>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
           <Field orientation="horizontal">
             <Checkbox
               id={acknowledgeId}
@@ -186,11 +184,15 @@ export function PermissionPicker({
             />
             <FieldLabel htmlFor={acknowledgeId}>我了解上述风险</FieldLabel>
           </Field>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setConfirm(false)}>
+          <AlertDialogFooter>
+            <AlertDialogCancel
+              variant="outline"
+              onClick={() => setConfirm(false)}
+            >
               取消
-            </Button>
-            <Button
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
               disabled={!acknowledged || disabled || busy}
               onClick={() => {
                 setConfirm(false)
@@ -198,10 +200,10 @@ export function PermissionPicker({
               }}
             >
               允许完全权限
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   )
 }

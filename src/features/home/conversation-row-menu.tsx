@@ -1,10 +1,10 @@
 import { Archive, Pencil, Pin, PinOff } from "lucide-react"
-import { Fragment } from "react"
 import {
   ContextMenuItem,
   ContextMenuSeparator,
 } from "@/components/ui/context-menu"
 import {
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu"
@@ -59,15 +59,26 @@ export function ContextRowMenuItems({
   conversation: Conversation
   actions: ConversationRowActions
 }) {
-  return rowMenuSpecs(conversation, actions).map((spec, index) => (
-    <Fragment key={spec.key}>
-      {index === 2 && <ContextMenuSeparator />}
-      <ContextMenuItem onSelect={spec.select}>
-        <spec.Icon />
-        {spec.label}
-      </ContextMenuItem>
-    </Fragment>
-  ))
+  const specs = rowMenuSpecs(conversation, actions)
+  const primary = specs.slice(0, 2)
+  const secondary = specs.slice(2)
+  return (
+    <>
+      {primary.map((spec) => (
+        <ContextMenuItem key={spec.key} onSelect={spec.select}>
+          <spec.Icon />
+          {spec.label}
+        </ContextMenuItem>
+      ))}
+      <ContextMenuSeparator />
+      {secondary.map((spec) => (
+        <ContextMenuItem key={spec.key} onSelect={spec.select}>
+          <spec.Icon />
+          {spec.label}
+        </ContextMenuItem>
+      ))}
+    </>
+  )
 }
 
 export function DropdownRowMenuItems({
@@ -77,13 +88,28 @@ export function DropdownRowMenuItems({
   conversation: Conversation
   actions: ConversationRowActions
 }) {
-  return rowMenuSpecs(conversation, actions).map((spec, index) => (
-    <Fragment key={spec.key}>
-      {index === 2 && <DropdownMenuSeparator />}
-      <DropdownMenuItem onSelect={spec.select}>
-        <spec.Icon />
-        {spec.label}
-      </DropdownMenuItem>
-    </Fragment>
-  ))
+  const specs = rowMenuSpecs(conversation, actions)
+  const primary = specs.slice(0, 2)
+  const secondary = specs.slice(2)
+  return (
+    <>
+      <DropdownMenuGroup>
+        {primary.map((spec) => (
+          <DropdownMenuItem key={spec.key} onSelect={spec.select}>
+            <spec.Icon />
+            {spec.label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuGroup>
+      <DropdownMenuSeparator />
+      <DropdownMenuGroup>
+        {secondary.map((spec) => (
+          <DropdownMenuItem key={spec.key} onSelect={spec.select}>
+            <spec.Icon />
+            {spec.label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuGroup>
+    </>
+  )
 }

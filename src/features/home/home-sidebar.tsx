@@ -3,6 +3,7 @@ import { HoverHint } from "@/components/feedback/hover-hint"
 import type { FeedbackDescription } from "@/lib/operation-issue"
 import { PanelLeft, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Separator } from "@/components/ui/separator"
 import { cn } from "@/lib/utils"
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/platform-shortcut"
 import {
@@ -92,7 +93,7 @@ export function HomeSidebar({
       aria-keyshortcuts={shortcuts ? ariaKeyShortcuts("K") : undefined}
       onClick={onSearch}
     >
-      <Search className="size-4" />
+      <Search />
     </Button>
   )
   return (
@@ -117,7 +118,7 @@ export function HomeSidebar({
             aria-keyshortcuts={shortcuts ? ariaKeyShortcuts("B") : undefined}
             onClick={onClose}
           >
-            <PanelLeft className="size-4" />
+            <PanelLeft />
           </Button>
           {!collapsed && (
             <>
@@ -161,7 +162,8 @@ export function HomeSidebar({
                 : onNotice(`选择会话：${item.title}`)
             }
           />
-          <div className="mt-2 shrink-0 border-t pt-2">
+          <Separator className="mt-2" />
+          <div className="shrink-0 pt-2">
             {isRemoteWeb() ? (
               <RemoteHostMenu />
             ) : (

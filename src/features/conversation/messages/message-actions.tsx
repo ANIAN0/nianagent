@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react"
 import { Database, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Separator } from "@/components/ui/separator"
 import {
   Popover,
   PopoverContent,
@@ -91,7 +92,7 @@ export function MessageActions({
                       size="icon-sm"
                       aria-label={`本轮用量 · ${formatCompactTokens(statistics.totalTokens)} token`}
                     >
-                      <Database className="size-4" />
+                      <Database />
                     </Button>
                   }
                 />
@@ -109,7 +110,7 @@ export function MessageActions({
               <h3>本轮用量</h3>
               <span>{formatExactTokens(statistics.totalTokens)}</span>
             </div>
-            <div className="conversation-message-info-rule" />
+            <Separator className="mb-2.5" />
             <dl>
               {model && (
                 <>
@@ -154,7 +155,7 @@ export function MessageActions({
                 disabled={running}
                 onClick={onRetry}
               >
-                <RotateCcw className="size-4" />
+                <RotateCcw />
               </Button>
             }
           />

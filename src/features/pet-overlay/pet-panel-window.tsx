@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import type { PetOverlayPerfSnapshot } from "@/contracts/desktop.generated"
 import {
   type AgentStatePayload,
@@ -160,9 +161,11 @@ function ActivePanel() {
   return (
     <main className="pet-panel-window">
       {issue && (
-        <p role="status" className="px-3 py-1 text-xs">
-          {issue}
-        </p>
+        <div className="px-3 pt-2">
+          <Alert variant="destructive" className="py-1.5">
+            <AlertDescription className="text-xs">{issue}</AlertDescription>
+          </Alert>
+        </div>
       )}
       <PetPanel
         phase={activity?.phase ?? "idle"}

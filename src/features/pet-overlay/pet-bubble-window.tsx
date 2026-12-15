@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
+import { X } from "lucide-react"
 import { useEffect, useState } from "react"
+import { Button } from "@/components/ui/button"
 
 type TypingBubble = {
   kind: "typing"
@@ -93,8 +95,10 @@ export function PetBubbleWindow() {
           {bubble.kind === "typing" ? (
             <p className="pet-speech-text">{bubble.text}</p>
           ) : bubble.kind === "active-project" ? (
-            <button
-              className="pet-speech-project"
+            <Button
+              type="button"
+              variant="ghost"
+              className="pet-speech-project h-auto flex-col items-start justify-start gap-0 p-0 font-normal whitespace-normal hover:bg-transparent"
               onClick={() =>
                 sendBubbleAction({
                   action: "bubbleClickProject",
@@ -117,20 +121,25 @@ export function PetBubbleWindow() {
                 {(bubble.activeCount ?? 1) > 1 &&
                   ` · 另有 ${Number(bubble.activeCount) - 1} 个会话`}
               </small>
-            </button>
+            </Button>
           ) : (
             <>
-              <button
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
                 className="pet-speech-close"
                 aria-label="关闭气泡"
                 onClick={() =>
                   sendBubbleAction({ action: "bubbleDismiss", id: bubble.id })
                 }
               >
-                ×
-              </button>
-              <button
-                className="pet-speech-reply"
+                <X />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                className="pet-speech-reply h-auto flex-col items-start justify-start gap-0 p-0 font-normal whitespace-normal hover:bg-transparent"
                 onClick={() =>
                   sendBubbleAction({
                     action: "bubbleClickSession",
@@ -143,7 +152,7 @@ export function PetBubbleWindow() {
                   {bubble.projectName} · {bubble.sourceLabel} 已回复
                 </strong>
                 <p className="pet-speech-text">{bubble.preview}</p>
-              </button>
+              </Button>
             </>
           )}
         </div>

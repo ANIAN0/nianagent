@@ -1,6 +1,6 @@
-import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
 import type { ReactNode } from "react"
 import { GitBranch } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import "./conversation-layout.css"
 
 export interface ConversationHeaderLineage {
@@ -49,15 +49,17 @@ export function ConversationHeader({
             )}
             {lineage &&
               (lineage.onOpenSource ? (
-                <ButtonPrimitive
+                <Button
                   type="button"
-                  className="conversation-header-lineage"
+                  variant="ghost"
+                  size="xs"
+                  className="conversation-header-lineage conversation-header-lineage-button"
                   title={`打开来源会话：${lineage.sourceTitle}`}
                   onClick={lineage.onOpenSource}
                 >
-                  <GitBranch aria-hidden="true" />
+                  <GitBranch data-icon="inline-start" aria-hidden="true" />
                   <span>派生自 {lineage.sourceTitle}</span>
-                </ButtonPrimitive>
+                </Button>
               ) : (
                 <span
                   className="conversation-header-lineage"

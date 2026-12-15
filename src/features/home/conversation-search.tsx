@@ -2,6 +2,8 @@ import { useEffect, useId, useMemo, useRef, useState } from "react"
 import { ChevronRight, Search, X } from "lucide-react"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { Button } from "@/components/ui/button"
+import { Separator } from "@/components/ui/separator"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Empty,
   EmptyDescription,
@@ -304,7 +306,8 @@ export function ConversationSearch({
             )}
           </InputGroup>
         </div>
-        <div className="flex items-center justify-between border-t px-5 py-2">
+        <Separator />
+        <div className="flex items-center justify-between px-5 py-2">
           <p className="text-[11px] text-muted-foreground" role="status">
             {historyState === "loading"
               ? "正在读取会话…"
@@ -312,38 +315,26 @@ export function ConversationSearch({
                   contentCount > 0 ? ` · 正文命中 ${contentCount}` : ""
                 }`}
           </p>
-          <div
-            className="flex items-center gap-1"
-            role="group"
-            aria-label="状态过滤"
+          <Tabs
+            value={statusFilter}
+            onValueChange={(value) => {
+              setStatusFilter(value as "all" | "active" | "unread")
+              setResultLimit(SEARCH_RESULT_LIMIT)
+              setActive(0)
+            }}
           >
-            {(
-              [
-                ["all", "全部"],
-                ["active", "进行中"],
-                ["unread", "未读"],
-              ] as const
-            ).map(([value, label]) => (
-              <Button
-                key={value}
-                type="button"
-                variant="ghost"
-                size="sm"
-                className={cn(
-                  "h-6 rounded-md px-2 text-xs font-normal",
-                  statusFilter === value && "bg-accent text-accent-foreground"
-                )}
-                aria-pressed={statusFilter === value}
-                onClick={() => {
-                  setStatusFilter(value)
-                  setResultLimit(SEARCH_RESULT_LIMIT)
-                  setActive(0)
-                }}
-              >
-                {label}
-              </Button>
-            ))}
-          </div>
+            <TabsList aria-label="状态过滤" className="h-7">
+              <TabsTrigger value="all" className="px-2 text-xs font-normal">
+                全部
+              </TabsTrigger>
+              <TabsTrigger value="active" className="px-2 text-xs font-normal">
+                进行中
+              </TabsTrigger>
+              <TabsTrigger value="unread" className="px-2 text-xs font-normal">
+                未读
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
         </div>
         {historyState !== "ready" && (
           <div className="px-3 pt-2">
@@ -401,7 +392,7 @@ export function ConversationSearch({
                   {row.conversation.updatedLabel}
                 </time>
               </span>
-              <ChevronRight className="col-start-2 row-span-2 row-start-1 size-4 text-muted-foreground" />
+              <ChevronRight className="col-start-2 row-span-2 row-start-1 text-muted-foreground" />
               <span className="col-start-1 truncate text-xs leading-5 text-muted-foreground">
                 <Match text={pathOf(row.conversation)} query={term} />
               </span>
@@ -443,25 +434,28 @@ export function ConversationSearch({
           )}
         </div>
         {showMore && (
-          <div className="shrink-0 border-t px-3 py-2">
-            <Button
-              type="button"
-              variant="ghost"
-              className="w-full text-muted-foreground"
-              onClick={() => {
-                setResultLimit((limit) => limit + SEARCH_RESULT_LIMIT)
-                setActive(rows.length)
-                input.current?.focus()
-                requestAnimationFrame(() => {
-                  results.current?.children[rows.length]?.scrollIntoView({
-                    block: "nearest",
+          <>
+            <Separator />
+            <div className="shrink-0 px-3 py-2">
+              <Button
+                type="button"
+                variant="ghost"
+                className="w-full text-muted-foreground"
+                onClick={() => {
+                  setResultLimit((limit) => limit + SEARCH_RESULT_LIMIT)
+                  setActive(rows.length)
+                  input.current?.focus()
+                  requestAnimationFrame(() => {
+                    results.current?.children[rows.length]?.scrollIntoView({
+                      block: "nearest",
+                    })
                   })
-                })
-              }}
-            >
-              显示更多结果
-            </Button>
-          </div>
+                }}
+              >
+                显示更多结果
+              </Button>
+            </div>
+          </>
         )}
       </DialogContent>
     </Dialog>

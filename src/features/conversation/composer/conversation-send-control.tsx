@@ -1,5 +1,6 @@
 import { ArrowUp } from "lucide-react"
 import { InputGroupButton } from "@/components/ui/input-group"
+import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { composerPrimaryAction } from "@/components/composer/composer-policy"
 import { HoverHint } from "@/components/feedback/hover-hint"
 import { QueueActionHint } from "./queue-action-hint"
@@ -92,10 +93,10 @@ export function ConversationSendControl({
             primaryDisabled ? undefined : action === "stop" ? (
               <span className="conversation-stop-hint">
                 <span>{label}</span>
-                <span className="conversation-stop-keys">
-                  <kbd>Esc</kbd>
-                  <kbd>Esc</kbd>
-                </span>
+                <KbdGroup className="conversation-stop-keys">
+                  <Kbd>Esc</Kbd>
+                  <Kbd>Esc</Kbd>
+                </KbdGroup>
               </span>
             ) : (
               label

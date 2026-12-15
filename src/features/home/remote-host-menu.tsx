@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react"
 import { ChevronUp, LogOut, Monitor, Moon, Sun } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 import { useTheme } from "@/components/theme-provider"
 import {
   DropdownMenu,
@@ -44,20 +45,21 @@ export function RemoteHostMenu({ compact = false }: { compact?: boolean }) {
           >
             <span
               aria-hidden
-              className={
+              className={cn(
                 compact
-                  ? `absolute top-1.5 right-1.5 size-1.5 rounded-full ${connected ? "bg-emerald-500" : "bg-amber-500"}`
-                  : `size-2 shrink-0 rounded-full ${connected ? "bg-emerald-500" : "bg-amber-500"}`
-              }
+                  ? "absolute top-1.5 right-1.5 size-1.5 rounded-full"
+                  : "size-2 shrink-0 rounded-full",
+                connected ? "bg-status-success" : "bg-status-warning"
+              )}
             />
             {compact ? (
-              <Monitor className="size-4 shrink-0 text-muted-foreground" />
+              <Monitor className="shrink-0 text-muted-foreground" />
             ) : (
               <>
                 <span className="min-w-0 flex-1 truncate text-left text-[13px] font-medium">
                   {hostLabel}
                 </span>
-                <ChevronUp className="size-3.5 shrink-0 text-muted-foreground" />
+                <ChevronUp className="shrink-0 text-muted-foreground" />
               </>
             )}
           </Button>
@@ -105,19 +107,21 @@ export function RemoteHostMenu({ compact = false }: { compact?: boolean }) {
               key={value}
               value={value}
             >
-              <Icon className="size-4" />
+              <Icon />
               {label}
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuItem
-          className="h-9 gap-2 px-2"
-          onSelect={requestRemoteSwitch}
-        >
-          <LogOut className="size-4" />
-          切换或断开主机
-        </DropdownMenuItem>
+        <DropdownMenuGroup>
+          <DropdownMenuItem
+            className="h-9 gap-2 px-2"
+            onSelect={requestRemoteSwitch}
+          >
+            <LogOut />
+            切换或断开主机
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   )

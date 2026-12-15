@@ -6,6 +6,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
 import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker"
+import { cn } from "@/lib/utils"
 import "./compaction-row.css"
 
 /** The command and its saved checkpoint share the same compact disclosure. */
@@ -73,7 +74,10 @@ export function CompactionRow({
               <span className="conversation-compaction-title">{title}</span>
               <span className="conversation-compaction-separator" aria-hidden />
               <MarkerContent
-                className={`conversation-compaction-summary${running ? "shimmer" : ""}`}
+                className={cn(
+                  "conversation-compaction-summary",
+                  running && "shimmer"
+                )}
               >
                 {summary}
               </MarkerContent>

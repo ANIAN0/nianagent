@@ -1,5 +1,6 @@
-import { useRef } from "react"
+import { useId, useRef } from "react"
 import { useComposerKeyboard } from "@/components/composer/composer-keymap"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -9,7 +10,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Spinner } from "@/components/ui/spinner"
 import type { Conversation } from "@/lib/composer/types"
 
 /** 会话重命名；提交走与消息输入相同的 IME 守卫，失败保留对话框可重试。 */
@@ -26,6 +29,7 @@ export function ConversationRenameDialog({
   onRename: (conversation: Conversation, title: string) => void
   onClose: () => void
 }) {
+  const inputId = useId()
   const input = useRef<HTMLInputElement>(null)
   const submit = () => {
     if (!conversation || pending) return
@@ -57,39 +61,43 @@ export function ConversationRenameDialog({
             {conversation ? `「${conversation.title}」` : ""}
           </DialogDescription>
         </DialogHeader>
-        <Input
-          key={conversation?.id ?? "empty"}
-          ref={input}
-          defaultValue={conversation?.title ?? ""}
-          disabled={pending}
-          aria-label="会话名称"
-          onKeyDown={(event) => {
-            const intent = keyboard.onKeyDown(event)
-            if (intent === "composing" || intent === "ignore") return
-            if (intent === "newline") {
-              // 单行标题不接受换行，与 Enter 同义提交。
-              event.preventDefault()
-              submit()
-            }
-          }}
-          onCompositionStart={keyboard.onCompositionStart}
-          onCompositionEnd={keyboard.onCompositionEnd}
-        />
+        <Field>
+          <FieldLabel htmlFor={inputId}>会话名称</FieldLabel>
+          <Input
+            id={inputId}
+            key={conversation?.id ?? "empty"}
+            ref={input}
+            defaultValue={conversation?.title ?? ""}
+            disabled={pending}
+            onKeyDown={(event) => {
+              const intent = keyboard.onKeyDown(event)
+              if (intent === "composing" || intent === "ignore") return
+              if (intent === "newline") {
+                // 单行标题不接受换行，与 Enter 同义提交。
+                event.preventDefault()
+                submit()
+              }
+            }}
+            onCompositionStart={keyboard.onCompositionStart}
+            onCompositionEnd={keyboard.onCompositionEnd}
+          />
+        </Field>
         {issue && (
-          <p role="alert" className="text-sm text-destructive">
-            {issue}
-          </p>
+          <Alert variant="destructive">
+            <AlertDescription>{issue}</AlertDescription>
+          </Alert>
         )}
         <DialogFooter>
           <Button
             type="button"
-            variant="ghost"
+            variant="outline"
             disabled={pending}
             onClick={onClose}
           >
             取消
           </Button>
           <Button type="button" disabled={pending} onClick={submit}>
+            {pending && <Spinner data-icon="inline-start" />}
             {pending ? "正在保存…" : "保存"}
           </Button>
         </DialogFooter>

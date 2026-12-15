@@ -36,7 +36,7 @@ export function PrimaryNavigation({
           aria-keyshortcuts={ariaKeyShortcuts("N")}
           onClick={onNew}
         >
-          <Plus className="size-4" />
+          <Plus data-icon="inline-start" />
           {!collapsed && "新建会话"}
         </Button>
       </HoverHint>
@@ -76,7 +76,7 @@ export function PrimaryNavigation({
             data-active={active === "plugins"}
             onClick={onPlugins}
           >
-            <Puzzle className="size-4" />
+            <Puzzle data-icon="inline-start" />
             {!collapsed && "插件"}
           </Button>
         </HoverHint>

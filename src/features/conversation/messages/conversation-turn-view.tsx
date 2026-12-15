@@ -1,5 +1,6 @@
 import { memo } from "react"
 import type { ReactNode } from "react"
+import { Badge } from "@/components/ui/badge"
 import { Marker, MarkerContent } from "@/components/ui/marker"
 import { ConversationTurnFeedback } from "../conversation-turn-feedback"
 import type {
@@ -256,9 +257,9 @@ export const ConversationTurnView = memo(function ConversationTurnView({
               />
             )}
             {showStoppedNotice && (
-              <span className="conversation-stopped" role="status">
+              <Badge variant="secondary" role="status" className="self-start">
                 已停止
-              </span>
+              </Badge>
             )}
             {turn.continued && (
               <p className="conversation-message-feedback">

@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react"
-import { LoaderCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import { MarkerIcon } from "@/components/ui/marker"
+import { Spinner } from "@/components/ui/spinner"
 import {
   Questionnaire,
   QuestionnaireActions,
@@ -138,8 +143,8 @@ export function ApprovalCard({
     >
       <AlertTitle className="moon-approval-heading">
         {busy || submitted ? (
-          <LoaderCircle
-            className="moon-approval-spinner motion-safe:animate-spin"
+          <Spinner
+            className="moon-approval-spinner motion-reduce:animate-none"
             aria-hidden
           />
         ) : (
@@ -213,10 +218,14 @@ export function ApprovalCard({
             <p>{request.message}</p>
           )}
           {request.input && (
-            <details>
-              <summary>完整参数</summary>
-              <pre className="moon-approval-parameters">{request.input}</pre>
-            </details>
+            <Collapsible>
+              <CollapsibleTrigger className="cursor-pointer text-xs leading-[18px] text-muted-foreground hover:text-foreground">
+                完整参数
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <pre className="moon-approval-parameters">{request.input}</pre>
+              </CollapsibleContent>
+            </Collapsible>
           )}
           {!isDecision && (
             <QuestionnaireItem

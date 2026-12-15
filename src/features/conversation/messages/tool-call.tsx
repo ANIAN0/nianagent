@@ -385,7 +385,7 @@ function ToolArtifact({
           void open()
         }}
       >
-        <FileCode2 aria-hidden />
+        <FileCode2 data-icon="inline-start" aria-hidden />
         <span>
           {operation === "create"
             ? "已生成"

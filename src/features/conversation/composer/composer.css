@@ -1,20 +1,14 @@
 .conversation-composer {
-  --queue-border: rgb(0 0 0 / 4%);
-  --queue-editor-border: rgb(0 0 0 / 16%);
-  --queue-hover: rgb(38 49 72 / 6%);
-  --queue-surface: rgb(248 249 250 / 94%);
+  --queue-border: var(--border);
+  --queue-editor-border: var(--border);
+  --queue-hover: color-mix(in srgb, var(--muted) 70%, transparent);
+  --queue-surface: var(--card);
   display: flex;
   flex-direction: column;
   width: 100%;
   min-width: 0;
   min-height: 0;
   max-height: inherit;
-}
-.dark .conversation-composer {
-  --queue-border: rgb(255 255 255 / 6%);
-  --queue-editor-border: rgb(255 255 255 / 20%);
-  --queue-hover: rgb(255 255 255 / 8%);
-  --queue-surface: rgb(48 49 54 / 94%);
 }
 .conversation-composer > form {
   display: flex;
@@ -28,23 +22,7 @@
   gap: 8px;
 }
 .conversation-stop-keys {
-  display: inline-flex;
-  align-items: center;
   gap: 2px;
-}
-.conversation-stop-hint kbd {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 2px;
-  border: 0;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--queue-hint-background), white 18%);
-  font: inherit;
-  font-size: 11px;
-  line-height: 14px;
 }
 .conversation-composer > form > [data-slot="field-group"],
 .conversation-composer
@@ -357,17 +335,14 @@
   box-shadow: none;
 }
 .conversation-queue-hint[data-slot="tooltip-content"] {
-  --queue-hint-background: rgb(44 44 46);
   max-width: 50vw;
   padding: 3px 7px;
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--queue-hint-background);
-  color: white;
+  background: var(--popover);
+  color: var(--popover-foreground);
   gap: 8px;
   animation: conversation-queue-hint-in 150ms ease-in-out;
-}
-.dark .conversation-queue-hint[data-slot="tooltip-content"] {
-  --queue-hint-background: rgb(67 69 74);
 }
 .conversation-queue-hint:has(.conversation-stop-hint) {
   padding-right: 5px;
@@ -404,7 +379,7 @@
   border: 1px solid var(--border);
   border-radius: 16px;
   background: var(--card);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.04);
+  box-shadow: var(--shadow-xs);
 }
 .conversation-question > header {
   display: flex;

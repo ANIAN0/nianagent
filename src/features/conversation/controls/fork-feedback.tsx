@@ -1,6 +1,6 @@
-import { LoaderCircle } from "lucide-react"
 import { OperationFeedback } from "@/components/feedback/operation-feedback"
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
 import type { ConversationControlOperation } from "@/contracts/rpc.generated"
 import { feedbackFromError } from "@/lib/operation-issue"
 import type { ConversationControlAction } from "./use-conversation-controls"
@@ -86,9 +86,9 @@ export function ForkFeedback({
                 onClick={onCheck}
               >
                 {checking && (
-                  <LoaderCircle
+                  <Spinner
                     data-icon="inline-start"
-                    className="animate-spin motion-reduce:animate-none"
+                    className="motion-reduce:animate-none"
                   />
                 )}
                 {checking ? "正在检查" : "检查分支结果"}

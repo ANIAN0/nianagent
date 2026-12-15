@@ -82,9 +82,6 @@
   flex: 0 1 auto;
   min-width: 0;
   max-width: 260px;
-  padding: 0;
-  border: 0;
-  background: transparent;
   color: var(--muted-foreground);
   font: inherit;
   line-height: 16px;
@@ -100,17 +97,19 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-button.conversation-header-lineage {
-  cursor: pointer;
+.conversation-header-lineage-button[data-slot="button"] {
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  transition: color 120ms ease;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 16px;
 }
-button.conversation-header-lineage:hover {
+.conversation-header-lineage-button[data-slot="button"]:hover {
+  border-color: var(--border);
+  background: var(--muted);
   color: var(--foreground);
-}
-button.conversation-header-lineage:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
 }
 .conversation-header-actions {
   display: flex;

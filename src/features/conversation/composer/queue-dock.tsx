@@ -11,6 +11,7 @@ import {
   Send,
   Trash2,
 } from "lucide-react"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 
 import { MaterialPreviewDialog } from "@/components/composer/material-preview"
@@ -118,46 +119,50 @@ function QueueDockContent({
         !submitted &&
         revision !== undefined &&
         revision !== editing.revision && (
-          <div className="mb-2 flex flex-wrap items-center gap-2">
-            <p role="status" className="text-xs text-muted-foreground">
-              队列版本已变化。请先核对原消息，再选择是否基于当前版本保存这些修改。
-            </p>
-            <div className="w-full min-w-0">
-              <p className="text-xs text-muted-foreground">当前已保存的消息</p>
-              <QueueMessagePreview text={editingItem.draft.text} />
-              {editingItem.draft.materials.length > 0 && (
-                <div className="flex flex-wrap gap-1">
-                  {editingItem.draft.materials.map((material) => (
-                    <Button
-                      key={material.id}
-                      size="sm"
-                      variant="outline"
-                      className="h-6 max-w-full text-xs"
-                      onClick={() => setPreview(material)}
-                    >
-                      <span className="truncate">{material.name}</span>
-                    </Button>
-                  ))}
-                </div>
-              )}
-            </div>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy || saving}
-              onClick={() =>
-                remember({
-                  ...editing,
-                  revision,
-                  originalDraft: structuredClone(editingItem.draft),
-                  originalStatus: editingItem.status,
-                  issue: undefined,
-                })
-              }
-            >
-              基于当前版本继续编辑
-            </Button>
-          </div>
+          <Alert variant="warning" className="mb-2">
+            <AlertDescription className="flex flex-wrap items-center gap-2 [&_p:not(:last-child)]:mb-0">
+              <p role="status" className="text-xs text-muted-foreground">
+                队列版本已变化。请先核对原消息，再选择是否基于当前版本保存这些修改。
+              </p>
+              <div className="w-full min-w-0">
+                <p className="text-xs text-muted-foreground">
+                  当前已保存的消息
+                </p>
+                <QueueMessagePreview text={editingItem.draft.text} />
+                {editingItem.draft.materials.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {editingItem.draft.materials.map((material) => (
+                      <Button
+                        key={material.id}
+                        size="sm"
+                        variant="outline"
+                        className="h-6 max-w-full text-xs"
+                        onClick={() => setPreview(material)}
+                      >
+                        <span className="truncate">{material.name}</span>
+                      </Button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy || saving}
+                onClick={() =>
+                  remember({
+                    ...editing,
+                    revision,
+                    originalDraft: structuredClone(editingItem.draft),
+                    originalStatus: editingItem.status,
+                    issue: undefined,
+                  })
+                }
+              >
+                基于当前版本继续编辑
+              </Button>
+            </AlertDescription>
+          </Alert>
         )}
       <QueueEditEditor
         key={editing.id}

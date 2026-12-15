@@ -74,10 +74,7 @@ export function MarqueeTitle({
   return (
     <span
       ref={viewport}
-      className={cn(
-        "relative block min-w-0 overflow-hidden text-ellipsis whitespace-nowrap",
-        className
-      )}
+      className={cn("relative block min-w-0 truncate", className)}
       data-crawl={crawling ? "true" : undefined}
       style={{
         // 到最远端后去掉省略号；transform 不改变布局溢出，省略号在爬行期间保持。

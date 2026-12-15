@@ -74,10 +74,10 @@ export function ConversationGroup({
           onClick={() => onToggle(expanded)}
         >
           <span className="relative size-4">
-            <FolderOpen className="size-4 group-hover/directory:opacity-0" />
+            <FolderOpen className="group-hover/directory:opacity-0" />
             <ChevronDown
               className={cn(
-                "absolute inset-0 size-4 opacity-0 group-hover/directory:opacity-100",
+                "absolute inset-0 opacity-0 group-hover/directory:opacity-100",
                 !expanded && "-rotate-90"
               )}
             />
@@ -145,7 +145,7 @@ export function ConversationGroup({
                   className="relative h-7 w-full justify-start rounded-lg pr-2 pl-8 text-xs font-normal text-muted-foreground"
                   onClick={onShowLess}
                 >
-                  <ChevronUp className="absolute left-2.5 size-3.5" />
+                  <ChevronUp className="absolute left-2.5" />
                   收起
                 </Button>
               )
@@ -162,7 +162,7 @@ export function ConversationGroup({
                       )
                     }
                   >
-                    <ChevronDown className="absolute left-2.5 size-3.5" />
+                    <ChevronDown className="absolute left-2.5" />
                     <span className="truncate">
                       显示更多（还有 {hidden} 个）
                     </span>

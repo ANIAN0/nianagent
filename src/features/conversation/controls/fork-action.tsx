@@ -30,7 +30,7 @@ export function ForkAction({
               disabled={pending || !!disabledReason}
               onClick={onFork}
             >
-              <GitBranch className="size-4" />
+              <GitBranch />
             </Button>
           </span>
         }

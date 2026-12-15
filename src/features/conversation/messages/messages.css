@@ -81,7 +81,7 @@
 }
 .conversation-message-info-rule {
   margin-bottom: 10px;
-  border-top: 0.5px solid var(--border);
+  border-top: 1px solid var(--border);
 }
 .conversation-message-info dl {
   display: grid;
@@ -184,7 +184,7 @@
 .conversation-markdown td {
   min-width: 100px;
   max-width: 320px;
-  border-bottom: 0.5px solid var(--border);
+  border-bottom: 1px solid var(--border);
   padding: 10px 16px;
   text-align: left;
 }

@@ -53,7 +53,7 @@ export function UserMenu({
             }
             aria-label="设置与外观"
           >
-            <Settings className="size-4 shrink-0 text-muted-foreground" />
+            <Settings className="shrink-0 text-muted-foreground" />
             {compact && updateReady && (
               <span
                 aria-hidden
@@ -71,7 +71,7 @@ export function UserMenu({
                     className="size-1.5 shrink-0 rounded-full bg-primary"
                   />
                 )}
-                <ChevronUp className="size-3.5 text-muted-foreground" />
+                <ChevronUp className="text-muted-foreground" />
               </>
             )}
           </Button>
@@ -88,7 +88,7 @@ export function UserMenu({
               className="h-9 gap-2 px-2 text-primary focus:text-primary"
               onSelect={updateIndicator.onAction}
             >
-              <RefreshCw className="size-4" />
+              <RefreshCw />
               <span className="truncate">
                 重启并更新 ({updateIndicator.version})
               </span>
@@ -99,14 +99,14 @@ export function UserMenu({
               className="h-9 gap-2 px-2"
               onSelect={updateIndicator.onAction}
             >
-              <Download className="size-4 text-primary" />
+              <Download className="text-primary" />
               <span className="truncate">
                 发现新版本 ({updateIndicator.version})
               </span>
             </DropdownMenuItem>
           )}
           <DropdownMenuItem className="h-9 gap-2 px-2" onSelect={onSettings}>
-            <Settings className="size-4" />
+            <Settings />
             设置
           </DropdownMenuItem>
         </DropdownMenuGroup>
@@ -130,7 +130,7 @@ export function UserMenu({
               key={value}
               value={value}
             >
-              <Icon className="size-4" />
+              <Icon />
               {label}
             </DropdownMenuRadioItem>
           ))}

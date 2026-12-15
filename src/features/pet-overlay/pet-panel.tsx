@@ -8,6 +8,14 @@ import {
   X,
 } from "lucide-react"
 import { useEffect, useRef, useState, type ReactNode } from "react"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
+import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { cn } from "@/lib/utils"
 import type { PetOverlayPerfSnapshot } from "@/contracts/desktop.generated"
 import type {
   AgentStatePayload,
@@ -48,12 +56,12 @@ interface PetPanelProps {
 }
 
 const ACTIVITY = {
-  idle: { label: "待机", color: "#5e8c7a" },
-  thinking: { label: "思考", color: "#4176e6" },
-  working: { label: "忙碌", color: "#e6933a" },
-  attention: { label: "提醒", color: "#e05a4f" },
-  error: { label: "告警", color: "#d94848" },
-}
+  idle: { label: "待机", dotClass: "bg-status-success" },
+  thinking: { label: "思考", dotClass: "bg-primary" },
+  working: { label: "忙碌", dotClass: "bg-status-warning" },
+  attention: { label: "提醒", dotClass: "bg-destructive" },
+  error: { label: "告警", dotClass: "bg-destructive" },
+} as const
 
 const SOURCE_OPTIONS: { id: SessionSource; label: string }[] = [
   { id: "all", label: "全部" },
@@ -120,158 +128,156 @@ export function PetPanel({
   return (
     <section className="pet-panel" aria-label="Moon 桌面浮窗面板">
       {/* 顶栏：页签 + 快捷操作 */}
-      <header
-        className="flex items-center justify-between gap-2 px-3 py-2.5"
-        style={{ borderBottom: "1px solid var(--pet-border)" }}
-      >
-        <div className="flex items-center gap-1">
+      <header className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
+        <div className="flex min-w-0 items-center gap-1.5">
           <span
-            className="mr-1 h-2 w-2 rounded-full"
-            style={{ backgroundColor: activity.color }}
+            className={cn("size-2 shrink-0 rounded-full", activity.dotClass)}
             title={activity.label}
           />
-          {TABS.map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={activeTab === id}
-              onClick={() => onTabChange(id)}
-              className="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors"
-              style={{
-                backgroundColor:
-                  activeTab === id ? "var(--pet-surface-hover)" : "transparent",
-                color:
-                  activeTab === id
-                    ? "var(--pet-foreground)"
-                    : "var(--pet-muted)",
-              }}
-            >
-              <Icon
-                className="hidden h-3 w-3 min-[432px]:block"
-                aria-hidden="true"
-              />
-              <span>{label}</span>
-            </button>
-          ))}
+          <Tabs
+            value={activeTab}
+            onValueChange={(value) => onTabChange(value as OverlayTab)}
+            className="min-w-0"
+          >
+            <TabsList className="h-7 bg-muted/60">
+              {TABS.map(({ id, label, Icon }) => (
+                <TabsTrigger
+                  key={id}
+                  value={id}
+                  className="h-6 gap-1 px-2 text-xs"
+                >
+                  <Icon
+                    className="hidden size-3 min-[432px]:block"
+                    aria-hidden="true"
+                  />
+                  <span>{label}</span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
         </div>
 
-        <div className="flex items-center gap-1">
-          <button
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             onClick={onShowMain}
             title="打开 Moon 主窗口"
             aria-label="打开 Moon 主窗口"
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md transition-colors hover:opacity-80"
-            style={{ color: "var(--pet-muted)" }}
+            className="text-muted-foreground"
           >
-            <AppWindow className="h-3.5 w-3.5" />
-          </button>
-          <button
+            <AppWindow className="size-3.5" />
+          </Button>
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             onClick={onCollapse}
             title="收起面板"
             aria-label="收起面板"
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md transition-colors hover:opacity-80"
-            style={{ color: "var(--pet-muted)" }}
+            className="text-muted-foreground"
           >
-            <X className="h-3.5 w-3.5" />
-          </button>
+            <X className="size-3.5" />
+          </Button>
         </div>
       </header>
 
       {approvalText && (
-        <button
-          type="button"
-          className="pet-approval-action"
-          onClick={onApprovals}
-        >
-          {approvalText}
-        </button>
+        <div className="px-3 pt-2">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="w-full justify-start text-xs"
+            onClick={onApprovals}
+          >
+            {approvalText}
+          </Button>
+        </div>
       )}
       {activeTab === "sessions" ? (
         <div className="flex min-h-0 flex-1 flex-col">
           {/* 筛选栏 */}
           <div className="flex items-center justify-between gap-1.5 px-3 py-2.5">
-            <div className="flex items-center gap-1">
-              {SOURCE_OPTIONS.map((opt) => {
-                const active = sourceFilter === opt.id
-                return (
-                  <button
+            <Tabs
+              value={sourceFilter}
+              onValueChange={(value) => onSourceChange(value as SessionSource)}
+            >
+              <TabsList className="h-7">
+                {SOURCE_OPTIONS.map((opt) => (
+                  <TabsTrigger
                     key={opt.id}
-                    type="button"
-                    onClick={() => onSourceChange(opt.id)}
-                    className="h-7 cursor-pointer rounded-lg px-2.5 text-[11px] font-medium transition-colors"
-                    style={{
-                      backgroundColor: active
-                        ? "var(--pet-primary)"
-                        : "var(--pet-surface-subtle)",
-                      color: active ? "#ffffff" : "var(--pet-muted)",
-                    }}
+                    value={opt.id}
+                    className="h-6 px-2.5 text-xs"
                   >
                     {opt.label}
-                  </button>
-                )
-              })}
-            </div>
-            <button
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+            <Button
               type="button"
+              variant="outline"
+              size="icon-sm"
               onClick={onRefreshSessions}
               title="刷新最近会话"
               aria-label="刷新最近会话"
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors hover:opacity-80"
-              style={{
-                backgroundColor: "var(--pet-surface-subtle)",
-                color: "var(--pet-muted)",
-              }}
             >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </button>
+              <RefreshCw className="size-3.5" />
+            </Button>
           </div>
 
           {/* 会话列表 */}
-          <div className="pet-panel-scroll flex-1 space-y-1.5 px-2.5 pb-2.5">
+          <div className="pet-panel-scroll flex flex-1 flex-col gap-1.5 px-3 pb-2.5">
             {!sessions ? (
               <div
-                className="flex h-36 items-center justify-center text-xs"
-                style={{ color: "var(--pet-muted)" }}
+                className="flex flex-col gap-1.5 py-1"
+                role="status"
+                aria-label="正在同步最近会话"
               >
-                正在同步最近会话…
+                <Skeleton className="h-14 w-full rounded-lg" />
+                <Skeleton className="h-14 w-full rounded-lg" />
+                <Skeleton className="h-14 w-full rounded-lg" />
               </div>
             ) : !sessions.available ? (
-              <div className="flex h-36 flex-col items-center justify-center gap-2 px-4 text-center">
-                <p className="text-xs" style={{ color: "var(--pet-muted)" }}>
-                  {sessions.reason || "工作台服务未就绪"}
-                </p>
-                <button
-                  type="button"
-                  onClick={onRefreshSessions}
-                  className="pet-copy-action"
-                >
-                  重试
-                </button>
-              </div>
+              <Alert variant="destructive" className="my-2">
+                <AlertDescription className="flex items-center justify-between gap-2 text-xs">
+                  <span>{sessions.reason || "工作台服务未就绪"}</span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={onRefreshSessions}
+                  >
+                    重试
+                  </Button>
+                </AlertDescription>
+              </Alert>
             ) : !sessions.items || sessions.items.length === 0 ? (
-              <div
-                className="flex h-36 items-center justify-center text-xs"
-                style={{ color: "var(--pet-muted)" }}
-              >
-                暂无最近会话
-              </div>
+              <Empty className="min-h-36 py-6">
+                <EmptyHeader>
+                  <EmptyDescription className="text-xs">
+                    暂无最近会话
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
             ) : (
               sessions.items.map((item) => {
                 const isCopied = copiedId === item.sessionId
                 return (
                   <div key={item.sessionId} className="pet-session-row">
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
                       onClick={() => onOpenSession(item.sessionId)}
-                      className="min-w-0 flex-1 cursor-pointer text-left"
+                      className="h-auto min-w-0 flex-1 flex-col items-start justify-start gap-0.5 px-1 py-0.5 text-left whitespace-normal hover:bg-transparent"
                       title={`在工作台打开：${item.title}`}
                     >
-                      <span className="line-clamp-2 text-xs font-medium break-all">
+                      <span className="line-clamp-2 text-xs font-medium break-all text-foreground">
                         {item.title || "未命名会话"}
                       </span>
-                      <span className="mt-1 block truncate text-[11px] text-[var(--pet-muted)]">
+                      <span className="block w-full truncate text-[11px] font-normal text-muted-foreground">
                         {[
                           formatSourceBadge(item.source),
                           item.project || item.shortId,
@@ -280,11 +286,12 @@ export function PetPanel({
                           .filter(Boolean)
                           .join(" · ")}
                       </span>
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
+                      variant="outline"
+                      size="xs"
                       onClick={() => handleCopy(item)}
-                      className="pet-copy-action"
                       aria-live="polite"
                     >
                       {failedId === item.sessionId
@@ -294,7 +301,7 @@ export function PetPanel({
                           : copyMode === "prompt"
                             ? "复制交接词"
                             : "复制 ID"}
-                    </button>
+                    </Button>
                   </div>
                 )
               })
@@ -302,131 +309,84 @@ export function PetPanel({
           </div>
 
           {/* 底部复制模式切换 */}
-          <footer
-            className="flex items-center justify-between px-3 py-1.5 text-[11px]"
-            style={{
-              borderTop: "1px solid var(--pet-border)",
-              color: "var(--pet-muted)",
-            }}
-          >
+          <footer className="flex items-center justify-between border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground">
             <span>复制内容</span>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => onCopyModeChange("id")}
-                className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] font-medium"
-                style={{
-                  backgroundColor:
-                    copyMode === "id"
-                      ? "var(--pet-surface-hover)"
-                      : "transparent",
-                  color:
-                    copyMode === "id"
-                      ? "var(--pet-foreground)"
-                      : "var(--pet-muted)",
-                }}
-              >
-                会话 ID
-              </button>
-              <button
-                type="button"
-                onClick={() => onCopyModeChange("prompt")}
-                className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] font-medium"
-                style={{
-                  backgroundColor:
-                    copyMode === "prompt"
-                      ? "var(--pet-surface-hover)"
-                      : "transparent",
-                  color:
-                    copyMode === "prompt"
-                      ? "var(--pet-foreground)"
-                      : "var(--pet-muted)",
-                }}
-              >
-                交接提示词
-              </button>
-            </div>
+            <Tabs
+              value={copyMode}
+              onValueChange={(value) => onCopyModeChange(value as CopyMode)}
+            >
+              <TabsList className="h-6">
+                <TabsTrigger value="id" className="h-5 px-2 text-[11px]">
+                  会话 ID
+                </TabsTrigger>
+                <TabsTrigger value="prompt" className="h-5 px-2 text-[11px]">
+                  交接提示词
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
           </footer>
         </div>
       ) : activeTab === "perf" ? (
         <div className="flex min-h-0 flex-1 flex-col">
           {/* 顶部 3 枚紧凑指标胶囊 */}
           <div className="grid grid-cols-3 gap-1.5 px-3 py-2.5">
-            <div
-              className="rounded-xl px-2.5 py-2"
-              style={{ backgroundColor: "var(--pet-surface-subtle)" }}
-            >
-              <div
-                className="text-[10px]"
-                style={{ color: "var(--pet-muted)" }}
-              >
-                CPU
-              </div>
-              <div className="mt-0.5 text-sm font-semibold tabular-nums">
-                {perf ? `${(perf.totalCpuTenths / 10).toFixed(1)}%` : "--"}
-              </div>
-            </div>
-            <div
-              className="rounded-xl px-2.5 py-2"
-              style={{ backgroundColor: "var(--pet-surface-subtle)" }}
-            >
-              <div
-                className="text-[10px]"
-                style={{ color: "var(--pet-muted)" }}
-              >
-                内存
-              </div>
-              <div className="mt-0.5 text-sm font-semibold tabular-nums">
-                {perf ? formatBytes(perf.totalMemoryBytes) : "--"}
-              </div>
-            </div>
-            <div
-              className="rounded-xl px-2.5 py-2"
-              style={{ backgroundColor: "var(--pet-surface-subtle)" }}
-            >
-              <div
-                className="text-[10px]"
-                style={{ color: "var(--pet-muted)" }}
-              >
-                主窗 FPS
-              </div>
-              <div className="mt-0.5 text-sm font-semibold tabular-nums">
-                {frontendPerf && frontendPerf.fps >= 0
-                  ? `${frontendPerf.fps}`
-                  : "--"}
-              </div>
-            </div>
+            <Card size="sm" className="gap-0.5 rounded-lg py-2">
+              <CardContent className="px-2.5">
+                <div className="text-[10px] text-muted-foreground">CPU</div>
+                <div className="mt-0.5 text-sm font-semibold tabular-nums">
+                  {perf ? `${(perf.totalCpuTenths / 10).toFixed(1)}%` : "--"}
+                </div>
+              </CardContent>
+            </Card>
+            <Card size="sm" className="gap-0.5 rounded-lg py-2">
+              <CardContent className="px-2.5">
+                <div className="text-[10px] text-muted-foreground">内存</div>
+                <div className="mt-0.5 text-sm font-semibold tabular-nums">
+                  {perf ? formatBytes(perf.totalMemoryBytes) : "--"}
+                </div>
+              </CardContent>
+            </Card>
+            <Card size="sm" className="gap-0.5 rounded-lg py-2">
+              <CardContent className="px-2.5">
+                <div className="text-[10px] text-muted-foreground">
+                  主窗 FPS
+                </div>
+                <div className="mt-0.5 text-sm font-semibold tabular-nums">
+                  {frontendPerf && frontendPerf.fps >= 0
+                    ? `${frontendPerf.fps}`
+                    : "--"}
+                </div>
+              </CardContent>
+            </Card>
           </div>
 
           {/* 进程列表 */}
-          <div className="pet-panel-scroll flex-1 space-y-1 px-2.5 pb-2">
+          <div className="pet-panel-scroll flex flex-1 flex-col gap-1 px-3 pb-2">
             {!perf ? (
               <div
-                className="flex h-32 items-center justify-center text-xs"
-                style={{ color: "var(--pet-muted)" }}
+                className="flex h-32 items-center justify-center gap-2 text-xs text-muted-foreground"
+                role="status"
               >
-                正在采集进程状态…
+                <Spinner className="size-3.5" />
+                <span>正在采集进程状态…</span>
               </div>
             ) : perf.processes.length === 0 ? (
-              <div
-                className="flex h-32 items-center justify-center text-xs"
-                style={{ color: "var(--pet-muted)" }}
-              >
-                暂无进程样本
-              </div>
+              <Empty className="min-h-32 py-6">
+                <EmptyHeader>
+                  <EmptyDescription className="text-xs">
+                    暂无进程样本
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
             ) : (
               perf.processes.map((proc) => (
                 <div
                   key={proc.pid}
-                  className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs"
-                  style={{ backgroundColor: "var(--pet-surface-subtle)" }}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/50 px-2.5 py-1.5 text-xs"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-medium">{proc.name}</div>
-                    <div
-                      className="text-[10px] tabular-nums"
-                      style={{ color: "var(--pet-muted)" }}
-                    >
+                    <div className="text-[10px] text-muted-foreground tabular-nums">
                       PID {proc.pid}
                     </div>
                   </div>
@@ -434,10 +394,7 @@ export function PetPanel({
                     <div className="font-medium">
                       {formatBytes(proc.memoryBytes)}
                     </div>
-                    <div
-                      className="text-[10px]"
-                      style={{ color: "var(--pet-muted)" }}
-                    >
+                    <div className="text-[10px] text-muted-foreground">
                       {(proc.cpuTenths / 10).toFixed(1)}%
                     </div>
                   </div>
@@ -446,28 +403,22 @@ export function PetPanel({
             )}
           </div>
 
-          <footer
-            className="flex items-center justify-between px-3 py-1.5 text-[11px]"
-            style={{
-              borderTop: "1px solid var(--pet-border)",
-              color: "var(--pet-muted)",
-            }}
-          >
+          <footer className="flex items-center justify-between border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground">
             <span>
               {perf ? `${perf.processCount} 个进程` : "Moon 实例"}
               {frontendPerf && frontendPerf.heap > 0
                 ? ` · JS ${formatBytes(frontendPerf.heap)}`
                 : ""}
             </span>
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="xs"
               onClick={onRefreshPerf}
-              className="flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 hover:opacity-80"
-              style={{ color: "var(--pet-foreground)" }}
             >
-              <RefreshCw className="h-3 w-3" />
+              <RefreshCw data-icon="inline-start" />
               <span>采样</span>
-            </button>
+            </Button>
           </footer>
         </div>
       ) : (

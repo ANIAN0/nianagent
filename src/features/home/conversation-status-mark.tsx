@@ -1,4 +1,5 @@
-import { Circle, LoaderCircle } from "lucide-react"
+import { Circle } from "lucide-react"
+import { Spinner } from "@/components/ui/spinner"
 import type { ConversationStatus } from "@/lib/composer/types"
 
 export const conversationStatusLabels: Record<ConversationStatus, string> = {
@@ -38,7 +39,7 @@ export function ConversationStatusMark({
       aria-label={conversationStatusLabel(status, unread)}
     >
       {spinning ? (
-        <LoaderCircle className="motion-safe:animate-spin" aria-hidden />
+        <Spinner className="motion-reduce:animate-none" aria-hidden />
       ) : (
         <Circle aria-hidden />
       )}

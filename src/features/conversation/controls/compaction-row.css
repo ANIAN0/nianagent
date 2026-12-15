@@ -33,7 +33,7 @@
 }
 
 .conversation-compaction-trigger:focus-visible {
-  outline: 1.5px solid var(--ring);
+  outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
 

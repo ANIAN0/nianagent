@@ -1,7 +1,12 @@
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { useEffect, useRef, useState } from "react"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
+import { Spinner } from "@/components/ui/spinner"
 
 type Clip = { id: string; text: string }
 type Snippet = Clip & {
@@ -291,115 +296,103 @@ export function ClipboardTab() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between gap-2 px-3 py-2.5">
-        <span
-          className="text-[11px] font-medium"
-          style={{ color: "var(--pet-muted)" }}
-        >
+        <span className="text-[11px] font-medium text-muted-foreground">
           {local ? "本地剪贴板" : "系统剪贴板"}
         </span>
 
         {confirmClear ? (
           <div className="flex items-center gap-1">
-            <button
+            <Button
               type="button"
+              variant="destructive"
+              size="xs"
               disabled={busy}
               onClick={() => void clearCurrent()}
-              className="h-7 cursor-pointer rounded-lg px-2 text-[11px] font-medium text-white"
-              style={{ backgroundColor: "var(--pet-destructive)" }}
             >
               确认清空
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="outline"
+              size="xs"
               onClick={() => setConfirmClear(false)}
-              className="h-7 cursor-pointer rounded-lg px-2 text-[11px] font-medium"
-              style={{
-                backgroundColor: "var(--pet-surface-subtle)",
-                color: "var(--pet-muted)",
-              }}
             >
               取消
-            </button>
+            </Button>
           </div>
         ) : (
-          <button
+          <Button
             type="button"
+            variant="outline"
+            size="xs"
             disabled={busy || !canClear}
             onClick={() => setConfirmClear(true)}
-            className="h-7 cursor-pointer rounded-lg px-2.5 text-[11px] font-medium transition-opacity disabled:cursor-default disabled:opacity-40"
-            style={{
-              backgroundColor: "var(--pet-surface-subtle)",
-              color: "var(--pet-muted)",
-            }}
           >
             清空
-          </button>
+          </Button>
         )}
       </div>
 
       {actionError && (
-        <p
-          role="status"
-          className="mx-3 mb-2 rounded-lg px-2.5 py-1.5 text-[11px]"
-          style={{
-            color: "var(--pet-destructive)",
-            backgroundColor: "var(--pet-surface-subtle)",
-          }}
-        >
-          {actionError}
-        </p>
+        <div className="px-3 pb-2">
+          <Alert variant="destructive" className="py-1.5">
+            <AlertDescription className="text-xs">
+              {actionError}
+            </AlertDescription>
+          </Alert>
+        </div>
       )}
 
-      <div className="pet-panel-scroll flex-1 space-y-1.5 px-2.5 pb-2.5">
+      <div className="pet-panel-scroll flex flex-1 flex-col gap-1.5 px-3 pb-2.5">
         {snapshot?.fallback && (
-          <div
-            className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px]"
-            style={{
-              backgroundColor: "var(--pet-surface-subtle)",
-              color: "var(--pet-muted)",
-            }}
-          >
-            <span>
-              {snapshot.status.historyEnabled === false
-                ? "系统剪贴板历史未开启，已切回本地记录"
-                : "系统剪贴板暂不可用，已切回本地记录"}
-            </span>
-            <button
-              type="button"
-              onClick={() => setReload((v) => v + 1)}
-              className="pet-copy-action"
-            >
-              重试
-            </button>
-          </div>
+          <Alert variant="warning" className="py-1.5">
+            <AlertDescription className="flex items-center justify-between gap-2 text-xs">
+              <span>
+                {snapshot.status.historyEnabled === false
+                  ? "系统剪贴板历史未开启，已切回本地记录"
+                  : "系统剪贴板暂不可用，已切回本地记录"}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => setReload((v) => v + 1)}
+              >
+                重试
+              </Button>
+            </AlertDescription>
+          </Alert>
         )}
         {clipboard.error ? (
-          <div className="flex h-36 flex-col items-center justify-center gap-2 px-4 text-center">
-            <p className="text-xs" style={{ color: "var(--pet-muted)" }}>
-              {clipboard.error}
-            </p>
-            <button
-              type="button"
-              onClick={() => setReload((v) => v + 1)}
-              className="pet-copy-action"
-            >
-              重试
-            </button>
-          </div>
+          <Alert variant="destructive" className="my-2">
+            <AlertDescription className="flex items-center justify-between gap-2 text-xs">
+              <span>{clipboard.error}</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => setReload((v) => v + 1)}
+              >
+                重试
+              </Button>
+            </AlertDescription>
+          </Alert>
         ) : !snapshot ? (
           <div
-            className="flex h-36 items-center justify-center text-xs"
-            style={{ color: "var(--pet-muted)" }}
+            className="flex h-36 items-center justify-center gap-2 text-xs text-muted-foreground"
+            role="status"
           >
-            正在读取剪贴板…
+            <Spinner className="size-3.5" />
+            <span>正在读取剪贴板…</span>
           </div>
         ) : entries.length === 0 ? (
-          <div
-            className="flex h-36 items-center justify-center text-xs"
-            style={{ color: "var(--pet-muted)" }}
-          >
-            暂无剪贴板记录
-          </div>
+          <Empty className="min-h-36 py-6">
+            <EmptyHeader>
+              <EmptyDescription className="text-xs">
+                暂无剪贴板记录
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
         ) : (
           entries.map(({ id, text }) => {
             const fb =
@@ -409,8 +402,7 @@ export function ClipboardTab() {
             return (
               <div
                 key={id}
-                className="rounded-xl p-2.5 transition-colors"
-                style={{ backgroundColor: "var(--pet-surface-subtle)" }}
+                className="rounded-xl border border-border/60 bg-muted/50 p-2.5 transition-colors"
               >
                 <p
                   className="line-clamp-4 text-xs leading-relaxed break-words whitespace-pre-wrap"
@@ -419,18 +411,20 @@ export function ClipboardTab() {
                   {text}
                 </p>
                 <div className="mt-2 flex items-center justify-end gap-1.5">
-                  <button
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="xs"
                     disabled={busy}
-                    className="pet-copy-action"
                     onClick={() => saveAsSnippet(id, text)}
                   >
                     {fb === "已存为常用" ? "已存" : "存为常用"}
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="xs"
                     disabled={busy}
-                    className="pet-copy-action"
                     onClick={() =>
                       void runAction(id, "已复制", () =>
                         copyEfficiencyText(text)
@@ -438,7 +432,7 @@ export function ClipboardTab() {
                     }
                   >
                     {fb === "已复制" ? "已复制" : "复制"}
-                  </button>
+                  </Button>
                 </div>
               </div>
             )
@@ -480,46 +474,44 @@ export function SnippetsTab() {
       </div>
 
       {errorText && (
-        <p
-          role="status"
-          className="mx-3 mb-2 rounded-lg px-2.5 py-1.5 text-[11px]"
-          style={{
-            color: "var(--pet-destructive)",
-            backgroundColor: "var(--pet-surface-subtle)",
-          }}
-        >
-          {errorText}
-        </p>
+        <div className="px-3 pb-2">
+          <Alert variant="destructive" className="py-1.5">
+            <AlertDescription className="text-xs">{errorText}</AlertDescription>
+          </Alert>
+        </div>
       )}
 
-      <div className="pet-panel-scroll flex-1 space-y-1.5 px-2.5 pb-2.5">
+      <div className="pet-panel-scroll flex flex-1 flex-col gap-1.5 px-3 pb-2.5">
         {error ? (
-          <div className="flex h-36 flex-col items-center justify-center gap-2 px-4 text-center">
-            <p className="text-xs" style={{ color: "var(--pet-muted)" }}>
-              {error}
-            </p>
-            <button
-              type="button"
-              onClick={() => setReload((v) => v + 1)}
-              className="pet-copy-action"
-            >
-              重试
-            </button>
-          </div>
+          <Alert variant="destructive" className="my-2">
+            <AlertDescription className="flex items-center justify-between gap-2 text-xs">
+              <span>{error}</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => setReload((v) => v + 1)}
+              >
+                重试
+              </Button>
+            </AlertDescription>
+          </Alert>
         ) : !data ? (
           <div
-            className="flex h-36 items-center justify-center text-xs"
-            style={{ color: "var(--pet-muted)" }}
+            className="flex h-36 items-center justify-center gap-2 text-xs text-muted-foreground"
+            role="status"
           >
-            正在读取常用文本…
+            <Spinner className="size-3.5" />
+            <span>正在读取常用文本…</span>
           </div>
         ) : items.length === 0 ? (
-          <div
-            className="flex h-36 items-center justify-center text-xs"
-            style={{ color: "var(--pet-muted)" }}
-          >
-            {data.items.length ? "没有匹配的常用文本" : "暂无常用文本"}
-          </div>
+          <Empty className="min-h-36 py-6">
+            <EmptyHeader>
+              <EmptyDescription className="text-xs">
+                {data.items.length ? "没有匹配的常用文本" : "暂无常用文本"}
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
         ) : (
           items.map((item) => {
             const copied = rowFeedback.feedback?.id === item.id
@@ -530,22 +522,20 @@ export function SnippetsTab() {
                   title={item.text}
                 >
                   {item.pinned && (
-                    <span
-                      className="mr-1.5 inline-block rounded px-1 py-0.5 text-[10px] font-medium"
-                      style={{
-                        backgroundColor: "var(--pet-surface-strong)",
-                        color: "var(--pet-muted)",
-                      }}
+                    <Badge
+                      variant="secondary"
+                      className="mr-1.5 px-1.5 py-0 text-[10px]"
                     >
                       置顶
-                    </span>
+                    </Badge>
                   )}
                   {item.text}
                 </p>
-                <button
+                <Button
                   type="button"
+                  variant="outline"
+                  size="xs"
                   disabled={busy}
-                  className="pet-copy-action"
                   onClick={() => {
                     setBusy(true)
                     setErrorText("")
@@ -558,7 +548,7 @@ export function SnippetsTab() {
                   }}
                 >
                   {copied ? "已复制" : "复制"}
-                </button>
+                </Button>
               </div>
             )
           })

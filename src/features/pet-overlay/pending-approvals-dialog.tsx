@@ -1,6 +1,8 @@
 import { useEffect, useEffectEvent, useState } from "react"
 import { isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -8,6 +10,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
+import { Spinner } from "@/components/ui/spinner"
 import { rpcCall } from "@/lib/rpc/client"
 import type { ConversationSummary } from "@/contracts/rpc.generated"
 
@@ -75,11 +79,35 @@ export function PendingApprovalsDialog({
           <DialogTitle>待审批会话</DialogTitle>
         </DialogHeader>
         {status === "loading" ? (
-          <p role="status">正在读取待审批会话…</p>
+          <div
+            className="flex items-center justify-center gap-2 py-4 text-xs text-muted-foreground"
+            role="status"
+          >
+            <Spinner className="size-3.5" />
+            <span>正在读取待审批会话…</span>
+          </div>
         ) : status === "error" ? (
-          <Button onClick={reload}>读取失败，重试</Button>
+          <Alert variant="destructive">
+            <AlertDescription className="flex items-center justify-between gap-2 text-xs">
+              <span>读取失败，请重试</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={reload}
+              >
+                重试
+              </Button>
+            </AlertDescription>
+          </Alert>
         ) : items.length === 0 ? (
-          <p>当前没有待审批事项。</p>
+          <Empty className="min-h-24 py-4">
+            <EmptyHeader>
+              <EmptyDescription className="text-xs">
+                当前没有待审批事项。
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
         ) : (
           <div className="grid max-h-72 gap-1 overflow-auto">
             {items.map((item) => (
@@ -93,7 +121,9 @@ export function PendingApprovalsDialog({
                 }}
               >
                 <span className="truncate">{item.title || "未命名会话"}</span>
-                <span>{item.pending?.approvals} 项</span>
+                <Badge variant="secondary" className="tabular-nums">
+                  {item.pending?.approvals} 项
+                </Badge>
               </Button>
             ))}
           </div>
