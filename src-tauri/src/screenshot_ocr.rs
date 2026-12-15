@@ -473,10 +473,166 @@ impl Drop for RoGuard {
     }
 }
 
+pub struct ScreenshotCapture {
+    pub ocr_text: Option<String>,
+    pub png_base64: String,
+}
+
+fn preprocess_bgra_for_ocr(bgra: &[u8], width: u32, height: u32) -> (Vec<u8>, u32, u32) {
+    const PAD: u32 = 16;
+    const MAX_DIM: u32 = 4096;
+
+    let mut scale = if width < 320 && height < 120 {
+        3
+    } else if width < 1000 || height < 280 {
+        2
+    } else {
+        1
+    };
+    while scale > 1
+        && (width.saturating_mul(scale) + PAD * 2 > MAX_DIM
+            || height.saturating_mul(scale) + PAD * 2 > MAX_DIM)
+    {
+        scale -= 1;
+    }
+
+    let sw = width * scale;
+    let sh = height * scale;
+    let pw = sw + PAD * 2;
+    let ph = sh + PAD * 2;
+
+    // Sample corner pixels to match border padding color to the screenshot background.
+    let corners = [
+        (0u32, 0u32),
+        (width - 1, 0),
+        (0, height - 1),
+        (width - 1, height - 1),
+    ];
+    let (mut sb, mut sg, mut sr) = (0u32, 0u32, 0u32);
+    for (cx, cy) in corners {
+        let idx = ((cy * width + cx) * 4) as usize;
+        sb += bgra[idx] as u32;
+        sg += bgra[idx + 1] as u32;
+        sr += bgra[idx + 2] as u32;
+    }
+    let fill = [(sb / 4) as u8, (sg / 4) as u8, (sr / 4) as u8, 255u8];
+
+    let mut out = vec![0u8; (pw as usize) * (ph as usize) * 4];
+    for chunk in out.chunks_exact_mut(4) {
+        chunk.copy_from_slice(&fill);
+    }
+
+    for y in 0..sh {
+        let fy = if scale == 1 {
+            y as f32
+        } else {
+            (y as f32) * (height as f32 - 1.0).max(0.0) / ((sh - 1).max(1) as f32)
+        };
+        let y0 = (fy.floor() as u32).min(height - 1);
+        let y1 = (y0 + 1).min(height - 1);
+        let wy = fy - (y0 as f32);
+
+        for x in 0..sw {
+            let fx = if scale == 1 {
+                x as f32
+            } else {
+                (x as f32) * (width as f32 - 1.0).max(0.0) / ((sw - 1).max(1) as f32)
+            };
+            let x0 = (fx.floor() as u32).min(width - 1);
+            let x1 = (x0 + 1).min(width - 1);
+            let wx = fx - (x0 as f32);
+
+            let i00 = ((y0 * width + x0) * 4) as usize;
+            let i10 = ((y0 * width + x1) * 4) as usize;
+            let i01 = ((y1 * width + x0) * 4) as usize;
+            let i11 = ((y1 * width + x1) * 4) as usize;
+
+            let dst = (((y + PAD) * pw + (x + PAD)) * 4) as usize;
+            for c in 0..3 {
+                let v00 = bgra[i00 + c] as f32;
+                let v10 = bgra[i10 + c] as f32;
+                let v01 = bgra[i01 + c] as f32;
+                let v11 = bgra[i11 + c] as f32;
+                let top = v00 + (v10 - v00) * wx;
+                let bot = v01 + (v11 - v01) * wx;
+                out[dst + c] = (top + (bot - top) * wy).round().clamp(0.0, 255.0) as u8;
+            }
+            out[dst + 3] = 255;
+        }
+    }
+
+    (out, pw, ph)
+}
+
+fn recognize_with_engine(bitmap: &SoftwareBitmap, engine: &OcrEngine) -> Result<String, String> {
+    let result = engine
+        .RecognizeAsync(bitmap)
+        .map_err(|e| format!("启动 OCR 识别失败：{e}"))?
+        .join()
+        .map_err(|e| format!("OCR 识别失败：{e}"))?;
+
+    let lines = result
+        .Lines()
+        .map_err(|e| format!("读取 OCR 结果失败：{e}"))?;
+    let mut out = Vec::new();
+    let count = lines.Size().unwrap_or(0);
+    for i in 0..count {
+        if let Ok(line) = lines.GetAt(i)
+            && let Ok(text) = line.Text()
+        {
+            let s = text.to_string();
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                out.push(trimmed.to_string());
+            }
+        }
+    }
+    Ok(crate::translation_text::clean_extracted_text(
+        &out.join("\n"),
+    ))
+}
+
+fn count_cjk_and_latin(text: &str) -> (usize, usize) {
+    let mut cjk = 0usize;
+    let mut latin = 0usize;
+    for c in text.chars() {
+        if matches!(
+            c,
+            '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{323af}'
+        ) {
+            cjk += 1;
+        } else if c.is_ascii_alphabetic() {
+            latin += 1;
+        }
+    }
+    (cjk, latin)
+}
+
+fn encode_bgra_to_png_base64(mut bgra: Vec<u8>, width: u32, height: u32) -> Result<String, String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    for pixel in bgra.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+        pixel[3] = 255;
+    }
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
+    encoder
+        .write_header()
+        .and_then(|mut writer| writer.write_image_data(&bgra))
+        .map_err(|err| format!("截图编码失败：{err}"))?;
+    Ok(STANDARD.encode(bytes))
+}
+
 pub fn recognize_bgra(bgra: &[u8], width: u32, height: u32) -> Result<String, String> {
     if width == 0 || height == 0 || bgra.len() != (width as usize) * (height as usize) * 4 {
         return Err("截图区域尺寸无效。".into());
     }
+    let (prep_bgra, prep_w, prep_h) = preprocess_bgra_for_ocr(bgra, width, height);
+
     std::thread::scope(|s| {
         let handle = s.spawn(|| -> Result<String, String> {
             unsafe { RoInitialize(RO_INIT_MULTITHREADED) }
@@ -485,7 +641,7 @@ pub fn recognize_bgra(bgra: &[u8], width: u32, height: u32) -> Result<String, St
 
             let writer = DataWriter::new().map_err(|e| format!("初始化 OCR 数据流失败：{e}"))?;
             writer
-                .WriteBytes(bgra)
+                .WriteBytes(&prep_bgra)
                 .map_err(|e| format!("写入图像数据失败：{e}"))?;
             let buffer = writer
                 .DetachBuffer()
@@ -494,13 +650,13 @@ pub fn recognize_bgra(bgra: &[u8], width: u32, height: u32) -> Result<String, St
             let bitmap = SoftwareBitmap::CreateCopyWithAlphaFromBuffer(
                 &buffer,
                 BitmapPixelFormat::Bgra8,
-                width as i32,
-                height as i32,
+                prep_w as i32,
+                prep_h as i32,
                 BitmapAlphaMode::Ignore,
             )
             .map_err(|e| format!("构造 OCR 位图失败：{e}"))?;
 
-            let engine = OcrEngine::TryCreateFromUserProfileLanguages()
+            let primary_engine = OcrEngine::TryCreateFromUserProfileLanguages()
                 .or_else(|_| {
                     Language::CreateLanguage(&HSTRING::from("zh-Hans-CN"))
                         .and_then(|lang| OcrEngine::TryCreateFromLanguage(&lang))
@@ -514,33 +670,28 @@ pub fn recognize_bgra(bgra: &[u8], width: u32, height: u32) -> Result<String, St
                         .to_string()
                 })?;
 
-            let result = engine
-                .RecognizeAsync(&bitmap)
-                .map_err(|e| format!("启动 OCR 识别失败：{e}"))?
-                .join()
-                .map_err(|e| format!("OCR 识别失败：{e}"))?;
+            let mut best = recognize_with_engine(&bitmap, &primary_engine)?;
+            let (cjk, latin) = count_cjk_and_latin(&best);
+            let suspect_mixed_english =
+                best.is_empty() || (latin >= 4 && cjk > 0 && cjk * 3 < latin);
 
-            let lines = result
-                .Lines()
-                .map_err(|e| format!("读取 OCR 结果失败：{e}"))?;
-            let mut out = Vec::new();
-            let count = lines.Size().unwrap_or(0);
-            for i in 0..count {
-                if let Ok(line) = lines.GetAt(i)
-                    && let Ok(text) = line.Text()
-                {
-                    let s = text.to_string();
-                    let trimmed = s.trim();
-                    if !trimmed.is_empty() {
-                        out.push(trimmed.to_string());
-                    }
+            if suspect_mixed_english
+                && let Ok(en_lang) = Language::CreateLanguage(&HSTRING::from("en-US"))
+                && OcrEngine::IsLanguageSupported(&en_lang).unwrap_or(false)
+                && let Ok(en_engine) = OcrEngine::TryCreateFromLanguage(&en_lang)
+                && let Ok(en_text) = recognize_with_engine(&bitmap, &en_engine)
+                && !en_text.is_empty()
+            {
+                let (en_cjk, en_latin) = count_cjk_and_latin(&en_text);
+                if best.is_empty() || (en_cjk == 0 && en_latin >= latin) {
+                    best = en_text;
                 }
             }
-            let joined = crate::translation_text::clean_extracted_text(&out.join("\n"));
-            if joined.is_empty() {
+
+            if best.is_empty() {
                 return Err("未在截图区域识别到文字。".into());
             }
-            Ok(joined)
+            Ok(best)
         });
         handle
             .join()
@@ -548,9 +699,14 @@ pub fn recognize_bgra(bgra: &[u8], width: u32, height: u32) -> Result<String, St
     })
 }
 
-pub fn capture_and_ocr() -> Result<Option<String>, String> {
+pub fn capture_and_ocr_with_image() -> Result<Option<ScreenshotCapture>, String> {
     let Some((bgra, width, height)) = select_region_and_crop()? else {
         return Ok(None);
     };
-    recognize_bgra(&bgra, width, height).map(Some)
+    let ocr_text = recognize_bgra(&bgra, width, height).ok();
+    let png_base64 = encode_bgra_to_png_base64(bgra, width, height)?;
+    Ok(Some(ScreenshotCapture {
+        ocr_text,
+        png_base64,
+    }))
 }

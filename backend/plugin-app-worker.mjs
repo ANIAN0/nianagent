@@ -212,6 +212,10 @@ async function activate(options) {
                             translated && typeof translated === "object"
                               ? String(translated.langLabel ?? "")
                               : "",
+                          sourceText:
+                            translated && typeof translated === "object"
+                              ? String(translated.sourceText ?? "")
+                              : "",
                         }),
                       (error) =>
                         grants.desktop.replyTranslation?.(request.id, {

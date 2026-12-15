@@ -462,6 +462,10 @@ impl ModelBackend {
                                             .as_str()
                                             .unwrap_or_default()
                                             .to_owned(),
+                                        source_text: value["sourceText"]
+                                            .as_str()
+                                            .map(|s| s.trim().to_owned())
+                                            .filter(|s| !s.is_empty()),
                                     }),
                                 };
                                 if let Some(hotkeys) = host_app

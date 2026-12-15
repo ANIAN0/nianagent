@@ -42,6 +42,8 @@ export function sendTranslationResult(id, result = {}) {
         typeof result.translated === "string" ? result.translated : "",
       channel: typeof result.channel === "string" ? result.channel : "",
       langLabel: typeof result.langLabel === "string" ? result.langLabel : "",
+      sourceText:
+        typeof result.sourceText === "string" ? result.sourceText : "",
       error: typeof result.error === "string" ? result.error : "",
     })
   } catch {
@@ -60,7 +62,16 @@ export function acceptTranslationReply(message) {
       })
       return true
     }
-    const payload = { id: message.id, text: String(message.text ?? "") }
+    const payload = {
+      id: message.id,
+      text: String(message.text ?? ""),
+      ...(typeof message.imageBase64 === "string" && message.imageBase64
+        ? { imageBase64: message.imageBase64 }
+        : {}),
+      ...(typeof message.sourceKind === "string" && message.sourceKind
+        ? { sourceKind: message.sourceKind }
+        : {}),
+    }
     for (const listener of requestListeners) {
       try {
         listener(payload)

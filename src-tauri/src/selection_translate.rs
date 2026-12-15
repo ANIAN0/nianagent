@@ -41,6 +41,7 @@ pub struct TranslationAnswer {
     pub text: String,
     pub channel: String,
     pub lang_label: String,
+    pub source_text: Option<String>,
 }
 
 #[derive(Default)]
@@ -847,22 +848,31 @@ fn dpi_scale(hwnd: HWND, value: i32) -> i32 {
 }
 
 fn detect_lang_pair(text: &str) -> &'static str {
-    let has_kana = text
-        .chars()
-        .any(|c| matches!(c, '\u{3040}'..='\u{309f}' | '\u{30a0}'..='\u{30ff}'));
-    if has_kana {
+    let mut kana = 0usize;
+    let mut hangul = 0usize;
+    let mut cjk = 0usize;
+    let mut latin = 0usize;
+    for c in text.chars() {
+        if matches!(c, '\u{3040}'..='\u{309f}' | '\u{30a0}'..='\u{30ff}') {
+            kana += 1;
+        } else if matches!(c, '\u{ac00}'..='\u{d7af}' | '\u{1100}'..='\u{11ff}') {
+            hangul += 1;
+        } else if matches!(
+            c,
+            '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{323af}'
+        ) {
+            cjk += 1;
+        } else if c.is_ascii_alphabetic() {
+            latin += 1;
+        }
+    }
+    if kana > 0 && kana * 10 >= cjk {
         return "日语 → 简体中文";
     }
-    let has_hangul = text
-        .chars()
-        .any(|c| matches!(c, '\u{ac00}'..='\u{d7af}' | '\u{1100}'..='\u{11ff}'));
-    if has_hangul {
+    if hangul > 0 && hangul * 10 >= cjk {
         return "韩语 → 简体中文";
     }
-    let chinese = text.chars().any(
-        |c| matches!(c,'\u{3400}'..='\u{9fff}'|'\u{f900}'..='\u{faff}'|'\u{20000}'..='\u{323af}'),
-    );
-    if chinese {
+    if cjk > 0 && (latin == 0 || (cjk >= 2 && cjk * 3 >= latin) || (latin <= 3 && cjk >= 1)) {
         "中文 → English"
     } else {
         "外文 → 简体中文"
@@ -1168,6 +1178,11 @@ impl Popup {
                     if !ans.lang_label.trim().is_empty() {
                         state.lang_label = ans.lang_label;
                     }
+                    if let Some(src) = ans.source_text.as_deref()
+                        && !src.trim().is_empty()
+                    {
+                        state.source_text = src.trim().replace(['\r', '\n'], " ");
+                    }
                     state.channel_label = ans.channel;
                 }
                 self.update_body(&ans.text, BodyTone::Normal, false);
@@ -1243,12 +1258,20 @@ fn dispatch_translation(
     results: &mpsc::Sender<(u64, Result<TranslationAnswer, String>)>,
     id: u64,
     text: String,
+    image_base64: Option<String>,
+    source_kind: Option<&'static str>,
 ) {
-    let payload = serde_json::json!({
+    let mut payload = serde_json::json!({
         "operation": "$translationRequest",
         "id": id,
         "text": text,
     });
+    if let Some(img) = image_base64 {
+        payload["imageBase64"] = serde_json::Value::String(img);
+    }
+    if let Some(kind) = source_kind {
+        payload["sourceKind"] = serde_json::Value::String(kind.to_string());
+    }
     let app = app.clone();
     let results = results.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -1282,17 +1305,27 @@ fn event_loop(
                     match translation_text::selection(popup.window) {
                         Ok(text) => {
                             popup.show_loading(&text);
-                            dispatch_translation(&app, thread_id, &results, id, text);
+                            dispatch_translation(&app, thread_id, &results, id, text, None, None);
                         }
                         Err(error) => popup.show_error(&error),
                     }
                 }
                 SCREENSHOT_TRIGGER => {
                     let id = current.fetch_add(1, Ordering::AcqRel) + 1;
-                    match crate::screenshot_ocr::capture_and_ocr() {
-                        Ok(Some(text)) => {
-                            popup.show_loading(&text);
-                            dispatch_translation(&app, thread_id, &results, id, text);
+                    match crate::screenshot_ocr::capture_and_ocr_with_image() {
+                        Ok(Some(capture)) => {
+                            let preview =
+                                capture.ocr_text.as_deref().unwrap_or("正在识别截图文字…");
+                            popup.show_loading(preview);
+                            dispatch_translation(
+                                &app,
+                                thread_id,
+                                &results,
+                                id,
+                                capture.ocr_text.unwrap_or_default(),
+                                Some(capture.png_base64),
+                                Some("screenshot"),
+                            );
                         }
                         Ok(None) => {}
                         Err(error) => popup.show_error(&error),
