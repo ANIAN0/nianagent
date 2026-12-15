@@ -10,6 +10,7 @@ import { Buffer } from "node:buffer"
 
 const SERVICE_NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/
 const MAX_CHUNK_BYTES = 64 * 1024
+const MAX_REWRITE_BYTES = 8 * 1024 * 1024
 const RECONNECT_DELAYS_MS = [1000, 2000, 5000, 10000, 30000]
 const TUNNEL_COOKIE_NAME = "moon_tunnel_key"
 const HOP_BY_HOP_HEADERS = new Set([
@@ -25,6 +26,104 @@ const HOP_BY_HOP_HEADERS = new Set([
   "content-length",
   "x-tunnel-token",
 ])
+
+/**
+ * Prefixes a root-absolute URL path (starting with a single `/`) with `basePath`.
+ * @param {string} rawUrl
+ * @param {string} basePath
+ * @returns {string}
+ */
+export function rewriteRootPath(rawUrl, basePath) {
+  if (
+    !basePath ||
+    !rawUrl.startsWith("/") ||
+    rawUrl.startsWith("//") ||
+    rawUrl === basePath ||
+    rawUrl.startsWith(`${basePath}?`) ||
+    rawUrl.startsWith(`${basePath}#`) ||
+    rawUrl.startsWith(`${basePath}/`)
+  ) {
+    return rawUrl
+  }
+  return `${basePath}${rawUrl}`
+}
+
+/**
+ * Rewrites root-absolute `url(...)` and `@import` references inside CSS text.
+ * @param {string} css
+ * @param {string} basePath
+ * @returns {string}
+ */
+export function rewriteCssText(css, basePath) {
+  if (!basePath || !css) return css
+  return css
+    .replace(
+      /url\(\s*(['"]?)(\/(?!\/)[^)'"\s]+)\1\s*\)/gi,
+      (_, quote, urlPath) =>
+        `url(${quote}${rewriteRootPath(urlPath, basePath)}${quote})`
+    )
+    .replace(
+      /(@import\s+['"])(\/(?!\/)[^'"]+)(['"])/gi,
+      (_, pre, urlPath, post) =>
+        `${pre}${rewriteRootPath(urlPath, basePath)}${post}`
+    )
+}
+
+/**
+ * Builds a synchronous client-side shim that prefixes root-absolute fetch/XHR/DOM/history/navigation URLs.
+ * @param {string} basePath
+ * @returns {string}
+ */
+function buildTunnelRuntimeShim(basePath) {
+  const encodedBase = JSON.stringify(basePath)
+  const script = `(function(){var B=${encodedBase};if(!B)return;function p(u){if(typeof URL!=="undefined"&&u instanceof URL)u=u.href;if(typeof u!=="string")return u;if(u.charAt(0)==="/"&&u.charAt(1)!=="/"){return(u===B||u.indexOf(B+"?")===0||u.indexOf(B+"#")===0||u.indexOf(B+"/")===0)?u:B+u;}try{var l=window.location,x=new URL(u,l.href);if(l.origin!=="null"&&x.origin===l.origin&&x.pathname.charAt(0)==="/"&&x.pathname!==B&&x.pathname.indexOf(B+"/")!==0){return x.origin+B+x.pathname+x.search+x.hash;}}catch(e){}return u;}var f=window.fetch;if(typeof f==="function"){window.fetch=function(i,n){if(typeof i==="string"||(typeof URL!=="undefined"&&i instanceof URL)){i=p(i);}else if(typeof Request!=="undefined"&&i instanceof Request){var r=p(i.url);if(r!==i.url){i=new Request(r,i);}}return f.call(this,i,n);};}if(typeof XMLHttpRequest!=="undefined"){var xo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){var a=Array.prototype.slice.call(arguments);if(a.length>1)a[1]=p(u);return xo.apply(this,a);};}if(typeof history!=="undefined"){["pushState","replaceState"].forEach(function(k){var orig=history[k];if(typeof orig==="function"){history[k]=function(s,t,u){return orig.call(this,s,t,p(u));};}});}if(typeof Element!=="undefined"){var sa=Element.prototype.setAttribute;Element.prototype.setAttribute=function(k,v){if(typeof k==="string"&&typeof v==="string"&&/^(src|href|action|poster|formaction)$/i.test(k)){v=p(v);}return sa.call(this,k,v);};}[["HTMLImageElement","src"],["HTMLMediaElement","src"],["HTMLSourceElement","src"],["HTMLScriptElement","src"],["HTMLIFrameElement","src"],["HTMLTrackElement","src"],["HTMLInputElement","src"],["HTMLVideoElement","poster"],["HTMLLinkElement","href"],["HTMLAnchorElement","href"],["HTMLAreaElement","href"],["HTMLFormElement","action"],["HTMLInputElement","formAction"],["HTMLButtonElement","formAction"]].forEach(function(pair){var C=window[pair[0]],k=pair[1];if(!C||!C.prototype)return;var d=Object.getOwnPropertyDescriptor(C.prototype,k);if(d&&d.set&&d.configurable){Object.defineProperty(C.prototype,k,{configurable:true,enumerable:d.enumerable,get:d.get,set:function(v){return d.set.call(this,p(v));}});}});if(typeof EventSource!=="undefined"){var ES=window.EventSource;window.EventSource=function(u,c){return new ES(p(u),c);};window.EventSource.prototype=ES.prototype;}if(typeof window.open==="function"){var wo=window.open;window.open=function(){var a=Array.prototype.slice.call(arguments);if(a.length>0)a[0]=p(a[0]);return wo.apply(this,a);};}if(typeof navigator!=="undefined"&&typeof navigator.sendBeacon==="function"){var sb=navigator.sendBeacon;navigator.sendBeacon=function(u,d){return sb.call(this,p(u),d);};}})();`
+  return `<script data-moon-tunnel-shim="1">${script}</script>`
+}
+
+/**
+ * Rewrites root-absolute asset/link attributes in HTML and injects the runtime shim in `<head>`.
+ * @param {string} html
+ * @param {string} basePath
+ * @returns {string}
+ */
+export function rewriteHtmlText(html, basePath) {
+  if (!basePath || !html) return html
+  let out = html
+    .replace(
+      /\b(src|href|action|poster)\s*=\s*(["'])(\/(?!\/)[^"']*)\2/gi,
+      (_, attr, quote, urlPath) =>
+        `${attr}=${quote}${rewriteRootPath(urlPath, basePath)}${quote}`
+    )
+    .replace(/\bsrcset\s*=\s*(["'])([^"']+)\1/gi, (_, quote, srcset) => {
+      const rewritten = srcset
+        .split(",")
+        .map((part) => {
+          const trimmed = part.trim()
+          if (!trimmed) return part
+          const spaceIdx = trimmed.search(/\s/)
+          if (spaceIdx === -1) return rewriteRootPath(trimmed, basePath)
+          const urlPart = trimmed.slice(0, spaceIdx)
+          const rest = trimmed.slice(spaceIdx)
+          return `${rewriteRootPath(urlPart, basePath)}${rest}`
+        })
+        .join(", ")
+      return `srcset=${quote}${rewritten}${quote}`
+    })
+    .replace(
+      /(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
+      (_, open, css, close) => `${open}${rewriteCssText(css, basePath)}${close}`
+    )
+
+  const shim = buildTunnelRuntimeShim(basePath)
+  if (/<head\b[^>]*>/i.test(out)) {
+    out = out.replace(/<head\b[^>]*>/i, (tag) => `${tag}${shim}`)
+  } else if (/<html\b[^>]*>/i.test(out)) {
+    out = out.replace(/<html\b[^>]*>/i, (tag) => `${tag}<head>${shim}</head>`)
+  } else {
+    out = `${shim}${out}`
+  }
+  return out
+}
 
 /**
  * Validates that a local tunnel target URL is strictly loopback HTTP.
@@ -613,7 +712,13 @@ export function createTunnelManager(deps) {
       /** @type {Record<string, string[]>} */
       const resHeaders = {}
       response.headers.forEach((value, key) => {
-        if (key === "content-encoding") return
+        if (
+          key === "content-encoding" ||
+          (key === "content-length" &&
+            response.headers.has("content-encoding") &&
+            response.body)
+        )
+          return
         const lower = key.toLowerCase()
         if (lower === "set-cookie") return
         if (
@@ -638,36 +743,115 @@ export function createTunnelManager(deps) {
           : setCookies.map((c) => rewriteSetCookiePath(c, mountBasePath))
       }
 
-      sendFrame({
-        type: "res_start",
-        id: reqId,
-        status: response.status,
-        headers: resHeaders,
-      })
+      const contentType = response.headers.get("content-type") || ""
+      const isHtml = /\btext\/html\b/i.test(contentType)
+      const isCss = /\btext\/css\b/i.test(contentType)
+      const contentLengthHeader = Number(
+        response.headers.get("content-length") || "0"
+      )
+      const shouldRewrite =
+        !mount.builtIn &&
+        Boolean(mountBasePath) &&
+        response.status >= 200 &&
+        response.status < 300 &&
+        response.status !== 206 &&
+        !response.headers.has("content-range") &&
+        !/charset\s*=\s*["']?(?!utf-?8\b|us-ascii\b)[a-z0-9_-]+/i.test(
+          contentType
+        ) &&
+        methodUpper !== "HEAD" &&
+        Boolean(response.body) &&
+        (isHtml || isCss) &&
+        (!Number.isFinite(contentLengthHeader) ||
+          contentLengthHeader <= MAX_REWRITE_BYTES)
 
-      responseStarted = true
-      if (response.body) {
+      const sendChunks = (/** @type {Uint8Array} */ buf) => {
+        for (let offset = 0; offset < buf.length; offset += MAX_CHUNK_BYTES) {
+          const slice = buf.subarray(offset, offset + MAX_CHUNK_BYTES)
+          sendFrame({
+            type: "res_chunk",
+            id: reqId,
+            data: Buffer.from(slice).toString("base64"),
+          })
+        }
+      }
+
+      if (shouldRewrite && response.body) {
         const reader = response.body.getReader()
+        /** @type {Buffer[]} */
+        const buffered = []
+        let totalBytes = 0
+        let overflowed = false
         try {
           while (true) {
             const { done, value } = await reader.read()
             if (done) break
             if (entry.abort.signal.aborted) break
-            for (
-              let offset = 0;
-              offset < value.length;
-              offset += MAX_CHUNK_BYTES
-            ) {
-              const slice = value.subarray(offset, offset + MAX_CHUNK_BYTES)
-              sendFrame({
-                type: "res_chunk",
-                id: reqId,
-                data: Buffer.from(slice).toString("base64"),
-              })
+            if (!overflowed) {
+              totalBytes += value.length
+              if (totalBytes > MAX_REWRITE_BYTES) {
+                overflowed = true
+                sendFrame({
+                  type: "res_start",
+                  id: reqId,
+                  status: response.status,
+                  headers: resHeaders,
+                })
+                responseStarted = true
+                for (const prev of buffered) sendChunks(prev)
+                buffered.length = 0
+                sendChunks(value)
+              } else {
+                buffered.push(Buffer.from(value))
+              }
+            } else {
+              sendChunks(value)
             }
           }
         } finally {
           reader.releaseLock()
+        }
+
+        if (!entry.abort.signal.aborted && !overflowed) {
+          const rawText = Buffer.concat(buffered).toString("utf8")
+          const rewritten = isHtml
+            ? rewriteHtmlText(rawText, mountBasePath)
+            : rewriteCssText(rawText, mountBasePath)
+          const outBuf = Buffer.from(rewritten, "utf8")
+          delete resHeaders.etag
+          delete resHeaders["content-md5"]
+          delete resHeaders["content-digest"]
+          resHeaders["content-length"] = [String(outBuf.length)]
+          sendFrame({
+            type: "res_start",
+            id: reqId,
+            status: response.status,
+            headers: resHeaders,
+          })
+          responseStarted = true
+          sendChunks(outBuf)
+        }
+      } else {
+        sendFrame({
+          type: "res_start",
+          id: reqId,
+          status: response.status,
+          headers: resHeaders,
+        })
+
+        responseStarted = true
+        if (response.body) {
+          const reader = response.body.getReader()
+          try {
+            while (true) {
+              const { done, value } = await reader.read()
+              if (done) break
+              if (entry.abort.signal.aborted) break
+              sendChunks(value)
+            }
+          } finally {
+            reader.releaseLock()
+          }
         }
       }
       if (!entry.abort.signal.aborted) sendFrame({ type: "res_end", id: reqId })

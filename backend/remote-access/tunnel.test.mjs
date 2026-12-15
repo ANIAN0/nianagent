@@ -2,7 +2,13 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { createServer } from "node:http"
 import { WebSocketServer } from "ws"
-import { createTunnelManager, validateLoopbackTarget } from "./tunnel.mjs"
+import {
+  createTunnelManager,
+  rewriteCssText,
+  rewriteHtmlText,
+  rewriteRootPath,
+  validateLoopbackTarget,
+} from "./tunnel.mjs"
 
 function createMemoryStorage() {
   const store = new Map()
@@ -278,4 +284,127 @@ test("tunnel closed loop: web share-key unlock, HMAC cookie, redirect rewrite, a
     headers: {},
   })
   assert.equal(open.status, 200)
+})
+
+test("rewriteHtmlText and rewriteCssText prefix root-absolute assets and inject runtime shim", () => {
+  const base = "/moon/t/abc123/parking"
+  assert.equal(rewriteRootPath("/assets/app.js", base), `${base}/assets/app.js`)
+  assert.equal(
+    rewriteRootPath("//cdn.example.com/a.js", base),
+    "//cdn.example.com/a.js"
+  )
+  assert.equal(
+    rewriteRootPath(`${base}/assets/app.js`, base),
+    `${base}/assets/app.js`
+  )
+
+  const css = `body{background:url("/bg.png")}@import '/theme.css';`
+  assert.equal(
+    rewriteCssText(css, base),
+    `body{background:url("${base}/bg.png")}@import '${base}/theme.css';`
+  )
+
+  const html = `<!doctype html><html><head><title>App</title><script type="module" src="/assets/index.js"></script><link rel="stylesheet" href="/assets/index.css"><style>.a{background:url(/img/a.svg)}</style></head><body><img src="/logo.png" srcset="/a.png 1x, /b.png 2x"></body></html>`
+  const rewritten = rewriteHtmlText(html, base)
+  assert.match(rewritten, /<head><script data-moon-tunnel-shim="1">/)
+  assert.match(rewritten, new RegExp(`src="${base}/assets/index\\.js"`))
+  assert.match(rewritten, new RegExp(`href="${base}/assets/index\\.css"`))
+  assert.match(rewritten, new RegExp(`url\\(${base}/img/a\\.svg\\)`))
+  assert.match(
+    rewritten,
+    new RegExp(`srcset="${base}/a\\.png 1x, ${base}/b\\.png 2x"`)
+  )
+})
+
+test("tunnel rewrites proxied 2xx text/html and text/css responses", async (t) => {
+  const local = createServer((req, res) => {
+    if (req.url === "/app.css") {
+      res.writeHead(200, { "content-type": "text/css; charset=utf-8" })
+      res.end(`.hero{background:url(/img/hero.png)}`)
+      return
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" })
+    res.end(
+      `<!doctype html><html><head><script src="/assets/main.js"></script></head><body>ok</body></html>`
+    )
+  })
+  await new Promise((resolve) => local.listen(0, "127.0.0.1", resolve))
+  t.after(() => local.close())
+  const localPort = /** @type {import("node:net").AddressInfo} */ (
+    local.address()
+  ).port
+
+  const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" })
+  await new Promise((resolve) => wss.once("listening", resolve))
+  t.after(() => wss.close())
+  const wssPort = /** @type {import("node:net").AddressInfo} */ (wss.address())
+    .port
+
+  let serverSideSocket
+  const connected = new Promise((resolve) => {
+    wss.once("connection", (ws) => {
+      serverSideSocket = ws
+      ws.on("message", (raw) => {
+        const frame = JSON.parse(raw.toString("utf8"))
+        if (frame.type === "register") {
+          ws.send(
+            JSON.stringify({ type: "registered", services: frame.services })
+          )
+          resolve()
+        }
+      })
+    })
+  })
+
+  const mem = createMemoryStorage()
+  const manager = createTunnelManager({
+    ...mem,
+    getContext: () => ({
+      enabled: true,
+      origin: `http://127.0.0.1:${wssPort}`,
+      serverId: "test-server",
+    }),
+    mcpGatewayStatus: async () => ({
+      enabled: false,
+      running: false,
+      url: "http://127.0.0.1:0/mcp",
+    }),
+  })
+  t.after(() => manager.close())
+
+  let st = await manager.status()
+  st = await manager.saveMount({
+    revision: st.revision,
+    name: "spa",
+    targetUrl: `http://127.0.0.1:${localPort}`,
+    enabled: true,
+    accessToken: "",
+  })
+  await connected
+  for (let i = 0; i < 50 && !st.online; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    st = await manager.status()
+  }
+  const basePath = new URL(st.mounts[0].publicUrl).pathname.replace(/\/$/, "")
+
+  const htmlRes = await sendTunnelRequest(serverSideSocket, {
+    id: "html-1",
+    service: "spa",
+    method: "GET",
+    path: "/",
+    headers: {},
+  })
+  assert.equal(htmlRes.status, 200)
+  assert.match(htmlRes.body, new RegExp(`src="${basePath}/assets/main\\.js"`))
+  assert.match(htmlRes.body, /data-moon-tunnel-shim="1"/)
+
+  const cssRes = await sendTunnelRequest(serverSideSocket, {
+    id: "css-1",
+    service: "spa",
+    method: "GET",
+    path: "/app.css",
+    headers: {},
+  })
+  assert.equal(cssRes.status, 200)
+  assert.equal(cssRes.body, `.hero{background:url(${basePath}/img/hero.png)}`)
 })
