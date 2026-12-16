@@ -358,6 +358,71 @@ test("rewriteHtmlText and rewriteCssText prefix root-absolute assets and inject 
   )
 })
 
+test("native imports stay inside the mount before the first module", () => {
+  const base = "/moon/t/host/web"
+  const target = new URL("http://localhost:5173/app/")
+  const html = rewriteHtmlText(
+    '<head><script type="module">import "/@react-refresh"</script></head>',
+    base,
+    target
+  )
+  const map = html.match(/<script type="importmap"[^>]*>(.*?)<\/script>/)
+  assert.ok(map && html.indexOf(map[0]) < html.indexOf('type="module"'))
+  const { imports } = JSON.parse(map[1])
+  for (const key of [
+    "/",
+    base + "/",
+    "/app/",
+    target.origin + "/",
+    target.href,
+  ]) {
+    assert.equal(imports[key], base + "/")
+  }
+})
+
+test("site import maps keep their precedence, scopes and null entries", () => {
+  const base = "/moon/t/host/web"
+  const site = {
+    imports: {
+      "/": "/vendor/",
+      lib: "/lib.js",
+      remote: "https://cdn.example/lib.js",
+      blocked: null,
+    },
+    scopes: { "/src/": { lib: "/local.js" } },
+  }
+  const html = rewriteHtmlText(
+    `<head><!-- <script type="importmap">{}</script> --><script type="importmap">${JSON.stringify(site)}</script><script type="module"></script></head>`,
+    base
+  )
+  assert.ok(!html.includes("data-moon-tunnel-importmap"))
+  const map = html.match(/--><script type="importmap">(.*?)<\/script>/)
+  assert.ok(map)
+  assert.deepEqual(JSON.parse(map[1]), {
+    imports: {
+      ...site.imports,
+      "/": base + "/vendor/",
+      [base + "/"]: base + "/",
+      lib: base + "/lib.js",
+    },
+    scopes: { [base + "/src/"]: { lib: base + "/local.js" } },
+  })
+})
+
+test("late or malformed maps cannot suppress the early fallback", () => {
+  for (const body of [
+    '<script type="module"></script><script type="importmap">{}</script>',
+    '<script type="importmap">invalid</script>',
+  ]) {
+    const html = rewriteHtmlText(
+      "<head>" + body + "</head>",
+      "/moon/t/host/web"
+    )
+    assert.ok(html.includes("data-moon-tunnel-importmap"))
+    assert.ok(html.endsWith(body + "</head>"))
+  }
+})
+
 test("tunnel rewrites proxied 2xx text/html and text/css responses", async (t) => {
   const local = createServer((req, res) => {
     if (req.url === "/app.css") {

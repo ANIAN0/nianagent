@@ -151,8 +151,73 @@ var f=window.fetch;if(typeof f==="function"){window.fetch=function(i,n){if(typeo
   return `<script data-moon-tunnel-shim="1">${script}</script>`
 }
 
+/** Native imports bypass fetch. Keep already-mounted relative imports unchanged.
+ * @param {string} html
+ * @param {string} basePath
+ * @param {URL} [target]
+ */
+function mountModuleImports(html, basePath, target) {
+  const prefix = basePath.replace(/\/+$/, "") + "/"
+  const imports = { "/": prefix, [prefix]: prefix }
+  if (target) {
+    const local = target.pathname.replace(/\/+$/, "") + "/"
+    imports[local] = prefix
+    imports[target.origin + "/"] = prefix
+    imports[target.origin + local] = prefix
+  }
+  const serialize = (map) => JSON.stringify(map).replaceAll("<", "\\u003c")
+  let fallback = `<script type="importmap" data-moon-tunnel-importmap="1">${serialize({ imports })}</script>`
+  if (!/importmap/i.test(html)) return { html, fallback }
+
+  const isRecord = (value) =>
+    value && typeof value === "object" && !Array.isArray(value)
+  const rewrite = (path) => rewriteRootPath(path, basePath, target)
+  const addresses = (map) =>
+    Object.fromEntries(
+      Object.entries(map).map(([key, value]) => [
+        key,
+        typeof value === "string" ? rewrite(value) : value,
+      ])
+    )
+  // Only merge defaults before the first module. Preserve the site's explicit
+  // mappings, including null blocks, and leave invalid maps to the browser.
+  let beforeModule = true
+  html = html.replace(
+    /<!--[\s\S]*?-->|(<script\b[^>]*>)([\s\S]*?)(<\/script\s*>)/gi,
+    (tag, open, body, close) => {
+      const type = open
+        ?.match(/\stype\s*=\s*(["']?)(module|importmap)\1(?=\s|>)/i)?.[2]
+        .toLowerCase()
+      if (type === "module") beforeModule = false
+      if (type !== "importmap") return tag
+      let map
+      try {
+        map = JSON.parse(body)
+      } catch {
+        return tag
+      }
+      if (!isRecord(map) || ("imports" in map && !isRecord(map.imports)))
+        return tag
+      if (map.imports) map.imports = addresses(map.imports)
+      if (isRecord(map.scopes))
+        map.scopes = Object.fromEntries(
+          Object.entries(map.scopes).map(([key, scope]) => [
+            rewrite(key),
+            isRecord(scope) ? addresses(scope) : scope,
+          ])
+        )
+      if (beforeModule && fallback) {
+        map.imports = { ...imports, ...map.imports }
+        fallback = ""
+      }
+      return open + serialize(map) + close
+    }
+  )
+  return { html, fallback }
+}
+
 /**
- * Rewrites root-absolute asset/link attributes in HTML and injects the runtime shim in `<head>`.
+ * Rewrites root-absolute asset/link attributes in HTML and injects the import map and runtime shim in `<head>`.
  * @param {string} html
  * @param {string} basePath
  * @param {URL} [target]
@@ -188,7 +253,9 @@ export function rewriteHtmlText(html, basePath, target) {
         `${open}${rewriteCssText(css, basePath, target)}${close}`
     )
 
-  const shim = buildTunnelRuntimeShim(basePath, target)
+  const modules = mountModuleImports(out, basePath, target)
+  out = modules.html
+  const shim = buildTunnelRuntimeShim(basePath, target) + modules.fallback
   if (/<head\b[^>]*>/i.test(out)) {
     out = out.replace(/<head\b[^>]*>/i, (tag) => `${tag}${shim}`)
   } else if (/<html\b[^>]*>/i.test(out)) {
