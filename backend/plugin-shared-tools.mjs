@@ -133,7 +133,15 @@ export function createSharedToolGateway({ entries, logs, lease }) {
       actorId: identity.actorId,
       credentialId: identity.credentialId,
     }
+    const stillAuthorized = () =>
+      entry?.state === "active" &&
+      entries.get(descriptor.plugin) === entry &&
+      entry.generation === descriptor.generation &&
+      allowed?.(name) === true &&
+      credentialValid?.() === true &&
+      catalog().some((tool) => tool.name === name && tool.available)
     let admitted = false
+    let recorded = false
     let inputSummary = ""
     try {
       check(
@@ -164,13 +172,7 @@ export function createSharedToolGateway({ entries, logs, lease }) {
         input: inputSummary,
       })
       const result = await lease(entry, async () => {
-        check(
-          entry.generation === descriptor.generation &&
-            allowed(name) &&
-            credentialValid?.() === true &&
-            catalog().some((tool) => tool.name === name && tool.available),
-          "共享工具授权或代次已变化。"
-        )
+        check(stillAuthorized(), "共享工具授权或代次已变化。")
         controller.signal.throwIfAborted()
         admitted = true
         return definition.execute(
@@ -187,9 +189,7 @@ export function createSharedToolGateway({ entries, logs, lease }) {
       })
       controller.signal.throwIfAborted()
       check(
-        entry.state === "active" &&
-          entry.generation === descriptor.generation &&
-          allowed(name),
+        stillAuthorized(),
         "共享工具已停止或授权已变化；请核对操作实际结果。"
       )
       check(
@@ -230,23 +230,28 @@ export function createSharedToolGateway({ entries, logs, lease }) {
         ),
         error: result.isError ? "工具返回失败；详细内容仅交给调用方。" : "",
       })
+      recorded = true
+      // Logging yields to revocation, disable and configuration changes.
+      controller.signal.throwIfAborted()
+      check(stillAuthorized(), "授权已变化，无法返回内容，请核对操作结果。")
       return result
     } catch (error) {
-      await logs.append({
-        ...metadata,
-        status: controller.signal.aborted
-          ? "cancelled"
-          : admitted
-            ? "failed"
-            : "rejected",
-        durationMs: Date.now() - started,
-        input: inputSummary || valueSummary(input),
-        error: controller.signal.aborted
-          ? "调用已取消；已等待执行收尾。"
-          : admitted
-            ? "工具执行失败；日志不保存原始错误内容。"
-            : "工具未启用、未授权、代次失效或参数无效。",
-      })
+      if (!recorded)
+        await logs.append({
+          ...metadata,
+          status: controller.signal.aborted
+            ? "cancelled"
+            : admitted
+              ? "failed"
+              : "rejected",
+          durationMs: Date.now() - started,
+          input: inputSummary || valueSummary(input),
+          error: controller.signal.aborted
+            ? "调用已取消；已等待执行收尾。"
+            : admitted
+              ? "工具执行失败；日志不保存原始错误内容。"
+              : "工具未启用、未授权、代次失效或参数无效。",
+        })
       // The authorized caller gets sanitized diagnostics: raw plugin errors may
       // carry absolute paths; the separate persisted log keeps the category only.
       throw new Error(
