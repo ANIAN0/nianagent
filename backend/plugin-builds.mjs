@@ -371,6 +371,18 @@ async function packageMetadata(directory, allowIncompatible = false) {
               (tool.disabledWhenReadOnly === true && tool.effect === "write"),
             "只读模式限制仅适用于写工具。"
           )
+          if (tool.summaryCommands !== undefined) {
+            check(
+              Array.isArray(tool.summaryCommands) &&
+                tool.summaryCommands.length <= 128 &&
+                tool.summaryCommands.every(
+                  (name) =>
+                    typeof name === "string" &&
+                    /^[a-z][a-z0-9_-]{0,63}$/.test(name)
+                ),
+              "摘要命令必须为固定的操作名列表。"
+            )
+          }
           if (tool.commands !== undefined) {
             check(
               Array.isArray(tool.commands) &&
@@ -404,6 +416,11 @@ async function packageMetadata(directory, allowIncompatible = false) {
         moon.sessionHooks &&
           typeof moon.sessionHooks === "object" &&
           !Array.isArray(moon.sessionHooks) &&
+          (moon.sessionHooks.sharedShutdown === undefined ||
+            (typeof moon.sessionHooks.sharedShutdown === "string" &&
+              Object.hasOwn(operations, moon.sessionHooks.sharedShutdown) &&
+              operations[moon.sessionHooks.sharedShutdown].toolOnly ===
+                true)) &&
           (moon.sessionHooks.shutdown === undefined ||
             (typeof moon.sessionHooks.shutdown === "string" &&
               Object.hasOwn(operations, moon.sessionHooks.shutdown))),

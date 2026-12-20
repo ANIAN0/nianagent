@@ -783,6 +783,33 @@ export function createProcessApplication(build, runtime, options) {
         name: tool.sharedName || tool.name,
         commands: tool.commands ?? [],
         disabledWhenReadOnly: tool.disabledWhenReadOnly === true,
+        ...(tool.summaryCommands && {
+          summarize({ phase, input, result }) {
+            if (phase === "result")
+              return JSON.stringify({
+                isError: result?.isError === true,
+                blocks: result?.content
+                  ?.slice(0, 32)
+                  .map((block) =>
+                    block.type === "image"
+                      ? { image: block.data?.length }
+                      : { text: block.text?.length }
+                  ),
+              })
+            const args = Array.isArray(input?.arguments) ? input.arguments : []
+            const command = args.find(
+              (arg) => !["-v", "--verbose", "--headed"].includes(arg)
+            )
+            return JSON.stringify({
+              command: tool.summaryCommands.includes(command)
+                ? command
+                : "unknown",
+              argumentCount: args.length,
+              headed: args.includes("--headed"),
+              hasStdinText: typeof input?.stdinText === "string",
+            })
+          },
+        }),
         description: tool.description,
         inputSchema: operations[tool.operation].input,
         shareable: true,
@@ -793,6 +820,16 @@ export function createProcessApplication(build, runtime, options) {
         execute: operations[tool.operation].execute,
       })),
     status: () => status,
+    ...(spec.sessionHooks?.sharedShutdown && {
+      async endSharedSession(identity) {
+        if (!processHandle || closed || closing) return
+        if (paused) throw new Error("共享会话等待后台恢复后释放。")
+        await operations[spec.sessionHooks.sharedShutdown].execute(
+          {},
+          { source: "mcp", ...identity }
+        )
+      },
+    }),
     ...(operations.captureTarget?.toolOnly === true && {
       async captureTarget(context, sessionId) {
         if (!processHandle || paused || closed) return null

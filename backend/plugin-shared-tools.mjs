@@ -44,6 +44,74 @@ export function validateSharedTools(tools) {
 /** 共享工具网关：目录与调用全部经本对象；变更通知由 subscribe 注册。 */
 export function createSharedToolGateway({ entries, logs, lease }) {
   const sharedListeners = new Set()
+  // Only opt-in applications have a credential-scoped session. Never retain tokens or arguments.
+  const sessions = new Map()
+  function finish(scope) {
+    if (scope.active || sessions.get(scope.key) !== scope) return
+    clearTimeout(scope.timer)
+    sessions.delete(scope.key)
+    const { entry, application, identity } = scope
+    if (entry.state !== "active" || entry.application !== application) return
+    void lease(entry, async () => {
+      if (entry.application === application)
+        await application.endSharedSession(identity)
+    }).catch(() => {
+      // A temporary host freeze may prevent admission. Never close a replacement session.
+      if (
+        sessions.has(scope.key) ||
+        entries.get(entry.id) !== entry ||
+        entry.application !== application ||
+        entry.state !== "active"
+      )
+        return
+      sessions.set(scope.key, scope)
+      scope.timer = setTimeout(() => finish(scope), 10000)
+      scope.timer.unref()
+    })
+  }
+  function pruneSessions(allowed, valid) {
+    for (const scope of sessions.values()) {
+      if (
+        !valid(scope.identity) ||
+        [...scope.tools].some((name) => !allowed(name))
+      ) {
+        scope.expired = true
+        for (const controller of scope.controllers) controller.abort()
+        finish(scope)
+      }
+    }
+  }
+  function enterSession(entry, identity, name, controller) {
+    if (!entry.application?.endSharedSession) return
+    const key = JSON.stringify([
+      entry.id,
+      entry.generation,
+      identity.actorId,
+      identity.credentialId,
+    ])
+    const scope = sessions.get(key) ?? {
+      key,
+      entry,
+      application: entry.application,
+      identity,
+      tools: new Set(),
+      controllers: new Set(),
+      active: 0,
+    }
+    check(!scope.expired, "共享会话正在释放，请重新观察。")
+    sessions.set(key, scope)
+    clearTimeout(scope.timer)
+    scope.active++
+    scope.controllers.add(controller)
+    scope.tools.add(name)
+    return () => {
+      scope.controllers.delete(controller)
+      if (--scope.active) return
+      if (scope.expired) return finish(scope)
+      scope.timer = setTimeout(() => finish(scope), 300000)
+      scope.timer.unref()
+    }
+  }
 
   const changed = () => {
     for (const listener of sharedListeners) {
@@ -140,6 +208,7 @@ export function createSharedToolGateway({ entries, logs, lease }) {
       allowed?.(name) === true &&
       credentialValid?.() === true &&
       catalog().some((tool) => tool.name === name && tool.available)
+    let leaveSession
     let admitted = false
     let recorded = false
     let inputSummary = ""
@@ -174,6 +243,7 @@ export function createSharedToolGateway({ entries, logs, lease }) {
       const result = await lease(entry, async () => {
         check(stillAuthorized(), "共享工具授权或代次已变化。")
         controller.signal.throwIfAborted()
+        leaveSession = enterSession(entry, identity, name, controller)
         admitted = true
         return definition.execute(
           input,
@@ -269,11 +339,13 @@ export function createSharedToolGateway({ entries, logs, lease }) {
       )
     } finally {
       signal?.removeEventListener("abort", abort)
+      leaveSession?.()
       entry?.sharedCalls.delete(controller)
     }
   }
 
   return {
+    pruneSessions,
     validateSharedTools,
     changed,
     catalog,

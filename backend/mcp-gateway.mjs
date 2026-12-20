@@ -199,6 +199,7 @@ export async function activate(host, { startListening = true } = {}) {
     })
   let modern = makeModern()
   const notify = () => {
+    host.sharedTools.pruneSessions?.(allowed, validPrincipal)
     modern.notify.toolsChanged()
     for (const item of sessions.values())
       void item.server.sendToolListChanged().catch(() => {})
@@ -206,6 +207,7 @@ export async function activate(host, { startListening = true } = {}) {
   const unsubscribe = host.sharedTools.subscribe(notify)
   /** 关闭已撤销凭据名下的有状态 session；在途已接受操作按各自生命周期收尾。 */
   const closeRevokedSessions = () => {
+    host.sharedTools.pruneSessions?.(allowed, validPrincipal)
     const revokedIds = new Set(
       registry.credentials
         .filter((credential) => credential.revokedAt)
@@ -715,6 +717,7 @@ export async function activate(host, { startListening = true } = {}) {
       if (closing) return closing
       closed = true
       frozen = true
+      host.sharedTools.pruneSessions?.(allowed, validPrincipal)
       lifecycle.abort()
       cancelTimer()
       unsubscribe()

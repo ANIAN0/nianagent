@@ -163,6 +163,8 @@ export class MoonServices {
     this.mcpGateway = createMcpGatewayService(directory, {
       sharedTools: {
         list: () => this.plugins.sharedToolGateway.catalog(),
+        pruneSessions: (...args) =>
+          this.plugins.sharedToolGateway.pruneSessions(...args),
         call: (...args) => this.plugins.sharedToolGateway.call(...args),
         subscribe: (listener) =>
           this.plugins.sharedToolGateway.subscribe(listener),
