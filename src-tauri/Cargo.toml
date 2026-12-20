@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "0.3.20"
+version = "0.3.21"
 description = "Moon 本地 agent 应用"
 license = ""
 repository = ""
