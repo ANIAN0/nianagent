@@ -330,7 +330,10 @@ export class MaterialService {
       type: "selection",
       name: basename(source),
       source,
-      description,
+      description:
+        input.stale === true
+          ? "旧选区，来源已变化或无法核实 · " + description
+          : description,
       content: input.text,
     }
     delete record.path

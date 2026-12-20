@@ -13,7 +13,6 @@ import {
 import type {
   ConversationSnapshot,
   PluginDelivery,
-  MaterialReference,
   PluginDescriptor,
   RpcRequests,
 } from "@/contracts/rpc.generated"
@@ -61,7 +60,7 @@ type SessionProps = {
   sessionId: string
   cwd: string
   active: boolean
-  onMaterial: (material: MaterialReference) => void
+  onMaterial: PluginContext["reference"]
   snapshot?: ConversationSnapshot
   onReload?: () => void
   children: ReactNode
@@ -320,15 +319,17 @@ export function PluginSessionWorkspace({
   const [layoutReadError, setLayoutReadError] = useState(initialLayout.error)
   const [layoutWriteError, setLayoutWriteError] = useState("")
   const current = useRef(layout)
+  const owner = useRef(active ? sessionId : undefined)
   const material = useRef(onMaterial)
   const snapshotRef = useRef(snapshot)
   const registryRef = useRef(registry.entries)
   useLayoutEffect(() => {
     current.current = layout
+    owner.current = active ? sessionId : undefined
     material.current = onMaterial
     snapshotRef.current = snapshot
     registryRef.current = registry.entries
-  }, [layout, onMaterial, snapshot, registry.entries])
+  }, [layout, onMaterial, snapshot, registry.entries, sessionId, active])
   const [connections] = useState(createSessionConnections)
   const signals = useSyncExternalStore(
     connections.subscribe,
@@ -444,7 +445,9 @@ export function PluginSessionWorkspace({
             )
         },
         reference: (value) => {
-          if (enabled()) material.current(value)
+          return active && enabled() && owner.current === sessionId
+            ? material.current(value)
+            : "rejected"
         },
         call: <T,>(operation: string, input: object, signal?: AbortSignal) => {
           const descriptor: PluginDescriptor | undefined =

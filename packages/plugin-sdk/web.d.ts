@@ -120,6 +120,7 @@ export interface PluginWebSDK {
     }
     runtimeSnapshot?: (signal?: AbortSignal) => Promise<PluginRuntimeSnapshot>
     files?: {
+      copyPath(path: string): Promise<void>
       tools(
         sessionId: string,
         signal: AbortSignal
@@ -210,7 +211,7 @@ export type PluginContext = {
   signal: AbortSignal
   openTab(id: string, payload?: unknown): void
   closeTab(id?: string, resource?: string): void
-  reference(material: MaterialReference): void
+  reference: (material: MaterialReference) => "added" | "existing" | "rejected"
   call<T>(operation: string, input: object, signal?: AbortSignal): Promise<T>
   onEvent?(event: string, listener: (payload: unknown) => void): () => void
 }

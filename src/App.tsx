@@ -775,11 +775,17 @@ function SelectedConversation({
       }
       active={view === "conversation" && !!(current || metadata)}
       onMaterial={(material) => {
-        const draft = chat.updateDraft(selected, currentDraft, (latest) => ({
-          ...latest,
-          materials: appendPreparedMaterials(latest.materials, [material]),
-        }))
+        if (material.status !== "ready") return "rejected"
+        let added = false
+        const draft = chat.updateDraft(selected, currentDraft, (latest) => {
+          const materials = appendPreparedMaterials(latest.materials, [material])
+          added = materials.some(
+            (item, index) => item !== latest.materials[index]
+          )
+          return { ...latest, materials }
+        })
         home.changeFollowingDraft(draft)
+        return added ? "added" : "existing"
       }}
     >
       <LiveConversationView

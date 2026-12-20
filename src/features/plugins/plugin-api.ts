@@ -27,7 +27,7 @@ export type PluginContext = {
   openTab: (id: string, payload?: unknown) => void
   /** Close only this plugin's tab; omitted id means the current owned tab. */
   closeTab: (id?: string, resource?: string) => void
-  reference: (material: MaterialReference) => void
+  reference: (material: MaterialReference) => "added" | "existing" | "rejected"
   call: <T>(
     operation: string,
     input: object,
@@ -97,6 +97,7 @@ export type PluginWebSDK = {
     }
     runtimeSnapshot?: (signal?: AbortSignal) => Promise<PluginRuntimeSnapshot>
     files?: {
+      copyPath(path: string): Promise<void>
       tools(
         sessionId: string,
         signal: AbortSignal

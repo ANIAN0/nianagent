@@ -28,7 +28,7 @@ export const readyFile = ".moon-ready.json"
 export const diagnosticFile = ".moon-build-error.json"
 const repositoryFile = "moon.plugins.json"
 const entryKinds = new Set(["web", "app", "pi", "cli", "services"])
-const supportedWebSdkMinor = 3
+const supportedWebSdkMinor = 4
 const missingDevelopmentBuild = "plugin_development_build_missing"
 
 async function json(path, optional = false) {

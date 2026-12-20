@@ -52,6 +52,13 @@ export function pluginWebHostExtras(
     }),
     ...(declared.includes("web.files") && {
       files: {
+        async copyPath(path) {
+          scopedSignal().throwIfAborted()
+          if (isTauri() && /Windows/i.test(navigator.userAgent))
+            return invoke<void>("pet_clipboard_copy", { text: path })
+          if (!navigator.clipboard?.writeText) throw new Error("剪贴板不可用。")
+          await navigator.clipboard.writeText(path)
+        },
         async tools(sessionId, signal) {
           const current = await rpcCall(
             "conversationRead",
