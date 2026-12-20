@@ -31,7 +31,7 @@
 
 | 资源类型 | 生命周期约束 |
 | --- | --- |
-| A 类 · 原生钩子 | 由 Rust 核心托管全局热键和系统监听，使用 `desktopCapabilities` 声明。禁止用 PowerShell、Node 或独立 WebView 常驻监听。 |
+| A 类 · 原生钩子 | 由 Rust 核心托管全局热键和系统监听，使用 `moon.capabilities.backend` 声明桌面能力。禁止用 PowerShell、Node 或独立 WebView 常驻监听。 |
 | B 类 · 轻量后台 | 文件工作栏、Memos 等按需启动，空闲时释放资源。 |
 | C 类 · 重型服务 | 工作台和独立引擎默认按需运行，按下表选择启动与回收策略。 |
 | D 类 · 多窗口 WebView | 未启用时不预建，停用或关闭独立浮窗时销毁对应 WebView 并注销专属监听。 |
@@ -349,7 +349,8 @@ MCP 服务、远程访问及日志页面属于核心设置，在应用设置中�
 
 ### 按需后台、CLI 和本机服务
 
-- 按需进程可以在 `moon` 中设置 `desktopActivation: "host"`，同时在 `desktopCapabilities` 声明 `translation` 或 `screenPin`。宿主在插件启停时管理对应 Rust 开关和代次。该模式与 `appPolicy` 互斥。省略该字段的制品沿用原有 worker 开关接口。
+- 按需进程可以在 `moon` 中设置 `desktopActivation: "host"`，同时在 `moon.capabilities.backend` 声明 `desktop.translation` 或 `desktop.screenPin`。宿主在插件启停时管理对应 Rust 开关和代次。该模式与 `appPolicy` 互斥。省略该字段的制品沿用原有 worker 开关接口。
+- 划词扩展使用 `onTranslationRequest(handler, { capturePlan: true })` 时，用户选区完成后先收到不含截图的 `sourceKind: "capturePlan"`。返回 `{captureMode, revision}`，分别用 `text`、`image`、`both` 声明需要本机 OCR 文本、PNG 或两者。宿主按同一请求 ID 回送 `screenshot` 及配置版本，版本已变化时插件应拒绝发送内容。双输入模式下本机 OCR 失败仍提供图片。未声明时宿主提供双输入。显式取消发送同一 ID 的 `cancel`，新请求替换未完成请求，处理器应取消相关网络和进程操作。取消选区不替换之前的请求。
 - `screenPin` 执行器在激活时通过 `host.onScreenPinHotkey` 订阅动作。宿主在首次按键时唤醒执行器并投递原始动作（1–4），冷启动有可见贴图时投递 `"restore"`。执行器在界面启动及窗口存活期间持有保活句柄，最后一个窗口所属进程退出时释放。
 
 - 按需后台在 `moon.operations` 声明操作的严格输入和输出 schema。在 `activate(host)` 返回的 `operations` 中实现相应 `execute(input, context, signal)`，并提供 `close()`。`host.keepAlive()` 返回释放函数。宿主可跨边界代理 JSON 存储、凭据组、短时进程，以及明确授权的工作区、项目和材料方法。`moon.piTools` 可把操作映射到稳定工具名，工具可以通过 `context.onUpdate()` 报告进度。`shareable: true` 允许该工具进入现有 MCP 授权目录。

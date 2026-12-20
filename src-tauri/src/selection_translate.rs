@@ -4,7 +4,7 @@ use std::{
     ffi::c_void,
     ptr::{copy_nonoverlapping, null, null_mut},
     sync::{
-        Arc, Mutex,
+        Mutex,
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
@@ -30,14 +30,20 @@ use windows_sys::Win32::{
     UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
+static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
+const CANCEL_TRANSLATION: u32 = WM_APP + 73;
 const RESULT: u32 = WM_APP + 70;
 const TRIGGER: u32 = WM_APP + 71;
 const SCREENSHOT_TRIGGER: u32 = WM_APP + 72;
+const CAPTURE_READY: u32 = WM_APP + 74;
+const TRANSLATION_TIMER: usize = 2;
 const COPY_DONE_TIMER: usize = 1;
 const CF_UNICODETEXT_ID: u32 = 13;
 
 #[derive(Clone, Debug)]
 pub struct TranslationAnswer {
+    pub capture_mode: Option<String>,
+    pub revision: String,
     pub text: String,
     pub channel: String,
     pub lang_label: String,
@@ -349,6 +355,7 @@ fn state_ref<'a>(hwnd: HWND) -> Option<&'a Mutex<PopupState>> {
 unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
         WM_CLOSE => {
+            unsafe { PostThreadMessageW(GetCurrentThreadId(), CANCEL_TRANSLATION, 0, 0) };
             unsafe { ShowWindow(hwnd, SW_HIDE) };
             0
         }
@@ -515,6 +522,7 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
                     }
                 };
                 if hit_close {
+                    unsafe { PostThreadMessageW(GetCurrentThreadId(), CANCEL_TRANSLATION, 0, 0) };
                     unsafe { ShowWindow(hwnd, SW_HIDE) };
                 } else if toggle_pin {
                     let mut state = mutex.lock().unwrap();
@@ -1260,9 +1268,11 @@ fn dispatch_translation(
     text: String,
     image_base64: Option<String>,
     source_kind: Option<&'static str>,
+    revision: Option<String>,
 ) {
     let mut payload = serde_json::json!({
         "operation": "$translationRequest",
+        "revision": revision,
         "id": id,
         "text": text,
     });
@@ -1295,52 +1305,153 @@ fn event_loop(
 ) -> Result<(), String> {
     let popup = Popup::new()?;
     let thread_id = unsafe { GetCurrentThreadId() };
-    let current = Arc::new(AtomicU64::new(0));
+    let mut current = None;
+    let mut capture = None;
+    let (processed, ready_captures) = mpsc::channel();
+    let mut started = std::time::Instant::now();
+    let start = || {
+        unsafe {
+            SetTimer(popup.window, TRANSLATION_TIMER, 5000, None);
+        }
+        std::time::Instant::now()
+    };
+    let cancel = |id| {
+        dispatch_translation(
+            &app,
+            thread_id,
+            &results,
+            id,
+            String::new(),
+            None,
+            Some("cancel"),
+            None,
+        )
+    };
     if ready.send(Ok(thread_id)).is_ok() {
         let mut msg = MSG::default();
         while unsafe { GetMessageW(&mut msg, null_mut(), 0, 0) } > 0 {
             match msg.message {
-                TRIGGER => {
-                    let id = current.fetch_add(1, Ordering::AcqRel) + 1;
-                    match translation_text::selection(popup.window) {
-                        Ok(text) => {
-                            popup.show_loading(&text);
-                            dispatch_translation(&app, thread_id, &results, id, text, None, None);
-                        }
-                        Err(error) => popup.show_error(&error),
+                TRIGGER => match translation_text::selection(popup.window) {
+                    Ok(text) => {
+                        let id = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
+                        started = start();
+                        current = Some(id);
+                        capture = None;
+                        popup.show_loading(&text);
+                        dispatch_translation(&app, thread_id, &results, id, text, None, None, None);
                     }
-                }
-                SCREENSHOT_TRIGGER => {
-                    let id = current.fetch_add(1, Ordering::AcqRel) + 1;
-                    match crate::screenshot_ocr::capture_and_ocr_with_image() {
-                        Ok(Some(capture)) => {
-                            let preview =
-                                capture.ocr_text.as_deref().unwrap_or("正在识别截图文字…");
-                            popup.show_loading(preview);
-                            dispatch_translation(
-                                &app,
-                                thread_id,
-                                &results,
-                                id,
-                                capture.ocr_text.unwrap_or_default(),
-                                Some(capture.png_base64),
-                                Some("screenshot"),
-                            );
+                    Err(error) => {
+                        if let Some(id) = current.take() {
+                            cancel(id);
                         }
-                        Ok(None) => {}
-                        Err(error) => popup.show_error(&error),
+                        capture = None;
+                        popup.show_error(&error);
                     }
-                }
+                },
+                SCREENSHOT_TRIGGER => match crate::screenshot_ocr::select_region_and_crop() {
+                    Ok(Some(region)) => {
+                        let id = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
+                        started = start();
+                        current = Some(id);
+                        capture = Some(region);
+                        popup.show_loading("正在识别截图文字…");
+                        dispatch_translation(
+                            &app,
+                            thread_id,
+                            &results,
+                            id,
+                            String::new(),
+                            None,
+                            Some("capturePlan"),
+                            None,
+                        );
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        if let Some(id) = current.take() {
+                            cancel(id);
+                        }
+                        capture = None;
+                        popup.show_error(&error);
+                    }
+                },
                 RESULT => {
                     for (id, answer) in updates.try_iter() {
-                        if id == current.load(Ordering::Acquire) {
+                        if current != Some(id) {
+                            continue;
+                        }
+                        if let Some(region) = capture.take() {
+                            let sender = processed.clone();
+                            tauri::async_runtime::spawn_blocking(move || {
+                                let prepared = answer.and_then(|plan| {
+                                    let mode = plan
+                                        .capture_mode
+                                        .as_deref()
+                                        .ok_or("请更新划词翻译插件。")?;
+                                    let (text, image) =
+                                        crate::screenshot_ocr::prepare_capture(region, mode)?;
+                                    Ok((text, image, plan.revision))
+                                });
+                                if sender.send((id, prepared)).is_ok() {
+                                    unsafe {
+                                        PostThreadMessageW(thread_id, CAPTURE_READY, 0, 0);
+                                    }
+                                }
+                            });
+                        } else {
+                            current = None;
                             popup.set_result(answer);
                         }
                     }
                 }
-                WM_KEYDOWN if msg.wParam == VK_ESCAPE as usize => unsafe {
-                    ShowWindow(popup.window, SW_HIDE);
-                },
+                CAPTURE_READY => {
+                    for (id, prepared) in ready_captures.try_iter() {
+                        if current != Some(id) {
+                            continue;
+                        }
+                        match prepared {
+                            Ok((text, image, revision)) => dispatch_translation(
+                                &app,
+                                thread_id,
+                                &results,
+                                id,
+                                text,
+                                image,
+                                Some("screenshot"),
+                                Some(revision),
+                            ),
+                            Err(error) => {
+                                current = None;
+                                popup.show_error(&error);
+                            }
+                        }
+                    }
+                }
+                WM_TIMER if msg.hwnd == popup.window && msg.wParam == TRANSLATION_TIMER => {
+                    if started.elapsed().as_secs() >= 100
+                        && let Some(id) = current.take()
+                    {
+                        cancel(id);
+                        capture = None;
+                        popup.show_error("翻译等待超时，请重试。");
+                    }
+                    if current.is_none() {
+                        unsafe {
+                            KillTimer(popup.window, TRANSLATION_TIMER);
+                        }
+                    }
+                }
+                CANCEL_TRANSLATION | WM_KEYDOWN
+                    if msg.message == CANCEL_TRANSLATION || msg.wParam == VK_ESCAPE as usize =>
+                {
+                    if let Some(id) = current.take() {
+                        cancel(id);
+                    }
+                    capture = None;
+                    unsafe {
+                        ShowWindow(popup.window, SW_HIDE);
+                    }
+                }
                 _ => unsafe {
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);
@@ -1348,7 +1459,9 @@ fn event_loop(
             }
         }
     }
-    current.fetch_add(1, Ordering::AcqRel);
+    if let Some(id) = current {
+        cancel(id);
+    }
     Ok(())
 }
 

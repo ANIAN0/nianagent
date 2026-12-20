@@ -189,17 +189,26 @@ async function activate(options) {
           : {}),
         ...(grants.desktop.subscribeTranslationRequest
           ? {
-              onTranslationRequest: (handler) => {
+              onTranslationRequest: (handler, options = {}) => {
                 const sub = subscribeHostEvent(
                   "translationRequest",
                   grants.desktop.subscribeTranslationRequest
                 )
                 return sub((request) => {
+                  if (request.sourceKind === "cancel" && !options.capturePlan)
+                    return
                   void Promise.resolve()
-                    .then(() => handler(request))
+                    .then(() =>
+                      request.sourceKind === "capturePlan" &&
+                      !options.capturePlan
+                        ? { captureMode: "both" }
+                        : handler(request)
+                    )
                     .then(
                       (translated) =>
                         grants.desktop.replyTranslation?.(request.id, {
+                          captureMode: translated?.captureMode,
+                          revision: translated?.revision,
                           translated:
                             typeof translated === "string"
                               ? translated

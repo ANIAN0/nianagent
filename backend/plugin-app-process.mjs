@@ -511,7 +511,8 @@ export function createProcessApplication(build, runtime, options) {
                       group: desktopEvents[packet.key],
                       value,
                     })
-                  } catch {
+                  } catch (error) {
+                    if (desktopEvents[packet.key] === "translationRequest") throw error
                     // Worker exited.
                   }
                 })

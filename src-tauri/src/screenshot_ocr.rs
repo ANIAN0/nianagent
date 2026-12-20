@@ -378,7 +378,7 @@ unsafe extern "system" fn overlay_wnd_proc(
                 0
             }
             WM_DESTROY => {
-                PostQuitMessage(0);
+                state.done = true;
                 0
             }
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -386,7 +386,7 @@ unsafe extern "system" fn overlay_wnd_proc(
     }
 }
 
-fn select_region_and_crop() -> Result<Option<(Vec<u8>, u32, u32)>, String> {
+pub fn select_region_and_crop() -> Result<Option<(Vec<u8>, u32, u32)>, String> {
     let screen = capture_virtual_screen()?;
     let (dim_dc, dim_bmp, dim_old) = build_dim_surface(&screen)?;
     let vx = screen.vx;
@@ -445,7 +445,16 @@ fn select_region_and_crop() -> Result<Option<(Vec<u8>, u32, u32)>, String> {
         SetFocus(hwnd);
 
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+        // Leave translation results and hotkeys queued for the outer event loop.
+        while !state.done {
+            let status = GetMessageW(&mut msg, hwnd, 0, 0);
+            if status <= 0 {
+                DestroyWindow(hwnd);
+                if status == 0 {
+                    PostQuitMessage(msg.wParam as i32);
+                }
+                break;
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -471,11 +480,6 @@ impl Drop for RoGuard {
     fn drop(&mut self) {
         unsafe { RoUninitialize() };
     }
-}
-
-pub struct ScreenshotCapture {
-    pub ocr_text: Option<String>,
-    pub png_base64: String,
 }
 
 fn preprocess_bgra_for_ocr(bgra: &[u8], width: u32, height: u32) -> (Vec<u8>, u32, u32) {
@@ -699,14 +703,20 @@ pub fn recognize_bgra(bgra: &[u8], width: u32, height: u32) -> Result<String, St
     })
 }
 
-pub fn capture_and_ocr_with_image() -> Result<Option<ScreenshotCapture>, String> {
-    let Some((bgra, width, height)) = select_region_and_crop()? else {
-        return Ok(None);
+pub fn prepare_capture(
+    (bgra, width, height): (Vec<u8>, u32, u32),
+    mode: &str,
+) -> Result<(String, Option<String>), String> {
+    let text = match mode {
+        "text" => recognize_bgra(&bgra, width, height)?,
+        "both" => recognize_bgra(&bgra, width, height).unwrap_or_default(),
+        "image" => String::new(),
+        _ => return Err("截图识别方式无效。".into()),
     };
-    let ocr_text = recognize_bgra(&bgra, width, height).ok();
-    let png_base64 = encode_bgra_to_png_base64(bgra, width, height)?;
-    Ok(Some(ScreenshotCapture {
-        ocr_text,
-        png_base64,
-    }))
+    let image = if mode == "text" {
+        None
+    } else {
+        Some(encode_bgra_to_png_base64(bgra, width, height)?)
+    };
+    Ok((text, image))
 }

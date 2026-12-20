@@ -38,6 +38,8 @@ export function sendTranslationResult(id, result = {}) {
     send({
       operation: "$translationResult",
       id,
+      captureMode: result.captureMode,
+      revision: result.revision,
       translated:
         typeof result.translated === "string" ? result.translated : "",
       channel: typeof result.channel === "string" ? result.channel : "",
@@ -64,6 +66,9 @@ export function acceptTranslationReply(message) {
     }
     const payload = {
       id: message.id,
+      ...(typeof message.revision === "string"
+        ? { revision: message.revision }
+        : {}),
       text: String(message.text ?? ""),
       ...(typeof message.imageBase64 === "string" && message.imageBase64
         ? { imageBase64: message.imageBase64 }

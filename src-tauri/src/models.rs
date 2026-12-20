@@ -450,6 +450,8 @@ impl ModelBackend {
                                 let result = match value["error"].as_str() {
                                     Some(error) if !error.is_empty() => Err(error.to_owned()),
                                     _ => Ok(crate::selection_translate::TranslationAnswer {
+                                        capture_mode: value["captureMode"].as_str().map(str::to_owned),
+                                        revision: value["revision"].as_str().unwrap_or_default().to_owned(),
                                         text: value["translated"]
                                             .as_str()
                                             .unwrap_or_default()
