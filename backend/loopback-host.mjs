@@ -166,9 +166,16 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
   let releasing
   let closing
   const activeModules = new Set()
+  const observers = new Set()
+  const notifyAvailability = () => {
+    for (const listener of observers) {
+      try { listener() } catch { /* disconnected desktop */ }
+    }
+  }
   const lifecycle = new AbortController()
 
   const event = async (statusText, error = "") => {
+    notifyAvailability()
     try {
       await logs?.append?.({
         source: "workbench",
@@ -508,7 +515,9 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
     if (closed || changing || recovery || unverifiedData) return false
     if (development) {
       external = true
+      const previous = running
       running = await probeHealth(development.port, 5000)
+      if (previous !== running) notifyAvailability()
       issue = running ? "" : "关联的 Next 开发服务已断开。"
       return running
     }
@@ -518,8 +527,10 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
       // A live developer server can take several seconds to answer while compiling or indexing.
       const healthy = await probeHealth(port, 10_000)
       if (closed || changing || settings.port !== port) return false
+      const previous = running
       if (healthy && !child && !external) adopt(null)
       running = healthy
+      if (previous !== running) notifyAvailability()
       return healthy
     }
     attempted = true
@@ -565,6 +576,7 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
       })
       .finally(() => {
         changing = undefined
+        notifyAvailability()
       })
     return changing
   }
@@ -671,6 +683,7 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
         } else if (external) {
           external = false
           running = false
+          notifyAvailability()
         }
       },
     }
@@ -953,6 +966,12 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
     forModule,
     resolvedBaseUrl,
     verifiedSessionUrl,
+    notifyAvailability,
+    get availableForEvents() { return running && !changing && !closed },
+    observeAvailability(listener) {
+      observers.add(listener)
+      return () => observers.delete(listener)
+    },
     async openPage(path) {
       if (!(await ensureRunning()))
         throw new Error(issue || "共享工作台未就绪，请检查服务状态。")

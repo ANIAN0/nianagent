@@ -750,6 +750,27 @@ pub fn open_local_url(url: String) -> Result<(), String> {
     {
         return Err("仅支持本机回环地址。".into());
     }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+        let target: Vec<u16> = url.encode_utf16().chain([0]).collect();
+        // Check the shell's launch result without waiting for the browser to exit.
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if result as isize <= 32 {
+            return Err("无法打开本机页面，请检查默认浏览器。".into());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
     open_in_system_browser(&url)
 }
 fn open_in_system_browser(url: &str) -> Result<(), String> {

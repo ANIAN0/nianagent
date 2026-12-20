@@ -107,7 +107,7 @@ export function PetBubbleWindow() {
                 })
               }
             >
-              <strong>
+              <strong className="pet-speech-text" title={bubble.projectName}>
                 <i data-attention={bubble.phase === "attention"} />
                 {bubble.projectName}
               </strong>
@@ -148,8 +148,9 @@ export function PetBubbleWindow() {
                   })
                 }
               >
-                <strong>
-                  {bubble.projectName} · {bubble.sourceLabel} 已回复
+                <strong title={bubble.projectName}>
+                  <span className="truncate">{bubble.projectName}</span>
+                  <span className="shrink-0">· {bubble.sourceLabel} 已回复</span>
                 </strong>
                 <p className="pet-speech-text">{bubble.preview}</p>
               </Button>

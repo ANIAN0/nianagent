@@ -2417,6 +2417,16 @@ export class PluginHost {
           await mkdir(directory, { recursive: true })
           if (inactive()) return
           const workbenchKind = entry.manifest?.workbenchModule
+          const overlay = capabilities.backend?.includes("desktop.petOverlay")
+          const workbenchState = () => ({
+            operation: "$workbenchModules",
+            running: this.workbench.availableForEvents,
+            modules: [...this.entries.values()]
+              .filter(item => item.enabled && item.state === "active" && item.manifest?.workbenchModule)
+              .map(item => item.manifest.workbenchModule),
+          })
+          let overlayListener
+          let ownsOverlay = false
           const common = {
             directory,
             configuration: JSON.parse(configuration),
@@ -2437,7 +2447,7 @@ export class PluginHost {
                 return
               if (
                 event === "desktop.error" &&
-                hostDesktop &&
+                (hostDesktop || (overlay && ownsOverlay)) &&
                 typeof payload === "string" &&
                 entry.runtime?.scope.phase === "active"
               ) {
@@ -2453,6 +2463,7 @@ export class PluginHost {
                 event: {
                   type: "plugin-event",
                   pluginId: entry.id,
+                  ...(overlay && {generation}),
                   event,
                   payload,
                 },
@@ -2480,7 +2491,14 @@ export class PluginHost {
               ? undefined
               : setScreenPinHotkeysEnabled,
             onScreenPinHotkey: delivery?.subscribe ?? onScreenPinHotkey,
-            onOverlayAction,
+            onOverlayAction: (listener) => {
+              check(ownsOverlay && !overlayListener, "桌面浮窗监听已失效或重复。")
+              overlayListener = listener
+              listener(workbenchState())
+              return () => {
+                if (overlayListener === listener) overlayListener = undefined
+              }
+            },
             agentActivitySummary: () =>
               this.petActivity(this.ports.agentActivitySummary()),
             onAgentRunFinished: (listener) =>
@@ -2506,12 +2524,31 @@ export class PluginHost {
             },
             overlayPanel: process.env.MOON_DESKTOP_PID
               ? async (action, params) => {
+                  if (!ownsOverlay && ["destroy", "typing.disable", "bubble.hide"].includes(action)) return
+                  check(ownsOverlay, "浮窗提供者已变更。")
+                  if (action === "session.open") {
+                    check(typeof params?.id === "string" && /^[a-zA-Z0-9:_-]{8,160}$/.test(params.id),
+                      "无效的会话标识。")
+                    const sessions = [...this.entries.values()].find(item => item.enabled &&
+                      item.state === "active" && item.manifest?.workbenchModule === "sessions")
+                    check(sessions, "请先启用会话工作台。")
+                    const sessionGeneration = sessions.generation
+                    await sessions.application?.warm?.()
+                    const { url } = await this.workbench.openPage("/sessions/" + encodeURIComponent(params.id))
+                    check(ownsOverlay && entry.generation === generation, "浮窗提供者已变更。")
+                    check(sessions.state === "active" && sessions.generation === sessionGeneration,
+                      "会话工作台已变化，请重试。")
+                    return overlayPanel("browser.open", { url })
+                  }
+                  check(action !== "browser.open", "请使用会话打开入口。")
+                  if (action === "hotkeys.enable" || action === "hotkeys.disable") return
                   if (action === "main.open" && params?.route === "project") {
                     const project = await this.petProjectForTarget(
                       params.projectId,
                       params.cwd
                     )
-                    return overlayPanel(
+                    check(ownsOverlay && entry.generation === generation, "浮窗提供者已变更。")
+                    await overlayPanel(
                       "main.open",
                       project
                         ? {
@@ -2522,6 +2559,8 @@ export class PluginHost {
                           }
                         : { route: "main" }
                     )
+                    check(project?.id, "未定位到已登记项目，请检查项目管理插件及项目目录。")
+                    return
                   }
                   if (
                     action !== "main.open" ||
@@ -2530,6 +2569,7 @@ export class PluginHost {
                     return overlayPanel(action, params)
                   }
                   const project = await this.petProject(true)
+                  check(ownsOverlay && entry.generation === generation, "浮窗提供者已变更。")
                   return overlayPanel(
                     "main.open",
                     project
@@ -2552,6 +2592,50 @@ export class PluginHost {
             projects: this.projects,
             diagnostics: this.ports.diagnostics,
           })
+          if (overlay) {
+            check(process.env.MOON_DESKTOP_PID, "桌面浮窗需要 Moon 桌面宿主。")
+            const switches = this.ports.switchControl
+            const scope = entry.runtime.scope
+            const owner = switches.createSwitchOwner(entry.id, generation)
+            const available = () => ownsOverlay && entry.enabled && entry.generation === generation &&
+              scope.phase === "active" && !this.closed && !this.frozen
+            let pending = Promise.resolve()
+            let unsubscribe
+            let stopModules
+            await switches.enablePluginSwitch("overlayHotkeys", owner, async (enabled) => {
+              ownsOverlay = enabled
+              if (!enabled) {
+                unsubscribe?.()
+                stopModules?.()
+                overlayListener = undefined
+                await Promise.all([overlayPanel("hotkeys.disable"), overlayPanel("destroy")])
+                return
+              }
+              unsubscribe = onOverlayAction((message) => {
+                if (!available()) return
+                if (!["pet.panel", "pet.shape"].includes(message.action)) {
+                  overlayListener?.(message)
+                  return
+                }
+                pending = pending.then(async () => {
+                  if (!available()) return
+                  if (!entry.application && entry.starting) await entry.starting
+                  if (!available()) return
+                  const target = entry.application ?? application
+                  await target?.warm?.()
+                  if (!available()) return
+                  check(overlayListener, "桌面浮窗尚未就绪。")
+                  overlayListener(message)
+                }).catch(error => {
+                  if (available()) common.emit("desktop.error", safeError(error))
+                })
+              })
+              stopModules = this.workbench.observeAvailability(() => {
+                if (available()) overlayListener?.(workbenchState())
+              })
+              await overlayPanel("hotkeys.enable")
+            }, scope)
+          }
           const timeout = Math.min(
             Math.max(entry.manifest.activationTimeout ?? 30000, 1000),
             120000
@@ -2567,6 +2651,7 @@ export class PluginHost {
                 url,
                 timeout,
                 policy: this.runPolicy(entry),
+                overlay,
                 switchControl: this.ports.switchControl,
               }
             )
@@ -3083,8 +3168,8 @@ export class PluginHost {
     try {
       const targetPlugin = this.petProjectManagerPlugin()
       if (!targetPlugin) return
-      if (projectId) {
-        return { id: String(projectId), ...targetPlugin }
+      if (projectId && (await this.projects.list()).some(item => item.id === projectId)) {
+        return { id: projectId, ...targetPlugin }
       }
       if (cwd) {
         const matched = await this.projects.match(cwd)
@@ -3337,6 +3422,13 @@ export class PluginHost {
     }
     await this.mutate(async (document) => {
       assertBuild()
+      if (enabled && this.declaredCapabilities(entry).backend?.includes("desktop.petOverlay")) {
+        const other = [...this.entries.values()].find(candidate =>
+          candidate !== entry && candidate.manifest &&
+          (document.entries[candidate.id]?.enabled ?? candidate.enabled) &&
+          this.declaredCapabilities(candidate).backend?.includes("desktop.petOverlay"))
+        check(!other, "已有桌面浮窗提供者，请先停用 " + (other?.manifest?.name || other?.id || "当前插件") + "。")
+      }
       if ((document.entries[id]?.revision || 0) !== revision) {
         const latest = document.entries[id]
         if (latest) Object.assign(entry, latest)
@@ -3757,6 +3849,7 @@ export class PluginHost {
     this.sharedToolGateway.validateSharedTools(tools)
   }
   sharedChanged() {
+    this.workbench.notifyAvailability()
     this.sharedToolGateway.changed()
   }
   sharedToolCatalog() {
@@ -4379,6 +4472,16 @@ export class PluginHost {
         : entry.application?.resume?.())
     this.frozen = false
     this.sharedChanged()
+    for (const entry of this.entries.values()) {
+      if (entry.enabled && entry.state === "active" && entry.application?.restoreOverlay) {
+        try {
+          await entry.application.restoreOverlay()
+        } catch (error) {
+          entry.error = safeError(error)
+          this.ports.notify?.({ operation: "$desktopPluginError", pluginId: entry.id, message: entry.error })
+        }
+      }
+    }
     await this.initialize()
   }
 }

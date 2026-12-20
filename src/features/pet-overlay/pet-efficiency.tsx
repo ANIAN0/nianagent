@@ -1,12 +1,19 @@
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
+import { X } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
-import { Input } from "@/components/ui/input"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
+import { listenOverlayEvent } from "./pet-overlay-bridge"
 
 type Clip = { id: string; text: string }
 type Snippet = Clip & {
@@ -38,26 +45,19 @@ function subscribeLibrary(
   event: "snippet.invalidated" | "prefs.updated" | "clipboard.invalidated",
   update: (payload: unknown) => void
 ) {
-  return listen<{
-    type: string
-    pluginId: string
-    event: string
-    payload?: unknown
-  }>("moon://plugins-state", ({ payload }) => {
-    if (
-      payload?.type === "plugin-event" &&
-      typeof payload.pluginId === "string" &&
-      payload.event === event
-    )
-      update(payload.payload)
+  return listenOverlayEvent((data) => {
+    if (data.event === event) update(data.payload)
   })
 }
 
 let settingWatch = Promise.resolve<unknown>(undefined)
-function setWatch(source: Source | null) {
+function setWatch(source: Source | null, current: () => boolean = () => true) {
   const next = settingWatch
     .catch(() => {})
-    .then(() => invoke<Status>("pet_clipboard_watch", { source }))
+    .then(() => {
+      if (!current()) throw new Error("剪贴板来源已变更。")
+      return invoke<Status>("pet_clipboard_watch", { source })
+    })
   settingWatch = next
   return next
 }
@@ -73,10 +73,13 @@ function useClipboard(refreshKey: number) {
   useEffect(() => {
     let closed = false
     let running = false
+    setResult(undefined)
+    setError("")
     let pending = false
     let status: Status | undefined
     let fallback = false
     let selected: Source
+    let limit: number | undefined
 
     async function refresh() {
       if (closed || !status) return
@@ -97,7 +100,7 @@ function useClipboard(refreshKey: number) {
         } catch (reason) {
           if (closed) return
           if (status.source !== "system") throw reason
-          status = await setWatch("local")
+          status = await setWatch("local", () => !closed)
           fallback = true
           if (closed) return
           items = (await library<{ items: Clip[] }>("clipboardLocalList")).items
@@ -126,7 +129,6 @@ function useClipboard(refreshKey: number) {
     const prefs = subscribeLibrary("prefs.updated", (value) => {
       if (
         closed ||
-        !status ||
         !value ||
         typeof value !== "object" ||
         !("overlay" in value)
@@ -137,7 +139,15 @@ function useClipboard(refreshKey: number) {
           overlay?: { clipboardSource?: Source; clipboardLimit?: number }
         }
       ).overlay
-      if (!overlay || (overlay.clipboardSource ?? "system") === selected) return
+      if (!overlay) return
+      if ((overlay.clipboardSource ?? "system") === selected) {
+        if (limit !== overlay.clipboardLimit && status?.source === "local") {
+          limit = overlay.clipboardLimit
+          void refresh()
+        }
+        return
+      }
+      closed = true
       setResult(undefined)
       setSourceRevision((revision) => revision + 1)
     })
@@ -150,8 +160,9 @@ function useClipboard(refreshKey: number) {
           overlay: { clipboardSource?: Source; clipboardLimit?: number }
         }>("prefsGet")
         if (closed) return
+        limit = overlay.clipboardLimit
         selected = overlay.clipboardSource ?? "system"
-        status = await setWatch(selected)
+        status = await setWatch(selected, () => !closed)
         fallback = selected === "system" && status.source === "local"
         await refresh()
       } catch (reason) {
@@ -230,7 +241,7 @@ function useRowFeedback() {
 
 export function ClipboardTab() {
   const [reload, setReload] = useState(0)
-  const [confirmClear, setConfirmClear] = useState(false)
+  const [clearEpoch, setClearEpoch] = useState<number>()
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState("")
   const clipboard = useClipboard(reload)
@@ -238,6 +249,8 @@ export function ClipboardTab() {
 
   const snapshot = clipboard.result
   const source = snapshot?.status.source
+  const confirmClear =
+    clearEpoch !== undefined && clearEpoch === snapshot?.status.epoch
   const local = source === "local"
   const entries = snapshot?.items ?? []
 
@@ -261,6 +274,7 @@ export function ClipboardTab() {
   }
 
   async function clearCurrent() {
+    if (!snapshot || !confirmClear) return
     setBusy(true)
     setActionError("")
     try {
@@ -269,7 +283,7 @@ export function ClipboardTab() {
       } else {
         await library("clipboardLocalClear")
       }
-      setConfirmClear(false)
+      setClearEpoch(undefined)
     } catch (error) {
       setActionError(describeError(error))
     } finally {
@@ -315,7 +329,7 @@ export function ClipboardTab() {
               type="button"
               variant="outline"
               size="xs"
-              onClick={() => setConfirmClear(false)}
+              onClick={() => setClearEpoch(undefined)}
             >
               取消
             </Button>
@@ -326,7 +340,7 @@ export function ClipboardTab() {
             variant="outline"
             size="xs"
             disabled={busy || !canClear}
-            onClick={() => setConfirmClear(true)}
+            onClick={() => setClearEpoch(snapshot?.status.epoch)}
           >
             清空
           </Button>
@@ -444,6 +458,7 @@ export function ClipboardTab() {
 }
 
 export function SnippetsTab() {
+  const search = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState("")
   const [reload, setReload] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -463,14 +478,31 @@ export function SnippetsTab() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="px-3 py-2.5">
-        <Input
-          aria-label="搜索常用文本"
-          placeholder="搜索常用文本…"
-          className="h-8 min-w-0 rounded-lg text-xs"
-          value={query}
-          maxLength={200}
-          onChange={(event) => setQuery(event.target.value)}
-        />
+        <InputGroup>
+          <InputGroupInput
+            ref={search}
+            aria-label="搜索常用文本"
+            placeholder="搜索常用文本…"
+            className="text-xs"
+            value={query}
+            maxLength={200}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          {query && (
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton
+                size="icon-xs"
+                aria-label="清空搜索"
+                onClick={() => {
+                  setQuery("")
+                  search.current?.focus()
+                }}
+              >
+                <X />
+              </InputGroupButton>
+            </InputGroupAddon>
+          )}
+        </InputGroup>
       </div>
 
       {errorText && (
@@ -518,6 +550,7 @@ export function SnippetsTab() {
             return (
               <div key={item.id} className="pet-session-row items-start">
                 <p
+                  id={`snippet-${item.id}`}
                   className="line-clamp-4 min-w-0 flex-1 text-xs leading-relaxed break-words whitespace-pre-wrap"
                   title={item.text}
                 >
@@ -533,6 +566,7 @@ export function SnippetsTab() {
                 </p>
                 <Button
                   type="button"
+                  aria-describedby={`snippet-${item.id}`}
                   variant="outline"
                   size="xs"
                   disabled={busy}

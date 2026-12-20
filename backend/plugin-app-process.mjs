@@ -100,6 +100,7 @@ export function createProcessApplication(build, runtime, options) {
     paused = false,
     keepAlive = false
   let policy = options.policy ?? "demand"
+  let restoreOverlay = false
   let taskLeases = 0
   let activity = 0
   let status = "按需启动"
@@ -157,6 +158,7 @@ export function createProcessApplication(build, runtime, options) {
       !booting &&
       !taskLeases &&
       !keepAlive &&
+      !(options.overlay && services.size) &&
       !activity &&
       !hostWork.size &&
       ![...services.values()].some((service) => service.keep) &&
@@ -392,7 +394,7 @@ export function createProcessApplication(build, runtime, options) {
                 packet.args?.[0] === false) ||
               (packet.group === "desktop" &&
                 packet.key === "overlayPanel" &&
-                ["destroy", "hotkeys.disable"].includes(packet.args?.[0])) ||
+                ["destroy", "hotkeys.disable", "typing.disable", "bubble.hide"].includes(packet.args?.[0])) ||
               (packet.group === "workbench" &&
                 (packet.key === "close" ||
                   (packet.key === "connection" && packet.args?.[0] === true))))
@@ -488,6 +490,8 @@ export function createProcessApplication(build, runtime, options) {
               const panelHotkey =
                 packet.key === "overlayPanel" &&
                 ["hotkeys.enable", "hotkeys.disable"].includes(args[0])
+              // Overlay shortcuts belong to the enabled provider, across worker restarts.
+              if (panelHotkey && options.overlay) return
               if (desktopSwitches.has(packet.key) || panelHotkey) {
                 const owner = workerSwitches.get(handle)
                 check(owner && !owner.exited, "桌面插件进程已退出。")
@@ -832,7 +836,7 @@ export function createProcessApplication(build, runtime, options) {
           tasks ||
           calls.size ||
           hostWork.size ||
-          desktopSubscriptions.size ||
+          (options.overlay ? services.size : desktopSubscriptions.size) ||
           [...services.values()].some((service) => service.keep)
         ),
       }
@@ -874,8 +878,23 @@ export function createProcessApplication(build, runtime, options) {
     async quiesce() {
       paused = true
       clearTimeout(idle)
+      // Freeze stops the worker itself. Only restore a previously visible provider
+      // once the host scope is active and can supervise its native process again.
+      if (options.overlay && (processHandle || booting) && !closing) {
+        restoreOverlay = true
+        await release()
+        return
+      }
       if (processHandle) await bounded(request(processHandle, "quiesce"), 7000)
     },
+    ...(options.overlay && {
+      async restoreOverlay() {
+        if (!restoreOverlay) return
+        restoreOverlay = false
+        await start()
+        scheduleIdle()
+      },
+    }),
     async resume() {
       if (processHandle) await bounded(request(processHandle, "resume"), 7000)
       paused = false

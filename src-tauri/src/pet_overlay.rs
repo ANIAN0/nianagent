@@ -32,6 +32,7 @@ pub struct OverlayRuntime {
     panel_focused: AtomicBool,
     owner_generation: Mutex<u64>,
     hide_sequence: AtomicU64,
+    bubble_sequence: AtomicU64,
     last_bubble: Mutex<Option<serde_json::Value>>,
     pub(crate) typing_sentence: Mutex<Option<(u64, String)>>,
 }
@@ -46,6 +47,7 @@ impl OverlayRuntime {
             panel_focused: AtomicBool::new(false),
             owner_generation: Mutex::new(0),
             hide_sequence: AtomicU64::new(0),
+            bubble_sequence: AtomicU64::new(0),
             last_bubble: Mutex::new(None),
             typing_sentence: Mutex::new(None),
         }
@@ -281,6 +283,10 @@ fn destroy_panel(app: &AppHandle, runtime: &OverlayRuntime) -> Result<(), String
     if let Some(bubble) = app.get_webview_window(BUBBLE_LABEL) {
         let _ = bubble.destroy();
     }
+    release_panel_view(app, runtime)
+}
+
+fn release_panel_view(app: &AppHandle, runtime: &OverlayRuntime) -> Result<(), String> {
     if let Some(panel) = app.get_webview_window(PANEL_LABEL) {
         #[cfg(windows)]
         crate::pet_clipboard::stop(&panel);
@@ -325,6 +331,10 @@ pub fn control_panel(
             app.emit_to("main", "moon://open-pending-approvals", ())
                 .map_err(|error| error.to_string())
         }
+        Some("browser.open") => {
+            let url = params["url"].as_str().ok_or("缺少本机会话地址。")?;
+            crate::models::open_local_url(url.to_owned())
+        }
         Some("main.open") => {
             let route = params["route"].as_str().ok_or("缺少主窗口路由。")?;
             if !matches!(
@@ -348,7 +358,10 @@ pub fn control_panel(
             Ok(())
         }
         Some("toggle") => toggle_panel(app, &runtime, params, generation),
-        Some("bubble.update") => update_bubble(app, &runtime, params),
+        Some("bubble.update") => {
+            runtime.bubble_sequence.fetch_add(1, Ordering::AcqRel);
+            update_bubble(app, &runtime, params)
+        }
         Some("bubble.hide") => hide_bubble(app, &runtime),
         #[cfg(windows)]
         Some("typing.enable") => crate::pet_typing::set_enabled(app, true),
@@ -511,7 +524,7 @@ fn hide_panel(panel: &tauri::WebviewWindow, generation: u64) -> Result<(), Strin
             .get_webview_window(PANEL_LABEL)
             .is_some_and(|panel| matches!(panel.is_visible(), Ok(false)))
         {
-            if let Err(error) = destroy_panel(&app, &runtime) {
+            if let Err(error) = release_panel_view(&app, &runtime) {
                 log::warn!("闲置浮窗面板销毁失败：{error}");
             }
         }
@@ -577,7 +590,12 @@ pub async fn pet_panel_library(
     }
     if !matches!(
         operation.as_str(),
-        "prefsGet" | "clipboardLocalList" | "clipboardLocalClear" | "snippetList" | "snippetSave"
+        "provider"
+            | "prefsGet"
+            | "clipboardLocalList"
+            | "clipboardLocalClear"
+            | "snippetList"
+            | "snippetSave"
     ) {
         return Err("当前面板无法执行此操作。".into());
     }
@@ -588,6 +606,11 @@ pub async fn pet_panel_library(
         let plugin = overlay_provider(&plugins)
             .filter(|item| item["state"] == "active")
             .ok_or("请先启用桌面浮窗插件。")?;
+        if operation == "provider" {
+            return Ok(serde_json::json!({
+                "id": plugin["id"], "generation": plugin["generation"],
+            }));
+        }
         let result = backend.internal(
             "pluginCall",
             serde_json::json!({
@@ -891,6 +914,23 @@ fn hide_bubble(app: &AppHandle, runtime: &OverlayRuntime) -> Result<(), String> 
         );
         if bubble.is_visible().unwrap_or(false) {
             bubble.hide().map_err(|error| error.to_string())?;
+            let sequence = runtime.bubble_sequence.fetch_add(1, Ordering::AcqRel) + 1;
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(120)).await;
+                let runtime = app.state::<OverlayRuntime>();
+                let _owner = runtime
+                    .owner_generation
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if runtime.bubble_sequence.load(Ordering::Acquire) == sequence {
+                    if let Some(view) = app.get_webview_window(BUBBLE_LABEL) {
+                        if matches!(view.is_visible(), Ok(false)) {
+                            let _ = view.destroy();
+                        }
+                    }
+                }
+            });
         }
     }
     Ok(())

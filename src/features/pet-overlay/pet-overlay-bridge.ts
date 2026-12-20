@@ -41,8 +41,56 @@ export interface AgentStatePayload {
 interface PluginStateMessage {
   type?: string
   pluginId?: string
+  generation?: number
   event?: string
   payload?: unknown
+}
+
+export async function listenOverlayEvent(
+  handler: (data: PluginStateMessage) => void
+) {
+  const provider = await invoke<{ id: string; generation: number }>(
+    "pet_panel_library",
+    {
+      operation: "provider",
+      input: {},
+    }
+  )
+  return listen<PluginStateMessage>("moon://plugins-state", ({ payload }) => {
+    if (
+      payload?.type === "plugin-event" &&
+      payload.pluginId === provider.id &&
+      payload.generation === provider.generation
+    )
+      handler(payload)
+  })
+}
+
+function validSessions(value: Record<string, unknown>) {
+  if (
+    typeof value.source !== "string" ||
+    !["moon", "codex", "antigravity", "all"].includes(value.source)
+  )
+    return false
+  if (value.available === false) return typeof value.reason === "string"
+  return (
+    value.available === true &&
+    (value.copyMode === "id" || value.copyMode === "prompt") &&
+    Array.isArray(value.items) &&
+    value.items.length <= 8 &&
+    value.items.every(
+      (item) =>
+        item &&
+        [
+          "sessionId",
+          "shortId",
+          "source",
+          "title",
+          "project",
+          "updatedAt",
+        ].every((key) => typeof item[key] === "string")
+    )
+  )
 }
 
 export async function fetchOverlayPerf(): Promise<PetOverlayPerfSnapshot> {
@@ -76,25 +124,37 @@ export function subscribeOverlayEvents(handlers: {
   let unlisten: UnlistenFn | null = null
   let disposed = false
 
-  void listen<PluginStateMessage>("moon://plugins-state", (event) => {
-    const data = event.payload
-    if (
-      !data ||
-      data.type !== "plugin-event" ||
-      typeof data.pluginId !== "string"
-    )
-      return
-    if (data.event === "recent-sessions" && data.payload) {
+  void listenOverlayEvent((data) => {
+    if (!data.payload || typeof data.payload !== "object") return
+    const value = data.payload as Record<string, unknown>
+    if (data.event === "recent-sessions" && validSessions(value)) {
       handlers.onSessions?.(data.payload as OverlaySessionsPayload)
-    } else if (data.event === "copy-mode" && data.payload) {
+    } else if (
+      data.event === "copy-mode" &&
+      (value.copyMode === "id" ||
+        value.copyMode === "prompt" ||
+        typeof value.error === "string")
+    ) {
       handlers.onCopyMode?.(
         data.payload as { copyMode?: CopyMode; error?: string }
       )
-    } else if (data.event === "action-error" && data.payload) {
+    } else if (
+      data.event === "action-error" &&
+      typeof value.error === "string"
+    ) {
       handlers.onActionError((data.payload as { error: string }).error)
-    } else if (data.event === "frontend-perf" && data.payload) {
+    } else if (
+      data.event === "frontend-perf" &&
+      ["fps", "heap", "resources"].every((key) => Number.isFinite(value[key]))
+    ) {
       handlers.onFrontendPerf?.(data.payload as FrontendPerfPayload)
-    } else if (data.event === "agent-state" && data.payload) {
+    } else if (
+      data.event === "agent-state" &&
+      typeof value.phase === "string" &&
+      ["activeRuns", "runningTools", "pendingApprovals"].every((key) =>
+        Number.isFinite(value[key])
+      )
+    ) {
       handlers.onAgentState?.(data.payload as AgentStatePayload)
     }
   })

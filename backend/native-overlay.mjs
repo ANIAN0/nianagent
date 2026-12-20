@@ -47,6 +47,7 @@ export function overlayPanel(action, params = {}) {
       "toggle",
       "destroy",
       "main.open",
+      "browser.open",
       "approvals.open",
       "hotkeys.enable",
       "hotkeys.disable",

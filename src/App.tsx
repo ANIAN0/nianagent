@@ -173,7 +173,7 @@ export default function App() {
         const match = await resolvePluginAlias(alias, pluginId, signal)
         if (!match || signal.aborted) return
         if (match.host === "workbench") {
-          await openWorkbenchPage(match.pluginId, match.pageId)
+          await openWorkbenchPage(match.pluginId, match.pageId, projectId)
         } else {
           showPlugins(() =>
             navigatePlugin(

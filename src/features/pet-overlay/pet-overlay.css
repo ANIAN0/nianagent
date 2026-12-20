@@ -107,11 +107,13 @@
   width: 100%;
   text-align: left;
 }
-.pet-speech strong {
-  display: block;
-  overflow: hidden;
+.pet-speech-reply strong {
+  display: flex;
+  gap: 4px;
   white-space: nowrap;
-  text-overflow: ellipsis;
+  padding-right: 24px;
+  color: var(--muted-foreground);
+  font-size: 11px;
 }
 .pet-speech small {
   color: var(--muted-foreground);
@@ -127,11 +129,7 @@
 .pet-speech i[data-attention="true"] {
   background: var(--status-warning);
 }
-.pet-speech-reply strong {
-  padding-right: 24px;
-  color: var(--muted-foreground);
-  font-size: 11px;
-}
+.pet-speech-project .pet-speech-text,
 .pet-speech-reply .pet-speech-text {
   -webkit-line-clamp: 2;
 }
