@@ -633,7 +633,8 @@ export class PublishedPlugins {
       if (failures.length)
         throw new AggregateError(
           [error, ...failures],
-          `${safeError(error)} 回滚未完成：${safeError(failures[0])}`
+          `${safeError(error)} 回滚未完成：${safeError(failures[0])}`,
+          { cause: error }
         )
       throw error
     }
