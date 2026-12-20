@@ -156,7 +156,10 @@ export function createPluginRuntime(entry, common, privileged) {
       closing = (async () => {
         const errors = []
         for (const [action, ms] of [
-          [applicationClose, 5100],
+          [
+            applicationClose,
+            Math.max(5100, (entry.manifest?.appCloseMs ?? 0) + 1100),
+          ],
           [() => lifecycle.run("dispose"), 1500],
           [
             () =>

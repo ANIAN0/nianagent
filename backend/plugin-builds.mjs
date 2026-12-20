@@ -333,7 +333,10 @@ async function packageMetadata(directory, allowIncompatible = false) {
       moon.appCloseMs === undefined ||
         (Number.isSafeInteger(moon.appCloseMs) &&
           moon.appCloseMs >= 1000 &&
-          moon.appCloseMs <= 4000),
+          moon.appCloseMs <=
+            (moon.capabilities?.backend?.includes("processes.closeExec")
+              ? 10000
+              : 4000)),
       "按需应用退出时间无效。"
     )
     if (moon.piTools !== undefined) {

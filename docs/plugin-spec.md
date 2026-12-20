@@ -223,7 +223,7 @@ app 入口可以在本机回环地址托管独立工作台页面（mcp-service �
 
 每次 `activate(host)` 获得独立的生命周期作用域。完整签名见 [PluginHostContext](../backend/plugin-app.d.mts)。`host.scope.guard()` 检查当前是否接受业务，`onDispose` 登记资源回收，`setTimeout` 和 `setInterval` 返回取消函数。宿主在停用时中止作用域信号。
 
-`host.processes.exec` 接受可执行文件和 argv 数组，返回退出码、stdout、stderr 和耗时。二进制输出选择 `encoding: "buffer"`。常驻服务使用 `supervise`，明确声明冻结时保留或停止。需要 Windows Job Object 保护时设置 `requireManaged: true`，缺少启动器会拒绝执行。
+`host.processes.exec` 接受可执行文件和 argv 数组，返回退出码、stdout、stderr 和耗时。二进制输出选择 `encoding: "buffer"`。按需后台可声明 `appCloseMs`（默认 2000，范围 1000–4000 毫秒），声明 `processes.closeExec` 后上限为 10000 毫秒。关闭时仅清理本插件创建的资源。空闲可回收的子进程可组合 `onQuiesce: "stop"` 和 `onUpdate: "stop"`，已受理的执行仍由宿主等待。常驻服务使用 `supervise`，明确声明冻结时保留或停止。需要 Windows Job Object 保护时设置 `requireManaged: true`，缺少启动器会拒绝执行。
 
 `host.tasks.run` 按 key 阻止重复执行。任务可以通过回调中的 `exec` 执行同一冻结策略的命令，通过 `report` 更新进度；`handle.done` 在成功、失败和取消时均返回终态快照。全局诊断会显示 `safeSummary`、任务类别和进程名称，请使用固定业务文案。
 

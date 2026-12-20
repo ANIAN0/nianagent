@@ -689,8 +689,10 @@ export function createProcessApplication(build, runtime, options) {
       if (!instance) return
       try {
         await bounded(request(instance, "close"), spec.appCloseMs ?? 2000)
-      } catch {
-        // The process supervisor still owns forced cleanup.
+      } catch (error) {
+        // A forced local stop cannot confirm external cleanup.
+        if (runtime.closeExec)
+          console.warn("插件退出清理未确认", build.id, error?.name)
       } finally {
         await instance.stop()
         await Promise.all(

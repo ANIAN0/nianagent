@@ -3815,7 +3815,7 @@ export class PluginHost {
                 "插件资源释放未确认，请重新停用；仍未确认时请重启Moon。"
               )
           })(),
-          12000
+          Math.max(12000, (entry.manifest?.appCloseMs ?? 0) + 8000)
         )
         entry.runtime = undefined
         entry.application = undefined
