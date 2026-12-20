@@ -1,4 +1,4 @@
-import { mkdir, readFile } from "node:fs/promises"
+import { mkdir, readFile, rename } from "node:fs/promises"
 import { join } from "node:path"
 import lockfile from "proper-lockfile"
 import { replaceJson, withAcquiredLock } from "./atomic-file.mjs"
@@ -11,18 +11,28 @@ export const inFlightScheduleRun = (run) =>
 const month = 30 * 24 * 60 * 60 * 1000
 
 export function savedScheduleTask(task) {
-  const { anchor: _anchor, targetAt: _targetAt, ...result } = task
+  const {
+    seals: _seals,
+    anchor: _anchor,
+    targetAt: _targetAt,
+    ...result
+  } = task
   return { ...result, lastRunStatus: null }
 }
 
 export function savedScheduleRun(run) {
-  const { epoch: _epoch, definition: _definition, ...result } = run
+  const {
+    seals: _seals,
+    epoch: _epoch,
+    definition: _definition,
+    ...result
+  } = run
   return result
 }
 
-function validateDocument(data) {
+function validateDocument(data, isolate = false) {
   if (
-    data?.version !== 1 ||
+    data?.version !== 2 ||
     !Array.isArray(data.tasks) ||
     !Array.isArray(data.runs) ||
     !Array.isArray(data.receipts)
@@ -33,46 +43,108 @@ function validateDocument(data) {
     !/^[a-zA-Z0-9_-]{1,128}$/.test(data.ownerEpoch)
   )
     throw new Error("invalid schedule owner")
-  const taskIds = new Set()
-  for (const task of data.tasks) {
-    assertSchema(schemas.ScheduleTask, savedScheduleTask(task))
-    normalizeScheduleTiming(task.timing)
-    if (
-      taskIds.has(task.id) ||
-      (task.state === "active") !== (task.nextRunAt !== null) ||
-      (task.nextRunAt !== null &&
-        !Number.isFinite(Date.parse(task.nextRunAt))) ||
-      (task.timing.kind === "every" && !Number.isSafeInteger(task.anchor)) ||
-      (task.timing.kind === "at" && !Number.isSafeInteger(task.targetAt))
-    )
-      throw new Error("invalid schedule task")
-    taskIds.add(task.id)
-  }
-  const runIds = new Set()
-  for (const run of data.runs) {
-    assertSchema(schemas.ScheduleRun, savedScheduleRun(run))
-    if (runIds.has(run.id) || !taskIds.has(run.taskId))
-      throw new Error("invalid schedule run")
-    if (inFlightScheduleRun(run)) {
-      assertSchema(schemas.ScheduleDefinition, run.definition)
-      if (!run.epoch || !run.sessionId || !run.clientRequestId)
-        throw new Error("invalid run identity")
+  const quarantine = (data.quarantine ??= [])
+  if (!Array.isArray(quarantine)) throw new Error("invalid quarantine")
+  function keepValid(group, key, validate) {
+    const counts = new Map()
+    for (const item of data[group]) {
+      const id = key(item)
+      counts.set(id, (counts.get(id) ?? 0) + 1)
     }
-    runIds.add(run.id)
+    data[group] = data[group].filter((item) => {
+      try {
+        if (counts.get(key(item)) !== 1) throw new Error("duplicate record")
+        validate(item)
+        return true
+      } catch (error) {
+        if (!isolate) throw error
+        quarantine.push({ group, item })
+        if (group === "runs") {
+          const task = data.tasks.find((t) => t.id === item?.taskId)
+          if (task?.state === "active") {
+            task.state = "paused"
+            task.nextRunAt = null
+            task.revision++
+          }
+        }
+        return false
+      }
+    })
   }
+  const taskIds = new Set()
+  keepValid(
+    "tasks",
+    (t) => t?.id,
+    (task) => {
+      assertSchema(schemas.ScheduleTask, savedScheduleTask(task))
+      normalizeScheduleTiming(task.timing)
+      if (
+        (task.timing.kind === "manual") !== (task.state === "manual") ||
+        (task.steps
+          ? !task.steps.length ||
+            !Array.isArray(task.seals) ||
+            task.seals.length !== task.steps.length ||
+            task.seals.some((seal) => !/^[a-f0-9]{64}$/.test(seal?.provider))
+          : !task.prompt ||
+            !task.workspaceId ||
+            !task.connectionId ||
+            !task.modelId ||
+            !task.permissionMode ||
+            !task.thinking)
+      )
+        throw new Error("invalid task definition")
+      if (
+        taskIds.has(task.id) ||
+        (task.state === "active") !== (task.nextRunAt !== null) ||
+        (task.nextRunAt !== null &&
+          !Number.isFinite(Date.parse(task.nextRunAt))) ||
+        (task.timing.kind === "every" && !Number.isSafeInteger(task.anchor)) ||
+        (task.timing.kind === "at" && !Number.isSafeInteger(task.targetAt))
+      )
+        throw new Error("invalid schedule task")
+      taskIds.add(task.id)
+    }
+  )
+  const runIds = new Set()
+  keepValid(
+    "runs",
+    (r) => r?.id,
+    (run) => {
+      assertSchema(schemas.ScheduleRun, savedScheduleRun(run))
+      if (runIds.has(run.id) || !taskIds.has(run.taskId))
+        throw new Error("invalid schedule run")
+      if (inFlightScheduleRun(run)) {
+        assertSchema(schemas.ScheduleDefinition, run.definition)
+        if (
+          !run.epoch ||
+          (run.definition.steps &&
+            (!Array.isArray(run.seals) ||
+              !Array.isArray(run.progress) ||
+              run.seals.length !== run.definition.steps.length)) ||
+          (!run.definition.steps && (!run.sessionId || !run.clientRequestId))
+        )
+          throw new Error("invalid run identity")
+      }
+      runIds.add(run.id)
+    }
+  )
   const requests = new Set()
-  for (const { fingerprint, savedAt, receipt } of data.receipts) {
-    assertSchema(schemas.ScheduleReceipt, receipt)
-    const key = `${receipt.operation}:${receipt.requestId}`
-    if (
-      requests.has(key) ||
-      !/^[a-f0-9]{64}$/.test(fingerprint) ||
-      !Number.isSafeInteger(savedAt) ||
-      receipt.state === "unknown"
-    )
-      throw new Error("invalid schedule receipt")
-    requests.add(key)
-  }
+  keepValid(
+    "receipts",
+    (row) => [row?.receipt?.operation, row?.receipt?.requestId].join(":"),
+    ({ fingerprint, savedAt, receipt }) => {
+      assertSchema(schemas.ScheduleReceipt, receipt)
+      const key = `${receipt.operation}:${receipt.requestId}`
+      if (
+        requests.has(key) ||
+        !/^[a-f0-9]{64}$/.test(fingerprint) ||
+        !Number.isSafeInteger(savedAt) ||
+        receipt.state === "unknown"
+      )
+        throw new Error("invalid schedule receipt")
+      requests.add(key)
+    }
+  )
 }
 
 function prune(data, now) {
@@ -85,7 +157,7 @@ function prune(data, now) {
     if (
       count === 1 ||
       inFlightScheduleRun(run) ||
-      run.status === "unknown" ||
+      (run.status === "unknown" && !run.acknowledged) ||
       (count <= 200 && Date.parse(run.startedAt) >= now - month)
     )
       keep.add(run.id)
@@ -100,14 +172,42 @@ export class ScheduleStore {
     this.file = join(directory, "schedules.json")
   }
 
-  async read() {
+  async read(locked = false) {
     try {
       const data = JSON.parse(await readFile(this.file, "utf8"))
-      validateDocument(data)
+      if (
+        Number.isSafeInteger(data?.version) &&
+        data.version < 2 &&
+        data.version > 0
+      ) {
+        if (locked)
+          await rename(
+            this.file,
+            join(
+              this.directory,
+              "schedules.unsupported-" + Date.now() + ".json"
+            )
+          )
+        return {
+          version: 2,
+          tasks: [],
+          runs: [],
+          receipts: [],
+          quarantine: [{ group: "unsupported", version: data.version }],
+        }
+      }
+      if (data?.version !== 2)
+        throw operationError(
+          "schedule_version",
+          "任务中心仅支持 v2 数据，请检查 schedules.json 的版本。",
+          "reload"
+        )
+      validateDocument(data, true)
       return data
     } catch (error) {
+      if (error.issue?.code === "schedule_version") throw error
       if (error.code === "ENOENT")
-        return { version: 1, tasks: [], runs: [], receipts: [] }
+        return { version: 2, tasks: [], runs: [], receipts: [] }
       throw Object.assign(
         operationError(
           "schedule_storage",
@@ -128,11 +228,12 @@ export class ScheduleStore {
     })
     return withAcquiredLock(unlock, async (committed) => {
       signal?.throwIfAborted()
-      const data = await this.read()
+      const data = await this.read(true)
       const now = Date.now()
       const outcome = await change(data, now)
       if (outcome.changed) {
         prune(data, now)
+        validateDocument(data)
         await replaceJson(this.file, data, { signal })
         committed()
       }

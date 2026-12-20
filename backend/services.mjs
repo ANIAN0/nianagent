@@ -246,6 +246,33 @@ export class MoonServices {
     )
     recordStep("conversations")
     this.schedules = new ScheduleService(directory, {
+      plugins: this.plugins,
+      stopAgent: (sessionId, runId) =>
+        this.conversations.stop(sessionId, runId),
+      answer: async (id, runId) => {
+        const record = await this.conversationStore.get(id)
+        const entries = (
+          await this.conversations.fileManager(record)
+        ).getEntries()
+        const end = entries.findLastIndex(
+          (e) =>
+            e.type === "custom" &&
+            e.customType === "moon-run-result" &&
+            e.data?.runId === runId
+        )
+        if (end < 0) throw new Error("未找到会话结果")
+        const answer = entries
+          .slice(0, end)
+          .findLast(
+            (e) => e.type === "message" && e.message.role === "assistant"
+          )
+        return (
+          answer?.message.content
+            .filter((item) => item.type === "text")
+            .map((item) => item.text)
+            .join("\n") ?? ""
+        )
+      },
       validate: async (definition, signal) => {
         const workspace = await this.workspaces.get(
           definition.workspaceId,

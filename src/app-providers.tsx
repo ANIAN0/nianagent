@@ -1,9 +1,5 @@
 import type { ReactNode } from "react"
 import {
-  DesktopServiceProvider,
-  useDesktopLifecycle,
-} from "@/features/settings/desktop-service"
-import {
   maintenanceWritesFrozen,
   useMaintenanceFrozen,
 } from "@/lib/maintenance/maintenance-coordinator"
@@ -60,47 +56,44 @@ export function AppProviders({
   materialService,
   children,
 }: AppProvidersProps) {
-  const desktop = useDesktopLifecycle()
   const writesFrozen = useMaintenanceFrozen()
 
   return (
-    <DesktopServiceProvider value={desktop}>
-      <div
-        className="contents"
-        data-maintenance-frozen={writesFrozen}
-        onBeforeInputCapture={(event) => {
-          if (maintenanceWritesFrozen()) event.preventDefault()
-        }}
-        onPasteCapture={(event) => {
-          if (maintenanceWritesFrozen()) event.preventDefault()
-        }}
-        onDropCapture={(event) => {
-          if (maintenanceWritesFrozen()) event.preventDefault()
-        }}
-      >
-        <PermissionServiceContext.Provider value={permissionService}>
-          <CommandServiceContext.Provider value={commandService}>
-            <NavigationBoundaryContext.Provider value={navigation}>
-              <SessionServiceContext.Provider value={sessionService}>
-                <MaterialServiceContext.Provider value={materialService}>
-                  <MaterialRuntimeContext.Provider value={materialRuntime}>
-                    <PermissionControlContext.Provider
-                      value={(slotProps: PermissionControlSlotProps) => (
-                        <SessionPermissionControl
-                          key={slotProps.sessionId}
-                          {...slotProps}
-                        />
-                      )}
-                    >
-                      {children}
-                    </PermissionControlContext.Provider>
-                  </MaterialRuntimeContext.Provider>
-                </MaterialServiceContext.Provider>
-              </SessionServiceContext.Provider>
-            </NavigationBoundaryContext.Provider>
-          </CommandServiceContext.Provider>
-        </PermissionServiceContext.Provider>
-      </div>
-    </DesktopServiceProvider>
+    <div
+      className="contents"
+      data-maintenance-frozen={writesFrozen}
+      onBeforeInputCapture={(event) => {
+        if (maintenanceWritesFrozen()) event.preventDefault()
+      }}
+      onPasteCapture={(event) => {
+        if (maintenanceWritesFrozen()) event.preventDefault()
+      }}
+      onDropCapture={(event) => {
+        if (maintenanceWritesFrozen()) event.preventDefault()
+      }}
+    >
+      <PermissionServiceContext.Provider value={permissionService}>
+        <CommandServiceContext.Provider value={commandService}>
+          <NavigationBoundaryContext.Provider value={navigation}>
+            <SessionServiceContext.Provider value={sessionService}>
+              <MaterialServiceContext.Provider value={materialService}>
+                <MaterialRuntimeContext.Provider value={materialRuntime}>
+                  <PermissionControlContext.Provider
+                    value={(slotProps: PermissionControlSlotProps) => (
+                      <SessionPermissionControl
+                        key={slotProps.sessionId}
+                        {...slotProps}
+                      />
+                    )}
+                  >
+                    {children}
+                  </PermissionControlContext.Provider>
+                </MaterialRuntimeContext.Provider>
+              </MaterialServiceContext.Provider>
+            </SessionServiceContext.Provider>
+          </NavigationBoundaryContext.Provider>
+        </CommandServiceContext.Provider>
+      </PermissionServiceContext.Provider>
+    </div>
   )
 }

@@ -30,6 +30,13 @@ export const transportRecoveryByOperation = {
   pluginPackageStatus: "reload",
   pluginPackageCancel: "check",
   pluginRecover: "check",
+  scheduleReview: "reload",
+  scheduleActions: "reload",
+  schedulePickPath: "none",
+  scheduleApps: "reload",
+  scheduleLaunch: "none",
+  scheduleAcknowledge: "check",
+  scheduleCancel: "check",
   scheduleList: "reload",
   scheduleRead: "reload",
   schedulePreview: "reload",
@@ -1893,7 +1900,71 @@ export type McpServer = {
   /**  */
   runtime?: McpRuntimeState
 }
+export type TaskStep = {
+  /**  */
+  id: string
+  /**  */
+  action: {
+    /**  */
+    provider: {
+      /**  */
+      kind: "host" | "plugin"
+      /**  */
+      id: string
+    }
+    /**  */
+    operation: string
+    /**  */
+    major: number
+  }
+  /**  */
+  args: Record<string, unknown>
+  /**  */
+  bindings: {
+    /**  */
+    target: string
+    /**  */
+    source: {
+      /**  */
+      kind: "step"
+      /**  */
+      stepId: string
+      /**  */
+      path: string
+    }
+  }[]
+}
+export type TaskAction = {
+  /**  */
+  ref: {
+    /**  */
+    provider: {
+      /**  */
+      kind: "host" | "plugin"
+      /**  */
+      id: string
+    }
+    /**  */
+    operation: string
+    /**  */
+    major: number
+  }
+  /**  */
+  title: string
+  /**  */
+  effect: "read" | "write" | "launch" | "execute"
+  /**  */
+  unattended: boolean
+  /**  */
+  input: Record<string, unknown>
+  /**  */
+  output: Record<string, unknown>
+}
 export type ScheduleTiming =
+  | {
+      /**  */
+      kind: "manual"
+    }
   | {
       /**  */
       kind: "at"
@@ -1938,19 +2009,25 @@ export type ScheduleTiming =
     }
 export type ScheduleDefinition = {
   /**  */
+  approval?: string
+  /**  */
+  steps?: TaskStep[]
+  /**  */
+  skipMissed?: boolean
+  /**  */
   name: string
   /**  */
-  prompt: string
+  prompt?: string
   /**  */
-  workspaceId: string
+  workspaceId?: string
   /**  */
-  connectionId: string
+  connectionId?: string
   /**  */
-  modelId: string
+  modelId?: string
   /**  */
-  thinking: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+  thinking?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
   /**  */
-  permissionMode: "read-only" | "workspace"
+  permissionMode?: "read-only" | "workspace"
   /**  */
   timing: ScheduleTiming
 }
@@ -1962,9 +2039,9 @@ export type ScheduleSummary = {
   /**  */
   name: string
   /**  */
-  workspaceId: string
+  workspaceId?: string
   /**  */
-  state: "active" | "paused" | "ended"
+  state: "active" | "paused" | "ended" | "manual"
   /**  */
   timing: ScheduleTiming
   /**  */
@@ -1978,6 +2055,7 @@ export type ScheduleSummary = {
     | "failed"
     | "interrupted"
     | "unknown"
+    | "cancelled"
     | "skipped"
     | null
   /**  */
@@ -1993,9 +2071,9 @@ export type ScheduleTask = {
   /**  */
   name: string
   /**  */
-  workspaceId: string
+  workspaceId?: string
   /**  */
-  state: "active" | "paused" | "ended"
+  state: "active" | "paused" | "ended" | "manual"
   /**  */
   timing: ScheduleTiming
   /**  */
@@ -2009,6 +2087,7 @@ export type ScheduleTask = {
     | "failed"
     | "interrupted"
     | "unknown"
+    | "cancelled"
     | "skipped"
     | null
   /**  */
@@ -2016,17 +2095,51 @@ export type ScheduleTask = {
   /**  */
   updatedAt: string
   /**  */
-  prompt: string
+  approval?: string
   /**  */
-  connectionId: string
+  steps?: TaskStep[]
   /**  */
-  modelId: string
+  skipMissed?: boolean
   /**  */
-  thinking: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+  prompt?: string
   /**  */
-  permissionMode: "read-only" | "workspace"
+  connectionId?: string
+  /**  */
+  modelId?: string
+  /**  */
+  thinking?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+  /**  */
+  permissionMode?: "read-only" | "workspace"
+  /**  */
+  stepTitles?: string[]
 }
 export type ScheduleRun = {
+  /**  */
+  acknowledged?: boolean
+  /**  */
+  cancelRequested?: boolean
+  /**  */
+  progress?: {
+    /**  */
+    stepId: string
+    /**  */
+    title: string
+    /**  */
+    status:
+      | "preparing"
+      | "running"
+      | "waiting"
+      | "completed"
+      | "failed"
+      | "interrupted"
+      | "unknown"
+      | "cancelled"
+      | "skipped"
+    /**  */
+    startedAt: string
+    /**  */
+    finishedAt: string | null
+  }[]
   /**  */
   id: string
   /**  */
@@ -2050,6 +2163,7 @@ export type ScheduleRun = {
     | "failed"
     | "interrupted"
     | "unknown"
+    | "cancelled"
     | "skipped"
   /**  */
   issue?: OperationIssue
@@ -2073,6 +2187,8 @@ export type ScheduleReceipt =
         | "scheduleSetPaused"
         | "scheduleRunNow"
         | "scheduleRemove"
+        | "scheduleCancel"
+        | "scheduleAcknowledge"
       /**  */
       requestId: string
     }
@@ -2086,6 +2202,8 @@ export type ScheduleReceipt =
         | "scheduleSetPaused"
         | "scheduleRunNow"
         | "scheduleRemove"
+        | "scheduleCancel"
+        | "scheduleAcknowledge"
       /**  */
       requestId: string
       /**  */
@@ -2101,6 +2219,8 @@ export type ScheduleReceipt =
         | "scheduleSetPaused"
         | "scheduleRunNow"
         | "scheduleRemove"
+        | "scheduleCancel"
+        | "scheduleAcknowledge"
       /**  */
       requestId: string
       /**  */
@@ -2850,15 +2970,46 @@ export type RpcRequests = {
     /** 稳定操作或会话标识 */
     operationId: string
   }
+  scheduleReview: {
+    /**  */
+    definition: ScheduleDefinition
+  }
+  scheduleActions: Record<string, never>
+  schedulePickPath: {
+    /**  */
+    folder: boolean
+  }
+  scheduleApps: {
+    /**  */
+    query: string
+  }
+  scheduleLaunch: {
+    /**  */
+    target: string
+  }
+  scheduleAcknowledge: {
+    /**  */
+    runId: string
+    /**  */
+    requestId: string
+  }
+  scheduleCancel: {
+    /**  */
+    runId: string
+    /**  */
+    requestId: string
+  }
   scheduleList: {
     /**  */
-    state?: "active" | "paused" | "ended"
+    state?: "active" | "paused" | "ended" | "manual"
     /**  */
     query?: string
     /**  */
     limit?: number
     /**  */
     cursor?: string
+    /**  */
+    favorites?: string[]
   }
   scheduleRead: {
     /**  */
@@ -2885,6 +3036,12 @@ export type RpcRequests = {
     requestId: string
     /**  */
     patch: {
+      /**  */
+      approval?: string
+      /**  */
+      steps?: TaskStep[]
+      /**  */
+      skipMissed?: boolean
       /**  */
       name?: string
       /**  */
@@ -2945,6 +3102,8 @@ export type RpcRequests = {
       | "scheduleSetPaused"
       | "scheduleRunNow"
       | "scheduleRemove"
+      | "scheduleCancel"
+      | "scheduleAcknowledge"
     /**  */
     requestId: string
   }
@@ -3344,6 +3503,41 @@ export type RpcResults = {
   conversationCompact: ConversationControlOperation
   conversationControlRead: ConversationControlOperation | null
   conversationCompactCancel: ConversationControlOperation
+  scheduleReview: {
+    /**  */
+    approval: string
+    /**  */
+    summaries: string[]
+  }
+  scheduleActions: {
+    /**  */
+    items: TaskAction[]
+  }
+  schedulePickPath: {
+    /**  */
+    path: string | null
+  }
+  scheduleApps: {
+    /**  */
+    items: {
+      /**  */
+      name: string
+      /**  */
+      target: string
+    }[]
+  }
+  scheduleLaunch: {
+    /**  */
+    accepted: boolean
+  }
+  scheduleAcknowledge: {
+    /**  */
+    runId: string
+  }
+  scheduleCancel: {
+    /**  */
+    runId: string
+  }
   scheduleList: {
     /**  */
     items: ScheduleSummary[]

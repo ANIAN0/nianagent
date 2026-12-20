@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { ArrowLeft, CalendarClock, Pause, Play, Plus } from "lucide-react"
+import { ArrowLeft, CalendarClock, Star, Pause, Play, Plus } from "lucide-react"
 import {
   AlertDialog,
   AlertDialogContent,
@@ -47,6 +47,7 @@ import {
 import {
   retryWindow,
   unknownIssue,
+  useFavorites,
   useScheduleRead,
   useScheduleWrite,
   type Write,
@@ -98,9 +99,13 @@ function Paging({
 
 function RunHistoryRow({
   run,
+  onAcknowledge,
+  blocked,
   onOpenConversation,
 }: {
   run: ScheduleRun
+  onAcknowledge: () => void
+  blocked: boolean
   onOpenConversation: (id: string) => void
 }) {
   const trigger = { manual: "手动", scheduled: "定时", catchup: "补跑" }[
@@ -117,7 +122,7 @@ function RunHistoryRow({
           <Badge
             variant={run.status === "failed" ? "destructive" : "secondary"}
           >
-            {runStatusNames[run.status]}
+            {run.acknowledged ? "已核对" : runStatusNames[run.status]}
           </Badge>
         </div>
         {run.scheduledAt && run.trigger === "catchup" && (
@@ -125,6 +130,45 @@ function RunHistoryRow({
             原排期 · {formatScheduleTime(run.scheduledAt)}
           </span>
         )}
+        {run.progress?.map((item, index) => (
+          <p
+            key={item.stepId}
+            className="text-xs wrap-anywhere text-muted-foreground"
+          >
+            {index + 1}. {item.title} ·{" "}
+            {item.status === "unknown" && run.acknowledged
+              ? "结果未知"
+              : runStatusNames[item.status]}
+            {item.finishedAt &&
+              item.status !== "skipped" &&
+              " · " +
+                Math.max(
+                  0,
+                  Date.parse(item.finishedAt) - Date.parse(item.startedAt)
+                ) +
+                " ms"}
+          </p>
+        ))}
+        {run.status === "unknown" &&
+          (run.acknowledged ? (
+            <span className="text-xs text-muted-foreground">
+              已核对，执行结果仍未知
+            </span>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs">
+                请先核对实际结果，停止进程不会撤销已执行的操作。
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={blocked}
+                onClick={onAcknowledge}
+              >
+                标记已核对
+              </Button>
+            </div>
+          ))}
         {run.issue && (
           <p className="text-sm break-words text-muted-foreground">
             {run.issue.summary}
@@ -151,6 +195,7 @@ function TaskDetail({
   blocked,
   hostUnavailable,
   onEdit,
+  onCopy,
   onRemove,
   onWrite,
   onBack,
@@ -163,6 +208,7 @@ function TaskDetail({
   blocked: boolean
   hostUnavailable: boolean
   onEdit: (task: ScheduleTask) => void
+  onCopy: (task: ScheduleTask) => void
   onRemove: (task: ScheduleTask) => void
   onWrite: (write: Write) => void
   onBack: () => void
@@ -183,6 +229,9 @@ function TaskDetail({
   const detail = useScheduleRead(read, revision)
   const history = useScheduleRead(readRuns, revision)
   const task = detail?.value
+  const running = history?.value?.items.find(
+    (item) => item.progress && ["running", "preparing"].includes(item.status)
+  )
   const work = catalogs.workspaces.items.find(
     (item) => item.id === task?.workspaceId
   )
@@ -251,7 +300,25 @@ function TaskDetail({
                 <Play data-icon="inline-start" />
                 立即运行
               </Button>
-              {task.state !== "ended" && (
+              {running && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={blocked || running.cancelRequested}
+                  onClick={() =>
+                    onWrite({
+                      operation: "scheduleCancel",
+                      input: {
+                        runId: running.id,
+                        requestId: crypto.randomUUID(),
+                      },
+                    })
+                  }
+                >
+                  {running.cancelRequested ? "已请求停止" : "停止"}
+                </Button>
+              )}
+              {task.state !== "manual" && task.state !== "ended" && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -283,6 +350,14 @@ function TaskDetail({
                 编辑
               </Button>
               <Button
+                variant="outline"
+                size="sm"
+                disabled={blocked}
+                onClick={() => onCopy(task)}
+              >
+                复制
+              </Button>
+              <Button
                 variant="destructive"
                 size="sm"
                 disabled={blocked || !!active}
@@ -302,19 +377,55 @@ function TaskDetail({
                 "timeZone" in task.timing ? task.timing.timeZone : undefined
               )}
             </dd>
-            <dt className="text-muted-foreground">工作区</dt>
-            <dd className="break-words">{work?.name ?? "原工作区不可用"}</dd>
-            <dt className="text-muted-foreground">模型</dt>
-            <dd className="break-words">{model?.name ?? task.modelId}</dd>
-            <dt className="text-muted-foreground">会话权限</dt>
-            <dd>{task.permissionMode === "read-only" ? "只读" : "工作区"}</dd>
+            {!task.steps && (
+              <>
+                <dt className="text-muted-foreground">工作区</dt>
+                <dd className="break-words">
+                  {work?.name ?? "原工作区不可用"}
+                </dd>
+                <dt className="text-muted-foreground">模型</dt>
+                <dd className="break-words">{model?.name ?? task.modelId}</dd>
+                <dt className="text-muted-foreground">会话权限</dt>
+                <dd>
+                  {task.permissionMode === "read-only" ? "只读" : "工作区"}
+                </dd>
+              </>
+            )}
           </dl>
-          <p
-            className="max-h-52 overflow-auto rounded-lg border bg-muted/25 p-3 text-sm wrap-anywhere whitespace-pre-wrap"
-            aria-label="执行指令"
-          >
-            {task.prompt}
-          </p>
+          {task.steps ? (
+            <ol className="grid gap-2 rounded-lg border p-3 text-sm">
+              {task.steps.map((step, index) => (
+                <li key={step.id} className="min-w-0 wrap-anywhere">
+                  {index + 1}.{" "}
+                  {task.stepTitles?.[index] ?? step.action.operation}
+                  {step.action.provider.kind === "plugin" && (
+                    <span className="text-xs text-muted-foreground">
+                      {" "}
+                      · {step.action.provider.id}
+                    </span>
+                  )}
+                  {typeof (
+                    step.args.target ??
+                    step.args.file ??
+                    step.args.url
+                  ) === "string" && (
+                    <p className="text-xs wrap-anywhere text-muted-foreground select-text">
+                      {String(
+                        step.args.target ?? step.args.file ?? step.args.url
+                      )}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p
+              className="max-h-52 overflow-auto rounded-lg border bg-muted/25 p-3 text-sm wrap-anywhere whitespace-pre-wrap"
+              aria-label="执行指令"
+            >
+              {task.prompt}
+            </p>
+          )}
           <section className="flex min-w-0 flex-col" aria-label="运行记录">
             <h3 className="text-base font-medium">运行记录</h3>
             {!history && <PendingRows label="正在读取运行记录" />}
@@ -353,6 +464,16 @@ function TaskDetail({
                     <RunHistoryRow
                       key={run.id}
                       run={run}
+                      blocked={blocked}
+                      onAcknowledge={() =>
+                        onWrite({
+                          operation: "scheduleAcknowledge",
+                          input: {
+                            runId: run.id,
+                            requestId: crypto.randomUUID(),
+                          },
+                        })
+                      }
                       onOpenConversation={onOpenConversation}
                     />
                   ))}
@@ -373,14 +494,25 @@ function TaskDetail({
 }
 
 export function SchedulePage({
+  launchSelection,
   workspaces,
   models,
   onOpenConversation,
-}: ScheduleCatalogs & { onOpenConversation: (id: string) => void }) {
-  const [selected, setSelected] = useState<string>()
+}: ScheduleCatalogs & {
+  launchSelection?: { id: string }
+  onOpenConversation: (id: string) => void
+}) {
+  const [selected, setSelected] = useState<string | undefined>(
+    () => launchSelection?.id
+  )
+  useEffect(() => {
+    if (launchSelection) setSelected(launchSelection.id)
+  }, [launchSelection])
   const [editor, setEditor] = useState<"new" | ScheduleTask>()
+  const [copy, setCopy] = useState<ScheduleTask>()
   const [remove, setRemove] = useState<ScheduleTask>()
   const [query, setQuery] = useState("")
+  const { favorites, toggle } = useFavorites()
   const [filter, setFilter] = useState<"all" | ScheduleTask["state"]>("all")
   const [cursors, setCursors] = useState<string[]>([])
   const [revision, setRevision] = useState(0)
@@ -393,13 +525,14 @@ export function SchedulePage({
         "scheduleList",
         {
           query,
+          favorites,
           state: filter === "all" ? undefined : filter,
           cursor,
           limit: 30,
         },
         signal
       ),
-    [cursor, filter, query]
+    [cursor, filter, query, favorites]
   )
   const listing = useScheduleRead(read, revision)
   const write = useScheduleWrite((item, result) => {
@@ -413,6 +546,7 @@ export function SchedulePage({
         setQuery("")
         setCursors([])
       }
+      setCopy(undefined)
       setEditor(undefined)
     } else if (item.operation === "scheduleRemove") {
       setSelected((id) => (id === item.input.id ? undefined : id))
@@ -420,7 +554,7 @@ export function SchedulePage({
       setRemove(undefined)
     }
   }, refresh)
-  useMaintenanceBlocker("schedule-write", "正在保存定时任务", write.pending)
+  useMaintenanceBlocker("schedule-write", "正在保存任务", write.pending)
   const blocked = write.pending || !!write.attempt || frozen
   const runtimeIssue = listing?.value?.runtimeIssue
   const visibleIssue =
@@ -464,6 +598,19 @@ export function SchedulePage({
         >
           关闭已过期请求
         </Button>
+      ) : write.attempt.receiptOnly ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={write.pending}
+          onClick={() => {
+            if (window.confirm("确认已核对实际结果？关闭后不会重发原请求。"))
+              write.forgetExpired()
+          }}
+        >
+          已核对，关闭请求
+        </Button>
       ) : (
         <Button
           type="button"
@@ -481,10 +628,16 @@ export function SchedulePage({
   return (
     <section
       className="flex min-h-0 min-w-0 flex-1 flex-col bg-background pt-12 md:pt-0"
-      aria-label="定时任务"
+      aria-label="任务中心"
     >
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b px-4 py-4 md:px-6">
-        <h1 className="text-xl font-semibold">定时任务</h1>
+        <h1 className="mr-auto text-xl font-semibold">任务中心</h1>
+        <Button
+          variant="outline"
+          onClick={() => window.dispatchEvent(new Event("moon-task-launcher"))}
+        >
+          快捷启动
+        </Button>
         <Button
           disabled={blocked}
           onClick={() => {
@@ -500,7 +653,7 @@ export function SchedulePage({
         <div className="shrink-0 border-b px-4 py-2 md:px-6">
           {runtimeIssue && (
             <OperationFeedback
-              title="定时任务宿主"
+              title="任务中心宿主"
               message={runtimeIssue.summary}
               severity={runtimeIssue.severity}
               notify={false}
@@ -547,6 +700,7 @@ export function SchedulePage({
             <SelectContent>
               <SelectGroup>
                 <SelectItem value="all">全部状态</SelectItem>
+                <SelectItem value="manual">仅手动</SelectItem>
                 <SelectItem value="active">已启用</SelectItem>
                 <SelectItem value="paused">已暂停</SelectItem>
                 <SelectItem value="ended">已结束</SelectItem>
@@ -582,7 +736,7 @@ export function SchedulePage({
                 <EmptyTitle>
                   {query || filter !== "all"
                     ? "没有符合条件的任务"
-                    : "暂无定时任务"}
+                    : "暂无任务"}
                 </EmptyTitle>
               </EmptyHeader>
               <EmptyContent>
@@ -618,13 +772,13 @@ export function SchedulePage({
             <>
               <ul className="flex flex-col gap-1">
                 {listing.value.items.map((task) => (
-                  <li key={task.id}>
+                  <li key={task.id} className="flex min-w-0 items-center gap-1">
                     <Button
                       variant="ghost"
                       aria-pressed={selected === task.id}
                       title={task.name}
                       className={cn(
-                        "h-auto w-full items-start justify-start gap-2 px-2 py-2 text-left",
+                        "h-auto min-w-0 flex-1 items-start justify-start gap-2 px-2 py-2 text-left",
                         selected === task.id &&
                           "bg-accent text-accent-foreground"
                       )}
@@ -650,6 +804,27 @@ export function SchedulePage({
                           </Badge>
                         )}
                     </Button>
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={
+                        (favorites.includes(task.id) ? "取消收藏" : "收藏") +
+                        task.name
+                      }
+                      aria-pressed={favorites.includes(task.id)}
+                      onClick={() => {
+                        toggle(task.id)
+                        setCursors([])
+                      }}
+                    >
+                      <Star
+                        className={
+                          favorites.includes(task.id)
+                            ? "fill-current"
+                            : "text-muted-foreground"
+                        }
+                      />
+                    </Button>
                   </li>
                 ))}
               </ul>
@@ -670,7 +845,14 @@ export function SchedulePage({
               catalogs={{ workspaces, models }}
               revision={revision}
               blocked={blocked}
-              hostUnavailable={!!runtimeIssue}
+              hostUnavailable={
+                !!runtimeIssue && runtimeIssue.code !== "schedule_isolated"
+              }
+              onCopy={(task) => {
+                write.clearIssue()
+                setCopy(task)
+                setEditor("new")
+              }}
               onEdit={(task) => {
                 write.clearIssue()
                 setEditor(task)
@@ -696,12 +878,16 @@ export function SchedulePage({
       {editor && (
         <ScheduleEditor
           task={editor === "new" ? undefined : editor}
+          copy={copy}
           catalogs={{ workspaces, models }}
           pending={write.pending}
           blocked={blocked}
           issue={visibleIssue}
           recovery={recovery}
-          onClose={() => setEditor(undefined)}
+          onClose={() => {
+            setCopy(undefined)
+            setEditor(undefined)
+          }}
           onSave={(definition, state) => {
             const requestId = crypto.randomUUID()
             write.submit(
@@ -731,7 +917,7 @@ export function SchedulePage({
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>删除定时任务？</AlertDialogTitle>
+            <AlertDialogTitle>删除任务？</AlertDialogTitle>
             <AlertDialogDescription className="wrap-anywhere">
               「{remove?.name}
               」的排期和运行记录将删除。生成的会话会保留在会话历史中。

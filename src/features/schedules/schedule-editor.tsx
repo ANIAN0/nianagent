@@ -1,4 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react"
+import { ActionSteps } from "./action-steps"
+import type { TaskStep } from "@/contracts/rpc.generated"
 import { ModelPicker } from "@/components/composer/model-picker"
 import { WorkspacePicker } from "@/components/composer/workspace-picker"
 import type { Workspace, ComposerData } from "@/lib/composer/types"
@@ -77,6 +79,8 @@ function initialTiming(
       ? prior.timeZone
       : Intl.DateTimeFormat().resolvedOptions().timeZone
   switch (kind) {
+    case "manual":
+      return { kind }
     case "at":
       return { kind, date: "", time, timeZone }
     case "every":
@@ -243,7 +247,8 @@ function TimingFields({
 }
 
 export function ScheduleEditor({
-  task,
+  task: original,
+  copy,
   catalogs,
   pending,
   blocked,
@@ -253,6 +258,7 @@ export function ScheduleEditor({
   onSave,
 }: {
   task?: ScheduleTask
+  copy?: ScheduleTask
   catalogs: ScheduleCatalogs
   pending: boolean
   blocked: boolean
@@ -261,8 +267,37 @@ export function ScheduleEditor({
   onClose: () => void
   onSave: (definition: ScheduleDefinition, state: "active" | "paused") => void
 }) {
+  const task = original ?? copy
   const { workspaces, models } = catalogs
-  const [name, setName] = useState(task?.name ?? "")
+  const flow = !task || !!task.steps
+  const [steps, setSteps] = useState<TaskStep[]>(() => {
+    if (!copy?.steps) return task?.steps ?? []
+    const ids = new Map<string, string>(
+      copy.steps.map((s) => [s.id, crypto.randomUUID()])
+    )
+    return copy.steps.map((s) => ({
+      ...s,
+      id: ids.get(s.id)!,
+      bindings: s.bindings.map((b) => ({
+        ...b,
+        source: {
+          ...b.source,
+          stepId: ids.get(b.source.stepId) ?? b.source.stepId,
+        },
+      })),
+    }))
+  })
+  const [skipMissed, setSkipMissed] = useState(task?.skipMissed ?? true)
+  const [approved, setApproved] = useState<{
+    key: string
+    token: string
+    summaries: string[]
+  }>()
+  const [reviewError, setReviewError] = useState("")
+  const [reviewing, setReviewing] = useState(false)
+  const [name, setName] = useState(
+    copy ? copy.name.slice(0, 115) + " 副本" : (task?.name ?? "")
+  )
   const [prompt, setPrompt] = useState(task?.prompt ?? "")
   const [workspaceId, setWorkspaceId] = useState(
     task?.workspaceId ?? workspaces.selectedId ?? ""
@@ -275,20 +310,43 @@ export function ScheduleEditor({
     const model = connection?.models.find((item) => item.id === task.modelId)
     return connection && model ? modelSelectionId(connection, model) : ""
   })
-  const [thinking, setThinking] = useState<ScheduleDefinition["thinking"]>(
-    task?.thinking ?? "off"
-  )
+  const [thinking, setThinking] = useState<
+    NonNullable<ScheduleDefinition["thinking"]>
+  >(task?.thinking ?? "off")
   const [permissionMode, setPermissionMode] = useState<
-    ScheduleDefinition["permissionMode"]
+    NonNullable<ScheduleDefinition["permissionMode"]>
   >(task?.permissionMode ?? "read-only")
   const [timing, setTiming] = useState<ScheduleTiming>(
-    task?.timing ?? initialTiming("daily")
+    original?.timing ?? initialTiming("manual")
   )
   const [enabled, setEnabled] = useState(true)
   const [preview, setPreview] = useState<Preview>()
   const [previewRevision, setPreviewRevision] = useState(0)
   const timingKey = JSON.stringify(timing)
-  const timingChanged = !task || timingKey !== JSON.stringify(task.timing)
+  const manual = timing.kind === "manual"
+  const review = JSON.stringify([steps, timing, skipMissed, enabled])
+  async function confirmSteps(checked: boolean) {
+    setApproved(undefined)
+    setReviewError("")
+    if (!checked) return
+    setReviewing(true)
+    try {
+      const result = await rpcCall("scheduleReview", {
+        definition: { name: name.trim() || "任务", steps, timing, skipMissed },
+      })
+      setApproved({
+        key: review,
+        token: result.approval,
+        summaries: result.summaries,
+      })
+    } catch (e) {
+      setReviewError(feedbackFromError(e).message)
+    } finally {
+      setReviewing(false)
+    }
+  }
+  const timingChanged =
+    !manual && (!original || timingKey !== JSON.stringify(original.timing))
   const feasibleInput = timing.kind !== "at" || !!timing.date
   const chosen = models.connections
     .flatMap((connection) =>
@@ -310,7 +368,7 @@ export function ScheduleEditor({
   const modelInvalid = Boolean(
     task && !hasModel && models.data.modelCatalog?.status === "ready"
   )
-  const disabled = pending || blocked
+  const disabled = pending || blocked || reviewing
 
   useEffect(() => {
     if (!timingChanged || !feasibleInput) return
@@ -338,14 +396,18 @@ export function ScheduleEditor({
   const currentPreview = preview?.key === timingKey ? preview : undefined
   const canSave =
     !!name.trim() &&
-    !!prompt.trim() &&
-    !!workspace &&
-    workspace.available !== false &&
-    hasModel &&
+    (flow
+      ? steps.length > 0 && approved?.key === review
+      : !!prompt.trim() &&
+        !!workspace &&
+        workspace.available !== false &&
+        hasModel) &&
     (!timingChanged || !!currentPreview?.result)
-  const next = timingChanged
-    ? currentPreview?.result?.nextRunAt
-    : task?.nextRunAt
+  const next = manual
+    ? null
+    : timingChanged
+      ? currentPreview?.result?.nextRunAt
+      : task?.nextRunAt
   const zone =
     "timeZone" in timing
       ? (currentPreview?.result?.timeZone ??
@@ -364,16 +426,24 @@ export function ScheduleEditor({
         showCloseButton={!pending}
       >
         <SheetHeader>
-          <SheetTitle>{task ? "编辑任务" : "新建任务"}</SheetTitle>
+          <SheetTitle>{original ? "编辑任务" : "新建任务"}</SheetTitle>
           <SheetDescription className="sr-only">
-            设置指令、工作区和排期。
+            设置执行步骤与排期。
           </SheetDescription>
         </SheetHeader>
         <form
           className="flex min-h-0 flex-1 flex-col"
           onSubmit={(event) => {
             event.preventDefault()
-            if (disabled || !canSave || !chosen) return
+            if (disabled || !canSave) return
+            if (flow) {
+              onSave(
+                { name, timing, steps, skipMissed, approval: approved?.token },
+                !manual && enabled ? "active" : "paused"
+              )
+              return
+            }
+            if (!chosen) return
             onSave(
               {
                 name,
@@ -402,82 +472,100 @@ export function ScheduleEditor({
                   onChange={(event) => setName(event.target.value)}
                 />
               </Field>
-              <Field>
-                <FieldLabel htmlFor="schedule-prompt">执行指令</FieldLabel>
-                <Textarea
-                  id="schedule-prompt"
-                  required
-                  rows={5}
-                  maxLength={100000}
+              {flow ? (
+                <ActionSteps
+                  steps={steps}
+                  change={setSteps}
+                  catalogs={catalogs}
                   disabled={disabled}
-                  value={prompt}
-                  onChange={(event) => setPrompt(event.target.value)}
                 />
-              </Field>
-              <Field data-invalid={workspaceInvalid || undefined}>
-                <FieldTitle>工作区</FieldTitle>
-                <WorkspacePicker
-                  workspaces={workspaces.items}
-                  value={workspaceId}
-                  disabled={disabled}
-                  loading={workspaces.loading}
-                  error={workspaces.error}
-                  issue={workspaces.issue}
-                  onRetry={workspaces.refresh}
-                  onChange={setWorkspaceId}
-                  onChooseDirectory={async (signal) => {
-                    const item = await workspaces.choose(signal)
-                    if (item) setWorkspaceId(item.id)
-                  }}
-                />
-                {workspaceInvalid && (
-                  <p className="text-destructive">
-                    原工作区已移除，请重新选择。
-                  </p>
-                )}
-              </Field>
-              <Field data-invalid={modelInvalid || undefined}>
-                <FieldTitle>模型与思考强度</FieldTitle>
-                <ModelPicker
-                  {...{
-                    models: models.data.models,
-                    labels: models.data.modelLabels,
-                    catalog: models.data.modelCatalog,
-                    thinkingByModel: models.data.modelThinking,
-                  }}
-                  value={selection}
-                  thinking={thinkingLabels[effectiveThinking]}
-                  disabled={disabled}
-                  onChange={setSelection}
-                  onThinkingChange={(label) => {
-                    const level = levels.find(
-                      (item) => thinkingLabels[item] === label
-                    )
-                    if (level) setThinking(level)
-                  }}
-                />
-                {modelInvalid && (
-                  <p className="text-destructive">原模型不可用，请重新选择。</p>
-                )}
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="schedule-permission">会话权限</FieldLabel>
-                <Select
-                  value={permissionMode}
-                  disabled={disabled}
-                  onValueChange={setPermissionMode}
-                >
-                  <SelectTrigger id="schedule-permission" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      <SelectItem value="read-only">只读</SelectItem>
-                      <SelectItem value="workspace">工作区</SelectItem>
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </Field>
+              ) : (
+                <>
+                  <Field>
+                    <FieldLabel htmlFor="schedule-prompt">执行指令</FieldLabel>
+                    <Textarea
+                      id="schedule-prompt"
+                      required
+                      rows={5}
+                      maxLength={100000}
+                      disabled={disabled}
+                      value={prompt}
+                      onChange={(event) => setPrompt(event.target.value)}
+                    />
+                  </Field>
+                  <Field data-invalid={workspaceInvalid || undefined}>
+                    <FieldTitle>工作区</FieldTitle>
+                    <WorkspacePicker
+                      workspaces={workspaces.items}
+                      value={workspaceId}
+                      disabled={disabled}
+                      loading={workspaces.loading}
+                      error={workspaces.error}
+                      issue={workspaces.issue}
+                      onRetry={workspaces.refresh}
+                      onChange={setWorkspaceId}
+                      onChooseDirectory={async (signal) => {
+                        const item = await workspaces.choose(signal)
+                        if (item) setWorkspaceId(item.id)
+                      }}
+                    />
+                    {workspaceInvalid && (
+                      <p className="text-destructive">
+                        原工作区已移除，请重新选择。
+                      </p>
+                    )}
+                  </Field>
+                  <Field data-invalid={modelInvalid || undefined}>
+                    <FieldTitle>模型与思考强度</FieldTitle>
+                    <ModelPicker
+                      {...{
+                        models: models.data.models,
+                        labels: models.data.modelLabels,
+                        catalog: models.data.modelCatalog,
+                        thinkingByModel: models.data.modelThinking,
+                      }}
+                      value={selection}
+                      thinking={thinkingLabels[effectiveThinking]}
+                      disabled={disabled}
+                      onChange={setSelection}
+                      onThinkingChange={(label) => {
+                        const level = levels.find(
+                          (item) => thinkingLabels[item] === label
+                        )
+                        if (level) setThinking(level)
+                      }}
+                    />
+                    {modelInvalid && (
+                      <p className="text-destructive">
+                        原模型不可用，请重新选择。
+                      </p>
+                    )}
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="schedule-permission">
+                      会话权限
+                    </FieldLabel>
+                    <Select
+                      value={permissionMode}
+                      disabled={disabled}
+                      onValueChange={setPermissionMode}
+                    >
+                      <SelectTrigger
+                        id="schedule-permission"
+                        className="w-full"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem value="read-only">只读</SelectItem>
+                          <SelectItem value="workspace">工作区</SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                </>
+              )}
               <TimingFields
                 timing={timing}
                 setTiming={setTiming}
@@ -520,7 +608,26 @@ export function ScheduleEditor({
                   {zone ? ` · ${zone}` : ""}
                 </p>
               )}
-              {!task && (
+              {flow && !manual && (
+                <Field orientation="horizontal">
+                  <Checkbox
+                    id="task-missed"
+                    checked={skipMissed}
+                    disabled={disabled}
+                    onCheckedChange={(v) => setSkipMissed(v === true)}
+                  />
+                  <FieldLabel htmlFor="task-missed">
+                    错过时间时跳过本次执行
+                  </FieldLabel>
+                </Field>
+              )}
+              {flow && (
+                <p className="text-xs wrap-anywhere text-muted-foreground">
+                  每个任务最多 32 步，累计输出上限 16 MiB。最多同时运行 4
+                  个任务，其中包含 Agent 的任务最多 2 个。
+                </p>
+              )}
+              {!original && !manual && (
                 <Field orientation="horizontal">
                   <Checkbox
                     id="schedule-enable"
@@ -531,12 +638,20 @@ export function ScheduleEditor({
                   <FieldLabel htmlFor="schedule-enable">保存后启用</FieldLabel>
                 </Field>
               )}
-              {((!task && enabled) || task?.state === "active") && (
+              {original?.state === "manual" && !manual && (
                 <p className="text-muted-foreground">
-                  Moon
-                  在托盘中可继续运行。退出或休眠期间错过的排期，恢复后最多补跑最新一次。
+                  保存后排期处于暂停状态，可在详情中启用。
                 </p>
               )}
+              {!manual &&
+                ((!original && enabled) || original?.state === "active") && (
+                  <p className="text-muted-foreground">
+                    Moon 在托盘中可继续运行。
+                    {flow && skipMissed
+                      ? "错过的排期将跳过。"
+                      : "恢复后最多补跑最新一次。"}
+                  </p>
+                )}
               {issue && (
                 <OperationFeedback
                   title="任务保存"
@@ -547,8 +662,46 @@ export function ScheduleEditor({
               )}
             </FieldGroup>
           </div>
-          <SheetFooter>
+          <SheetFooter className="grid max-h-[45dvh] shrink-0 grid-cols-2 overflow-y-auto border-t sm:grid-cols-[1fr_auto_auto]">
+            {flow && steps.length > 0 && (
+              <Field orientation="horizontal" className="col-span-full">
+                <Checkbox
+                  id="task-confirm"
+                  checked={approved?.key === review}
+                  disabled={disabled}
+                  onCheckedChange={(v) => void confirmSteps(v === true)}
+                />
+                <FieldLabel htmlFor="task-confirm">
+                  {manual
+                    ? "已核对以上动作、目标和参数"
+                    : "允许启用排期后无人值守执行以上步骤"}
+                </FieldLabel>
+              </Field>
+            )}
+            {reviewing && (
+              <p role="status" className="col-span-full text-sm">
+                正在核对步骤与依赖…
+              </p>
+            )}
+            {approved?.key === review &&
+              approved.summaries.map((summary) => (
+                <p
+                  className="col-span-full text-sm wrap-anywhere text-muted-foreground"
+                  key={summary}
+                >
+                  {summary}
+                </p>
+              ))}
+            {reviewError && (
+              <p
+                role="alert"
+                className="col-span-full text-sm wrap-anywhere text-destructive"
+              >
+                {reviewError}
+              </p>
+            )}
             <Button
+              className="sm:col-start-2"
               type="button"
               variant="outline"
               disabled={pending}

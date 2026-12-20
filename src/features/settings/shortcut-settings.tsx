@@ -96,7 +96,16 @@ export function ShortcutSettings() {
         return
       }
       const binding = chord(event)
-      if (!binding) return
+      if (!binding) {
+        if (["Control", "Alt", "Shift", "Meta"].includes(event.key)) return
+        setIssue({
+          id: recording,
+          message: /^(Key[A-Z]|Digit[0-9])$/.test(event.code)
+            ? "字母和数字需搭配 Ctrl、Alt、Shift 或 Win。"
+            : "不支持此按键，请换一个组合键。",
+        })
+        return
+      }
       window.removeEventListener("keydown", onKey, true)
       setRecording(undefined)
       void save(recording, binding, false)
@@ -246,11 +255,11 @@ export function ShortcutSettings() {
                                 pending || (!!recording && !isRecording)
                               }
                               aria-label={`${isRecording ? "取消录制" : "录制"}${row.label}快捷键`}
-                              onClick={() =>
-                                isRecording
-                                  ? setRecording(undefined)
-                                  : void start(row.id)
-                              }
+                              onClick={() => {
+                                if (!isRecording) return void start(row.id)
+                                setIssue(undefined)
+                                setRecording(undefined)
+                              }}
                             >
                               {isRecording ? "取消录制" : "录制"}
                             </Button>

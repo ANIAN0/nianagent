@@ -71,6 +71,9 @@ function launch(spec, managed, pipe) {
       ? [
           "--moon-managed-child",
           "--stdin-mode=" + (pipe ? "pipe" : "null"),
+          ...(spec.filePin
+            ? ["--pin-file", spec.filePin.path, spec.filePin.sha256]
+            : []),
           "--",
           spec.binary,
           ...(spec.args ?? []),
@@ -186,8 +189,17 @@ export function createPluginProcesses(pluginId, scope) {
       process.env.MOON_DESKTOP_EXECUTABLE &&
       process.env.MOON_DESKTOP_PID
     )
+    if (
+      spec.filePin &&
+      (!managed ||
+        typeof spec.filePin.path !== "string" ||
+        !/^[a-f0-9]{64}$/.test(spec.filePin.sha256))
+    )
+      throw new Error("文件锁定需要 Windows 受管进程及有效的文件摘要。")
     if (spec.requireManaged && !managed)
-      throw new Error("当前运行环境没有 Moon 进程树回收保护。")
+      throw Object.assign(new Error("当前运行环境没有 Moon 进程树回收保护。"), {
+        processState: "not_started",
+      })
     const pipe = spec.stdinMode === "pipe" || spec.stdinText !== undefined
     for (const limit of [
       spec.maxStdoutBytes,
@@ -446,7 +458,18 @@ export function createPluginProcesses(pluginId, scope) {
         }
       }, spec.timeoutMs ?? 30000)
     } catch (error) {
-      throw overflow && !(error instanceof AggregateError) ? overflow : error
+      if (error instanceof AggregateError) throw error
+      const failure = overflow ?? error
+      if (!spec.filePin) throw failure
+      // wait() has completed stop() here. A missing handshake alone does not
+      // establish that no script ran when a timeout or cancellation raced it.
+      const notStarted =
+        ["ENOENT", "EACCES"].includes(failure.code) ||
+        (failure.message === "程序在受管启动完成前退出。" && !p.raw.pid)
+      throw Object.assign(new Error(failure.message, { cause: failure }), {
+        code: failure.code,
+        processState: notStarted ? "not_started" : "stopped",
+      })
     }
   }
   async function supervise(spec, internal = false, slot) {

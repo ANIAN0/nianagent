@@ -162,7 +162,8 @@ export function createProcessApplication(build, runtime, options) {
       ![...services.values()].some((service) => service.keep) &&
       !taskSummary.some((item) => !item.terminal) &&
       [...calls.values()].every(
-        (call) => call.method === "execute" && call.signal?.aborted
+        (call) =>
+          ["execute", "preflight"].includes(call.method) && call.signal?.aborted
       )
     )
   }
@@ -375,6 +376,12 @@ export function createProcessApplication(build, runtime, options) {
             "插件未获授所请求的宿主能力。"
           )
           const original = calls.get(packet.requestId)
+          if (original?.method === "preflight")
+            check(
+              (packet.group === "storage" && packet.key === "readJson") ||
+                (packet.group === "secrets" && packet.key === "getGroup"),
+              "执行前检查仅允许读取插件数据和凭据。"
+            )
           const cleanup =
             original?.method === "close" &&
             ((packet.group === "processes" &&
@@ -556,6 +563,7 @@ export function createProcessApplication(build, runtime, options) {
               type: "hostResult",
               id: packet.id,
               error: String(error.message || error).slice(0, 3000),
+              processState: error.processState,
             })
           } catch {
             // The worker may exit before the host error is delivered.
@@ -698,6 +706,26 @@ export function createProcessApplication(build, runtime, options) {
       name,
       {
         ...definition,
+        ...(definition.action?.preflight && {
+          async preflight(input, context, signal) {
+            const handle = await start()
+            const timeout = new AbortController()
+            try {
+              return await bounded(
+                request(
+                  handle,
+                  "preflight",
+                  { name, input, context },
+                  AbortSignal.any([signal, timeout.signal])
+                ),
+                15000,
+                "任务执行前检查超时。"
+              )
+            } finally {
+              timeout.abort()
+            }
+          },
+        }),
         async execute(input, context, signal) {
           const handle = await start()
           const timeout = new AbortController()
@@ -717,7 +745,16 @@ export function createProcessApplication(build, runtime, options) {
               "插件操作超时。"
             )
           } catch (error) {
-            if (signal?.aborted) throw signal.reason
+            if (
+              signal?.aborted &&
+              !(
+                context?.task &&
+                ["task_not_started", "task_uncertain"].includes(
+                  error.issue?.code
+                )
+              )
+            )
+              throw signal.reason
             if (error.message === "插件操作超时。") {
               timeout.abort(error)
               throw operationError(

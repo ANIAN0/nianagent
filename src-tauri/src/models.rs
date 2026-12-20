@@ -635,7 +635,7 @@ pub async fn model_request(
     if request_id.len() > 100 || operation.len() > 100 || input.to_string().len() > maximum {
         return Err("请求参数过大。".into());
     }
-    let timeout = if operation == "workspaceChoose" || operation == "materialChoose" {
+    let timeout = if matches!(operation.as_str(), "workspaceChoose" | "materialChoose" | "schedulePickPath") {
         610
     } else {
         300

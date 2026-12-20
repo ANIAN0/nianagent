@@ -85,9 +85,14 @@ export function useAppNavigation(
     [enterView]
   )
 
-  const openSchedules = useCallback(() => {
-    enterView(view === "schedules" ? "conversation" : "schedules")
-  }, [enterView, view])
+  const openSchedules = useCallback(
+    (forceOpen = false) => {
+      enterView(
+        !forceOpen && view === "schedules" ? "conversation" : "schedules"
+      )
+    },
+    [enterView, view]
+  )
 
   const leaveSettings = useCallback(
     (action: () => void) => {

@@ -1,4 +1,5 @@
 import { Button as ButtonPrimitive } from "@ui-sdk/react/button"
+import { TaskLauncher } from "@/features/schedules/task-launcher"
 import { listen } from "@tauri-apps/api/event"
 import { isTauri } from "@tauri-apps/api/core"
 import {
@@ -433,6 +434,8 @@ export default function App() {
   }
 
   const desktopService = useOptionalDesktopService()
+  const [launchSelection, setLaunchSelection] = useState<{ id: string }>()
+  const tasksAvailable = !!desktopService && isTauri() && !isRemoteWeb()
   const { snapshot: desktopSnapshot } = useOptionalDesktopView()
   const updateIndicator = useMemo(() => {
     const update = desktopSnapshot?.update
@@ -472,6 +475,17 @@ export default function App() {
       sessionService={sessionService}
       materialService={materialService}
     >
+      {tasksAvailable && (
+        <TaskLauncher
+          onHistory={(id) => {
+            setLaunchSelection({ id })
+            openSchedules(true)
+          }}
+          onPage={(pluginId, pageId) =>
+            showPlugins(() => navigatePlugin({ kind: "workspace", pluginId, pageId }))
+          }
+        />
+      )}
       <AppShell
         data={data}
         activeConversationId={
@@ -484,7 +498,7 @@ export default function App() {
         onSettings={() => navigation.run(openGeneralSettings)}
         updateIndicator={updateIndicator}
         onPlugins={() => navigation.run(openPlugins)}
-        onSchedules={desktopService ? openSchedules : undefined}
+        onSchedules={tasksAvailable ? openSchedules : undefined}
         onSelectConversation={(item) =>
           leaveSettings(() => selectConversation(item.id))
         }
@@ -568,12 +582,13 @@ export default function App() {
             </Suspense>
           </div>
         )}
-        {view === "schedules" && (
+        {tasksAvailable && view === "schedules" && (
           <Suspense
-            fallback={<SecondaryViewLoading label="正在打开定时任务" />}
+            fallback={<SecondaryViewLoading label="正在打开任务中心" />}
           >
             <PageErrorBoundary key="schedules">
               <SchedulePage
+                launchSelection={launchSelection}
                 workspaces={workspaces}
                 models={models}
                 onOpenConversation={(id) =>

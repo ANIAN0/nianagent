@@ -42,8 +42,8 @@ export function PrimaryNavigation({
       </HoverHint>
       {management && onSchedules && (
         <HoverHint
-          content={collapsed ? "定时任务" : undefined}
-          label="定时任务"
+          content={collapsed ? "任务中心" : undefined}
+          label="任务中心"
         >
           <Button
             variant="ghost"
@@ -52,13 +52,13 @@ export function PrimaryNavigation({
               collapsed ? "size-9 p-0" : "justify-start px-2",
               "data-[active=true]:bg-sidebar-accent data-[active=true]:text-sidebar-accent-foreground"
             )}
-            aria-label="定时任务"
+            aria-label="任务中心"
             aria-current={active === "schedules" ? "page" : undefined}
             data-active={active === "schedules"}
             onClick={onSchedules}
           >
             <Clock data-icon="inline-start" />
-            {!collapsed && "定时任务"}
+            {!collapsed && "任务中心"}
           </Button>
         </HoverHint>
       )}

@@ -1,3 +1,6 @@
+import { pickTaskPath } from "./native-directory.mjs"
+import { TaskActions } from "./task-actions.mjs"
+import { searchApps, launchApp } from "./task-system.mjs"
 import { createHash, randomUUID } from "node:crypto"
 import { operationError, publicFailure } from "./operation-issue.mjs"
 import { requestContext, withRequestContext } from "./request-context.mjs"
@@ -13,7 +16,18 @@ import {
   ScheduleStore,
 } from "./schedule-store.mjs"
 
-const maxActiveRuns = 2
+const maxActiveRuns = 4
+const usesAgent = (definition) =>
+  !definition.steps ||
+  definition.steps.some(
+    (step) =>
+      step.action.provider.kind === "host" &&
+      step.action.provider.id === "agent"
+  )
+const atCapacity = (task, running) =>
+  running.length >= maxActiveRuns ||
+  (usesAgent(task) &&
+    running.filter((run) => usesAgent(run.definition)).length >= 2)
 const clockCheckMs = 30_000
 const retryMs = 5_000
 const iso = (time) => new Date(time).toISOString()
@@ -30,6 +44,13 @@ function taskFor(data, id, revision) {
 }
 
 function defOf(task) {
+  if (task.steps)
+    return {
+      name: task.name,
+      steps: task.steps,
+      timing: task.timing,
+      skipMissed: task.skipMissed ?? true,
+    }
   const {
     name,
     prompt,
@@ -77,6 +98,12 @@ function canonical(value) {
   return value
 }
 
+function reviewFingerprint({ steps, timing, skipMissed = true }) {
+  return createHash("sha256")
+    .update(JSON.stringify(canonical({ steps, timing, skipMissed })))
+    .digest("hex")
+}
+
 function requireLocal() {
   if (requestContext().source !== "local")
     throw scheduleError("forbidden", "请在 Moon 桌面管理定时任务。", "none")
@@ -86,6 +113,8 @@ export class ScheduleService {
   constructor(directory, ports) {
     this.store = new ScheduleStore(directory)
     this.ports = ports
+    this.actionsService = new TaskActions(ports.plugins)
+    this.reviews = new Map()
     this.epoch = randomUUID()
     this.jobs = new Map()
     this.started = false
@@ -94,9 +123,102 @@ export class ScheduleService {
     this.catchupBefore = 0
   }
 
+  async review(definition, signal) {
+    requireLocal()
+    const { steps, timing } = definition
+    if (!steps) throw scheduleError("invalid_definition", "请选择动作。")
+    const plan = await this.actionsService.prepare(
+      steps,
+      timing.kind !== "manual",
+      this.ports,
+      signal
+    )
+    const approval = randomUUID()
+    if (this.reviews.size >= 128)
+      this.reviews.delete(this.reviews.keys().next().value)
+    this.reviews.set(approval, {
+      seals: plan.map((item) => item.seal),
+      stepTitles: plan.map((item) => item.descriptor.title),
+      fingerprint: reviewFingerprint(definition),
+      until: Date.now() + 15 * 60000,
+    })
+    return {
+      approval,
+      summaries: plan
+        .filter((item) => item.summary)
+        .map((item) => item.label + item.summary),
+    }
+  }
+
+  async actions() {
+    requireLocal()
+    return {
+      items: [...(await this.actionsService.catalog()).values()].map(
+        (item) => item.descriptor
+      ),
+    }
+  }
+
+  async pickPath(folder, signal) {
+    requireLocal()
+    return { path: await pickTaskPath(folder, signal) }
+  }
+
+  apps(query) {
+    requireLocal()
+    return searchApps(query)
+  }
+
+  launchApp(target, signal) {
+    requireLocal()
+    this.ensureOwner()
+    return launchApp(target, signal)
+  }
+
+  acknowledge(runId, requestId, signal) {
+    return this.write(
+      "scheduleAcknowledge",
+      requestId,
+      { runId },
+      signal,
+      (data) => {
+        const run = data.runs.find((item) => item.id === runId)
+        if (run?.status !== "unknown")
+          throw scheduleError("status", "仅可核对结果未知的记录。")
+        run.acknowledged = true
+        return { runId }
+      }
+    )
+  }
+
+  async cancel(runId, requestId, signal) {
+    const result = await this.write(
+      "scheduleCancel",
+      requestId,
+      { runId },
+      signal,
+      (data) => {
+        this.ensureOwner()
+        const run = data.runs.find((item) => item.id === runId)
+        if (
+          !run?.definition?.steps ||
+          run.epoch !== this.epoch ||
+          !inFlightScheduleRun(run)
+        )
+          throw scheduleError("not_running", "运行已结束或需要在会话中停止。")
+        run.cancelRequested = true
+        return { runId }
+      }
+    )
+    this.jobs.get(runId)?.controller.abort()
+    return result
+  }
+
   preview(timing) {
     requireLocal()
     const now = Date.now()
+    if (timing.kind === "manual")
+      throw scheduleError("manual", "手动任务没有排期。")
     const rule = prepareScheduleTiming(timing, now)
     return {
       nextRunAt: iso(scheduleNext(rule, now)),
@@ -130,7 +252,7 @@ export class ScheduleService {
     }
   }
 
-  async list(state, query, limit, cursor) {
+  async list(state, query, limit, cursor, favorites) {
     requireLocal()
     const data = await this.store.read()
     const search = query?.trim().toLocaleLowerCase()
@@ -139,11 +261,18 @@ export class ScheduleService {
         (!state || item.state === state) &&
         (!search || item.name.toLocaleLowerCase().includes(search))
     )
-    const paged = page(filtered.reverse(), limit, cursor)
+    const pinned = new Set(favorites)
+    filtered
+      .reverse()
+      .sort((a, b) => Number(pinned.has(b.id)) - Number(pinned.has(a.id)))
+    const paged = page(filtered, limit, cursor)
     return {
       ...paged,
       items: paged.items.map((item) => {
         const {
+          steps: _steps,
+          stepTitles: _stepTitles,
+          skipMissed: _skipMissed,
           prompt: _prompt,
           connectionId: _connectionId,
           modelId: _modelId,
@@ -153,7 +282,20 @@ export class ScheduleService {
         } = this.projectTask(item, data.runs)
         return summary
       }),
-      ...(this.issue && { runtimeIssue: this.issue }),
+      ...(this.issue
+        ? { runtimeIssue: this.issue }
+        : data.quarantine?.length
+          ? {
+              runtimeIssue: scheduleError(
+                "isolated",
+                data.quarantine.some((row) => row?.group === "unsupported")
+                  ? "旧格式任务文件已隔离。任务中心仅使用 v2 数据，请重新创建所需任务。"
+                  : "已隔离 " +
+                      data.quarantine.length +
+                      " 条异常记录，相关排期已停止。其他任务可继续使用。"
+              ).issue,
+            }
+          : {}),
     }
   }
 
@@ -195,6 +337,18 @@ export class ScheduleService {
     let receipt
     try {
       receipt = await this.store.change(async (data, now) => {
+        if (
+          data.quarantine?.some(
+            (row) =>
+              row?.group === "receipts" &&
+              row.item?.receipt?.operation === operation &&
+              row.item.receipt.requestId === requestId
+          )
+        )
+          throw scheduleError(
+            "receipt_invalid",
+            "该请求回执异常，请先核对实际执行结果。"
+          )
         const previous = data.receipts.find(
           (item) =>
             item.receipt.operation === operation &&
@@ -232,7 +386,12 @@ export class ScheduleService {
             issue: error.issue,
           }
         }
-        data.receipts.push({ fingerprint, savedAt: now, receipt: result })
+        let receipt = result
+        if (result.state === "committed" && result.result?.name) {
+          const { steps, prompt, approval, ...summary } = result.result
+          receipt = { ...result, result: summary }
+        }
+        data.receipts.push({ fingerprint, savedAt: now, receipt })
         return { changed: true, result }
       }, signal)
     } finally {
@@ -249,7 +408,45 @@ export class ScheduleService {
 
   async definition(input, signal) {
     const name = input.name.trim()
-    if (!name || !input.prompt.trim())
+    if (name && input.steps) {
+      const review = this.reviews.get(input.approval)
+      const { steps, timing, skipMissed = true } = input
+      if (
+        !review ||
+        review.until < Date.now() ||
+        review.fingerprint !== reviewFingerprint(input)
+      )
+        throw scheduleError(
+          "review",
+          "任务内容已变化或确认已过期，请重新核对。"
+        )
+      await this.actionsService.confirm(
+        steps,
+        timing.kind !== "manual",
+        this.ports,
+        signal,
+        review.seals
+      )
+      return {
+        name,
+        steps,
+        timing,
+        skipMissed,
+        seals: review.seals,
+        stepTitles: review.stepTitles,
+      }
+    }
+    if (
+      input.approval ||
+      input.skipMissed !== undefined ||
+      !name ||
+      !input.prompt?.trim() ||
+      !input.workspaceId ||
+      !input.modelId ||
+      !input.connectionId ||
+      !input.thinking ||
+      !input.permissionMode
+    )
       throw scheduleError(
         "invalid_definition",
         "请填写任务名称和执行指令。",
@@ -273,9 +470,11 @@ export class ScheduleService {
           revision: 1,
           ...config,
           ...rule,
-          state,
+          state: rule.timing.kind === "manual" ? "manual" : state,
           nextRunAt:
-            state === "active" ? nextIso(scheduleNext(rule, now)) : null,
+            rule.timing.kind !== "manual" && state === "active"
+              ? nextIso(scheduleNext(rule, now))
+              : null,
           createdAt: iso(now),
           updatedAt: iso(now),
         }
@@ -293,23 +492,28 @@ export class ScheduleService {
       signal,
       async (data, now) => {
         const previous = taskFor(data, id, expectedRevision)
+        if (patch.steps && !previous.steps)
+          throw scheduleError("kind", "请新建动作任务。")
         const rule = patch.timing
           ? prepareScheduleTiming(patch.timing, now, previous)
           : previous
         const definition = await this.definition(
-          { ...defOf(previous), ...patch, timing: rule.timing },
+          { ...defOf(previous), ...patch },
           signal
         )
         const current = {
           ...previous,
           ...definition,
+          timing: rule.timing,
           revision: previous.revision + 1,
           updatedAt: iso(now),
         }
         if (rule !== previous) {
           current.anchor = rule.anchor
           current.targetAt = rule.targetAt
-          if (current.state === "ended") current.state = "paused"
+          if (rule.timing.kind === "manual") current.state = "manual"
+          else if (current.state === "ended" || current.state === "manual")
+            current.state = "paused"
           current.nextRunAt =
             current.state === "active" ? nextIso(scheduleNext(rule, now)) : null
         }
@@ -327,6 +531,19 @@ export class ScheduleService {
       signal,
       (data, now) => {
         const task = taskFor(data, id, expectedRevision)
+        if (task.state === "manual")
+          throw scheduleError("manual", "请先设置排期。")
+        if (
+          !paused &&
+          data.runs.some(
+            (run) =>
+              run.taskId === id && run.status === "unknown" && !run.acknowledged
+          )
+        )
+          throw scheduleError(
+            "unconfirmed",
+            "请先在运行记录中核对结果未知的任务。"
+          )
         const state = paused ? "paused" : "active"
         if (task.state === state || (paused && task.state === "ended"))
           return this.projectTask(task, data.runs)
@@ -357,11 +574,23 @@ export class ScheduleService {
       (data) => {
         const task = taskFor(data, id, expectedRevision)
         if (
+          data.runs.some(
+            (run) =>
+              run.taskId === id && run.status === "unknown" && !run.acknowledged
+          )
+        )
+          throw scheduleError(
+            "unconfirmed",
+            "删除前请先核对结果未知的运行记录。"
+          )
+        if (
           data.runs.some((run) => run.taskId === id && inFlightScheduleRun(run))
         )
           throw scheduleError(
             "busy",
-            "请先等待本轮结束，或打开会话停止本轮。",
+            task.steps
+              ? "请先停止本轮任务或等待结束。"
+              : "请先等待本轮结束，或打开会话停止本轮。",
             "retry"
           )
         data.tasks.splice(data.tasks.indexOf(task), 1)
@@ -382,6 +611,14 @@ export class ScheduleService {
       finishedAt: null,
       status: "preparing",
     }
+    if (task.steps && !skipped)
+      return {
+        ...run,
+        definition: defOf(task),
+        epoch: this.epoch,
+        seals: task.seals,
+        progress: [],
+      }
     if (skipped) return { ...run, status: "skipped", finishedAt: iso(now) }
     return {
       ...run,
@@ -410,6 +647,16 @@ export class ScheduleService {
       (data, now) => {
         const task = taskFor(data, id, expectedRevision)
         this.ensureOwner()
+        if (
+          data.runs.some(
+            (run) =>
+              run.taskId === id && run.status === "unknown" && !run.acknowledged
+          )
+        )
+          throw scheduleError(
+            "unconfirmed",
+            "请先在运行记录中核对上次执行结果。"
+          )
         if (data.ownerEpoch !== this.epoch)
           throw scheduleError(
             "ownership_lost",
@@ -419,7 +666,7 @@ export class ScheduleService {
         const running = data.runs.filter(inFlightScheduleRun)
         if (running.some((run) => run.taskId === id))
           throw scheduleError("busy", "该任务已有一轮在运行。", "retry")
-        if (running.length >= maxActiveRuns)
+        if (atCapacity(task, running))
           throw scheduleError(
             "capacity",
             "定时任务运行名额已满，请稍后重试。",
@@ -465,6 +712,36 @@ export class ScheduleService {
         })
     }, delay)
     this.timer.unref?.()
+  }
+
+  async recoverRun(run) {
+    if (!run.definition.steps) return this.ports.recover(run)
+    const last = run.progress?.at(-1)
+    if (!last) return { status: "interrupted" }
+    const complete = run.progress.length === run.definition.steps.length
+    if (last.status === "completed")
+      return { status: complete ? "completed" : "interrupted" }
+    if (last.status !== "running") return { status: last.status }
+    const action = run.definition.steps.find(
+      (s) => s.id === last.stepId
+    )?.action
+    if (
+      action?.provider.kind === "host" &&
+      action.provider.id === "agent" &&
+      run.sessionId
+    ) {
+      const result = await this.ports.recover(run)
+      if (result.status !== "completed" || complete) return result
+      return { ...result, status: "interrupted" }
+    }
+    return {
+      status: "unknown",
+      issue: scheduleError(
+        "unknown",
+        "上轮动作中断，继续前请先核对执行结果。",
+        "check"
+      ).issue,
+    }
   }
 
   async drive() {
@@ -525,7 +802,7 @@ export class ScheduleService {
     for (const run of document.runs.filter(
       (run) => inFlightScheduleRun(run) && run.epoch !== this.epoch
     ))
-      recovered.set(run.id, await this.settle(() => this.ports.recover(run)))
+      recovered.set(run.id, await this.settle(() => this.recoverRun(run)))
 
     const result = await this.store.change((data, now) => {
       if (!this.ownershipReady || data.ownerEpoch !== this.epoch)
@@ -535,7 +812,7 @@ export class ScheduleService {
       for (const run of data.runs) {
         const outcome = this.jobs.get(run.id)?.result ?? recovered.get(run.id)
         if (!inFlightScheduleRun(run) || !outcome) continue
-        this.finish(run, outcome, now)
+        this.finish(data, run, outcome, now)
         finished.push(run.id)
         changed = true
       }
@@ -557,7 +834,7 @@ export class ScheduleService {
             break
           }
           const overlap = activeTaskIds.has(task.id)
-          if (!overlap && activeTaskIds.size >= maxActiveRuns) continue
+          if (!overlap && atCapacity(task, running)) continue
           const occurrence = scheduleOccurrence(task, due, now)
           const late =
             due <= this.catchupBefore ||
@@ -568,13 +845,14 @@ export class ScheduleService {
             late ? "catchup" : "scheduled",
             iso(occurrence.at),
             now,
-            overlap
+            overlap || (late && task.skipMissed === true)
           )
           data.runs.push(run)
           task.nextRunAt = nextIso(occurrence.next)
           if (occurrence.next === null) task.state = "ended"
           else next = Math.min(next, occurrence.next - now)
-          if (!overlap) {
+          if (inFlightScheduleRun(run)) {
+            running.push(run)
             activeTaskIds.add(task.id)
             launch.push(run)
           }
@@ -589,8 +867,47 @@ export class ScheduleService {
     return result.next
   }
 
-  finish(run, result, now) {
+  finish(data, run, result, now) {
     Object.assign(run, result, { finishedAt: iso(now) })
+    if (run.progress?.at(-1)?.status === "running") {
+      Object.assign(run.progress.at(-1), {
+        status: run.status,
+        finishedAt: run.finishedAt,
+      })
+    }
+    if (run.progress && run.definition?.steps) {
+      for (const step of run.definition.steps.slice(run.progress.length)) {
+        run.progress.push({
+          stepId: step.id,
+          title: step.action.operation.slice(0, 120),
+          status: "skipped",
+          startedAt: run.finishedAt,
+          finishedAt: run.finishedAt,
+        })
+      }
+    }
+    if (
+      run.progress &&
+      (run.status === "unknown" ||
+        (run.status === "failed" && run.trigger !== "manual"))
+    ) {
+      const task = data.tasks.find((t) => t.id === run.taskId)
+      if (
+        task?.state === "active" &&
+        (run.status === "unknown" || task.revision === run.taskRevision)
+      ) {
+        if (run.issue)
+          run.issue = {
+            ...run.issue,
+            summary: run.issue.summary.slice(0, 480) + " 排期已暂停。",
+          }
+        task.state = "paused"
+        task.nextRunAt = null
+        task.revision++
+        task.updatedAt = iso(now)
+      }
+    }
+    delete run.seals
     delete run.definition
     delete run.epoch
   }
@@ -606,6 +923,37 @@ export class ScheduleService {
     }
   }
 
+  async checkpoint(id, progress, identity) {
+    await this.store.change((data) => {
+      const run = data.runs.find((r) => r.id === id)
+      if (
+        !this.ownershipReady ||
+        data.ownerEpoch !== this.epoch ||
+        run?.epoch !== this.epoch ||
+        !inFlightScheduleRun(run)
+      )
+        throw scheduleError("ownership_lost", "当前任务执行权已变化。")
+      if (
+        progress.status === "running" &&
+        (this.closed || this.frozen || run.cancelRequested)
+      )
+        throw scheduleError("stopped", "已停止本轮任务。")
+      run.status = "running"
+      if (identity.sessionId) {
+        delete run.sessionAvailable
+        delete run.conversationRunId
+        run.sessionId = identity.sessionId
+        run.clientRequestId = identity.clientRequestId
+      }
+      if (identity.sessionAvailable) run.sessionAvailable = true
+      if (identity.conversationRunId)
+        run.conversationRunId = identity.conversationRunId
+      if (run.progress.at(-1)?.stepId === progress.stepId) run.progress.pop()
+      run.progress.push({ ...progress })
+      return { changed: true }
+    })
+  }
+
   launch(run) {
     const controller = new AbortController()
     const job = { run, controller }
@@ -619,6 +967,19 @@ export class ScheduleService {
           const data = await this.store.read()
           if (data.ownerEpoch !== this.epoch || this.frozen || this.closed)
             return { status: "interrupted" }
+          if (run.definition.steps) {
+            if (data.runs.find((r) => r.id === run.id)?.cancelRequested)
+              return { status: "cancelled" }
+            return this.actionsService.execute(
+              run,
+              this.ports,
+              controller.signal,
+              (step, identity) => this.checkpoint(run.id, step, identity),
+              (progress) => {
+                job.progress = progress
+              }
+            )
+          }
           return this.ports.execute(run, controller.signal, (progress) => {
             job.progress = progress
           })
@@ -634,12 +995,16 @@ export class ScheduleService {
 
   maintenanceActivities() {
     return [...this.jobs.values()]
-      .filter((job) => !job.result && !job.progress?.conversationRunId)
+      .filter(
+        (job) =>
+          !job.result &&
+          (job.run.definition?.steps || !job.progress?.conversationRunId)
+      )
       .map(({ run }) => ({
         id: run.id,
         kind: "conversation",
         label: run.definition.name,
-        sessionId: run.sessionId,
+        sessionId: run.sessionId ?? null,
         stoppable: false,
       }))
   }
@@ -659,6 +1024,7 @@ export class ScheduleService {
         for (const run of data.runs) {
           if (run.epoch !== this.epoch || !inFlightScheduleRun(run)) continue
           this.finish(
+            data,
             run,
             this.jobs.get(run.id)?.result ?? { status: "interrupted" },
             now

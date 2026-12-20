@@ -43,12 +43,43 @@ mod platform {
         }
     }
     pub fn run(args: Vec<std::ffi::OsString>) -> Result<i32, String> {
+        let mut _locked = None;
         let (pipe, args) = match args.first().and_then(|arg| arg.to_str()) {
             Some(mode @ ("--stdin-mode=null" | "--stdin-mode=pipe")) => {
-                if args.get(1).map(|arg| arg.as_os_str()) != Some(std::ffi::OsStr::new("--")) {
+                let mut separator = 1;
+                if args.get(1).is_some_and(|a| a == "--pin-file") {
+                    use sha2::{Digest, Sha256};
+                    use std::os::windows::fs::OpenOptionsExt;
+                    let path = args.get(2).ok_or("缺少受保护文件路径。")?;
+                    let expected = args
+                        .get(3)
+                        .and_then(|v| v.to_str())
+                        .ok_or("缺少文件摘要。")?;
+                    // FILE_SHARE_READ only. Hold the handle until the child exits.
+                    let mut file = std::fs::OpenOptions::new()
+                        .read(true)
+                        .share_mode(1)
+                        .open(path)
+                        .map_err(|_| "文件被占用或无法读取。")?;
+                    let mut bytes = Vec::new();
+                    (&mut file)
+                        .take(8 * 1024 * 1024 + 1)
+                        .read_to_end(&mut bytes)
+                        .map_err(|_| "无法核对文件。")?;
+                    if bytes.len() > 8 * 1024 * 1024
+                        || format!("{:x}", Sha256::digest(bytes)) != expected
+                    {
+                        return Err("受保护文件已变化。".into());
+                    }
+                    _locked = Some(file);
+                    separator = 4;
+                }
+                if args.get(separator).map(|arg| arg.as_os_str())
+                    != Some(std::ffi::OsStr::new("--"))
+                {
                     return Err("受管启动参数缺少分隔符。".into());
                 }
-                (mode == "--stdin-mode=pipe", &args[2..])
+                (mode == "--stdin-mode=pipe", &args[separator + 1..])
             }
             _ => (false, &args[..]),
         };

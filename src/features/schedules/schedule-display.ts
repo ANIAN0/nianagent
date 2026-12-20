@@ -5,6 +5,7 @@ import type {
 } from "@/contracts/rpc.generated"
 
 export const timingNames: Record<ScheduleTiming["kind"], string> = {
+  manual: "仅手动",
   at: "单次",
   every: "固定间隔",
   daily: "每天",
@@ -13,12 +14,14 @@ export const timingNames: Record<ScheduleTiming["kind"], string> = {
 }
 
 export const taskStateNames: Record<ScheduleTask["state"], string> = {
+  manual: "仅手动",
   active: "已启用",
   paused: "已暂停",
   ended: "已结束",
 }
 
 export const runStatusNames: Record<ScheduleRun["status"], string> = {
+  cancelled: "已取消",
   preparing: "准备中",
   running: "运行中",
   waiting: "等待审批",
@@ -45,6 +48,8 @@ export function formatScheduleTime(value: string | null, timeZone?: string) {
 
 export function describeTiming(timing: ScheduleTiming) {
   switch (timing.kind) {
+    case "manual":
+      return "仅手动"
     case "at":
       return `${timing.date} ${timing.time} · ${timing.timeZone}`
     case "every":

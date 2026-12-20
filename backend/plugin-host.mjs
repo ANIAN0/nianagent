@@ -3887,6 +3887,14 @@ export class PluginHost {
           "插件实例或页面已变化，请重新读取后操作。"
         )
         operationSignal.throwIfAborted()
+        if (task?.preflight) {
+          check(
+            definition.action?.preflight &&
+              typeof definition.preflight === "function",
+            "该动作未注册执行前检查。"
+          )
+          return definition.preflight(input, context, operationSignal)
+        }
         return definition.execute(input, context, operationSignal)
       })
     } catch (error) {
@@ -3896,6 +3904,21 @@ export class PluginHost {
       entry.operationCalls.delete(controller)
     }
     if (!currentApplication()) throw stopped()
+    if (task?.preflight) {
+      check(
+        typeof result?.fingerprint === "string" &&
+          /^[a-f0-9]{64}$/.test(result.fingerprint),
+        "执行前检查返回值无效。"
+      )
+      const summary =
+        typeof result.summary === "string"
+          ? result.summary.trim().slice(0, 500)
+          : ""
+      return {
+        payload: JSON.stringify({ fingerprint: result.fingerprint, summary }),
+        generation: admittedGeneration,
+      }
+    }
     validatePluginValue(definition.output, result)
     // A 2MiB UTF-8 page can expand to 12MiB in JSON (control characters).
     // This bound includes that encoding; source-page limits remain unchanged.

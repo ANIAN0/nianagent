@@ -302,6 +302,8 @@ async function packageMetadata(directory, allowIncompatible = false) {
               )) &&
             operation.input.properties &&
             operation.output.properties &&
+            (meta.preflight === undefined ||
+              typeof meta.preflight === "boolean") &&
             (!meta.pinnedFile ||
               Object.hasOwn(operation.input.properties, meta.pinnedFile)) &&
             !operation.toolOnly &&

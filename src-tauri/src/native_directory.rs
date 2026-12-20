@@ -34,23 +34,29 @@ pub fn handle_request(
             &json!({"id":id,"operation":"$hostReply","error":message}),
         );
     };
+    let task_file = value["capability"] == "pickTaskFile";
+    let task_folder = value["capability"] == "pickTaskFolder";
     let files = value["capability"] == "pickFiles";
-    if !files && value["capability"] != "pickDirectory" {
+    if !files && !task_file && !task_folder && value["capability"] != "pickDirectory" {
         reply_error("未知宿主能力。");
         return;
     }
     let Some(app) = app else {
-        reply_error("系统目录选择器需要桌面宿主。");
+        reply_error("系统文件或目录选择器需要桌面宿主。");
         return;
     };
     if busy.swap(true, Ordering::SeqCst) {
-        reply_error("已有目录选择窗口，请先完成或取消。");
+        reply_error("已有文件或目录选择窗口，请先完成或取消。");
         return;
     }
     let id = id.to_owned();
     let input = input.clone();
     let busy = busy.clone();
-    let mut dialog = app.dialog().file().set_title(if files {
+    let mut dialog = app.dialog().file().set_title(if task_file {
+        "选择任务文件"
+    } else if task_folder {
+        "选择任务目录"
+    } else if files {
         "添加附件"
     } else {
         "添加工作区"
@@ -83,18 +89,25 @@ pub fn handle_request(
         });
         return;
     }
-    dialog.pick_folder(move |result| {
+    let selected = move |result: Option<tauri_plugin_dialog::FilePath>| {
         let value = match result {
             None => json!({"id":id,"operation":"$hostReply","result":null}),
             Some(path) => match path.into_path() {
                 Ok(path) => {
                     json!({"id":id,"operation":"$hostReply","result":path.to_string_lossy()})
                 }
-                Err(_) => json!({"id":id,"operation":"$hostReply","error":"目录路径无法读取。"}),
+                Err(_) => {
+                    json!({"id":id,"operation":"$hostReply","error": if task_file { "文件路径无法读取。" } else { "目录路径无法读取。" }})
+                }
             },
         };
         // Clear before replying, so a subsequent explicit action may open again.
         busy.store(false, Ordering::SeqCst);
         let _ = write_message(&input, &value);
-    });
+    };
+    if task_file {
+        dialog.pick_file(selected);
+    } else {
+        dialog.pick_folder(selected);
+    }
 }

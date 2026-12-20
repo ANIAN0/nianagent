@@ -181,6 +181,7 @@ export function scheduleOccurrence(rule, due, now) {
 }
 
 export function normalizeScheduleTiming(input) {
+  if (input.kind === "manual") return { kind: "manual" }
   const timing = { ...input }
   if (timing.kind !== "every") timing.timeZone = zone(timing.timeZone)
   if (timing.kind === "weekly") {
@@ -205,6 +206,7 @@ export function normalizeScheduleTiming(input) {
 
 export function prepareScheduleTiming(input, now, previous) {
   const timing = normalizeScheduleTiming(input)
+  if (timing.kind === "manual") return { timing }
   if (
     previous &&
     Object.keys(timing).every(

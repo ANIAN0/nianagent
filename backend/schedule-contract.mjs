@@ -23,7 +23,7 @@ const instant = {
     "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
 }
 const timeZone = string(100)
-const state = choice("active", "paused", "ended")
+const state = choice("active", "paused", "ended", "manual")
 const runStatus = choice(
   "preparing",
   "running",
@@ -32,6 +32,7 @@ const runStatus = choice(
   "failed",
   "interrupted",
   "unknown",
+  "cancelled",
   "skipped"
 )
 const operation = choice(
@@ -39,9 +40,37 @@ const operation = choice(
   "scheduleUpdate",
   "scheduleSetPaused",
   "scheduleRunNow",
-  "scheduleRemove"
+  "scheduleRemove",
+  "scheduleCancel",
+  "scheduleAcknowledge"
 )
+const map = { ...object({}), additionalProperties: true }
+const actionRef = object({
+  provider: object({ kind: choice("host", "plugin"), id }),
+  operation: id,
+  major: integer(),
+})
+const step = object({
+  id,
+  action: actionRef,
+  args: map,
+  bindings: array(
+    object({
+      target: string(128),
+      source: object({
+        kind: choice("step"),
+        stepId: id,
+        path: string(128),
+      }),
+    }),
+    64
+  ),
+})
+const requiredDefinition = ["name", "timing"]
 const definition = {
+  approval: id,
+  steps: array(ref("TaskStep"), 32),
+  skipMissed: { type: "boolean" },
   name: string(120),
   prompt: string(100000),
   workspaceId: id,
@@ -63,7 +92,22 @@ const summary = {
   createdAt: instant,
   updatedAt: instant,
 }
+const requiredSummary = Object.keys(summary).filter(
+  (key) => key !== "workspaceId"
+)
 const run = {
+  acknowledged: { type: "boolean" },
+  cancelRequested: { type: "boolean" },
+  progress: array(
+    object({
+      stepId: id,
+      title: string(120),
+      status: runStatus,
+      startedAt: instant,
+      finishedAt: nullable(instant),
+    }),
+    32
+  ),
   id,
   taskId: id,
   taskRevision: integer(),
@@ -84,8 +128,18 @@ const paging = { limit: integer(), cursor: id }
 const revisionWrite = { id, expectedRevision: integer(), requestId: id }
 
 export const scheduleSchemas = {
+  TaskStep: step,
+  TaskAction: object({
+    ref: actionRef,
+    title: string(120),
+    effect: choice("read", "write", "launch", "execute"),
+    unattended: { type: "boolean" },
+    input: map,
+    output: map,
+  }),
   ScheduleTiming: {
     anyOf: [
+      object({ kind: choice("manual") }),
       object({ kind: choice("at"), date, time, timeZone }),
       object({ kind: choice("every"), minutes: integer() }),
       object({ kind: choice("daily"), time, timeZone }),
@@ -98,9 +152,12 @@ export const scheduleSchemas = {
       object({ kind: choice("cron"), expression: string(160), timeZone }),
     ],
   },
-  ScheduleDefinition: object(definition),
-  ScheduleSummary: object(summary),
-  ScheduleTask: object({ ...summary, ...definition }),
+  ScheduleDefinition: object(definition, requiredDefinition),
+  ScheduleSummary: object(summary, requiredSummary),
+  ScheduleTask: object(
+    { ...summary, ...definition, stepTitles: array(string(120), 32) },
+    requiredSummary
+  ),
   ScheduleRun: object(run, [
     "id",
     "taskId",
@@ -178,10 +235,92 @@ const exampleDefinition = {
 }
 
 export const scheduleOperations = {
+  scheduleReview: operationDefinition(
+    "review",
+    "核对任务动作",
+    object({ definition: ref("ScheduleDefinition") }),
+    object({ approval: id, summaries: array(string(700), 32) }),
+    {
+      definition: {
+        name: "打开网页",
+        timing: { kind: "manual" },
+        steps: [
+          {
+            id: "open",
+            action: {
+              provider: { kind: "host", id: "system" },
+              operation: "openUrl",
+              major: 1,
+            },
+            args: { target: "https://example.com" },
+            bindings: [],
+          },
+        ],
+      },
+    },
+    "校验步骤、插件版本、脚本和执行模式，不运行动作。"
+  ),
+  scheduleActions: operationDefinition(
+    "actions",
+    "读取可用动作",
+    object({}),
+    object({ items: array(ref("TaskAction"), 4096) }),
+    {},
+    "读取本机动作目录。"
+  ),
+  schedulePickPath: operationDefinition(
+    "pickPath",
+    "选择任务路径",
+    object({ folder: { type: "boolean" } }),
+    object({ path: nullable(string(32768)) }),
+    { folder: false },
+    "调用本机选择器，不登记工作区或上传文件。",
+    "none"
+  ),
+  scheduleApps: operationDefinition(
+    "apps",
+    "搜索本机应用",
+    object({ query: string(120, 0) }),
+    object({
+      items: array(object({ name: string(512), target: string(4096) }), 50),
+    }),
+    { query: "" },
+    "按需读取应用索引。"
+  ),
+  scheduleLaunch: operationDefinition(
+    "launchApp",
+    "快捷启动",
+    object({ target: string(4096) }),
+    object({ accepted: { type: "boolean" } }),
+    { target: "example" },
+    "仅打开索引中的应用。",
+    "none"
+  ),
+  scheduleAcknowledge: operationDefinition(
+    "acknowledge",
+    "标记已核对执行结果",
+    object({ runId: id, requestId: id }),
+    runResult,
+    { runId: "example", requestId: "sample-request" },
+    "保留原结果，允许已核对记录按正常周期清理，不恢复排期。",
+    "check"
+  ),
+  scheduleCancel: operationDefinition(
+    "cancel",
+    "停止任务",
+    object({ runId: id, requestId: id }),
+    runResult,
+    { runId: "example", requestId: "sample-request" },
+    "记录取消请求并中止后续步骤。",
+    "check"
+  ),
   scheduleList: operationDefinition(
     "list",
     "读取任务列表",
-    object({ state, query: string(120, 0), ...paging }, []),
+    object(
+      { state, query: string(120, 0), ...paging, favorites: array(id, 512) },
+      []
+    ),
     object(
       {
         items: array(ref("ScheduleSummary")),

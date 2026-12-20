@@ -14,13 +14,13 @@ export function acceptDirectoryReply(message) {
     pending.finish(
       new Error(
         [
-          "已有目录选择窗口，请先完成或取消。",
-          "系统目录选择器需要桌面宿主。",
+          "已有文件或目录选择窗口，请先完成或取消。",
+          "系统文件或目录选择器需要桌面宿主。",
           "目录路径无法读取。",
           "文件路径无法读取。",
         ].includes(message.error)
           ? message.error
-          : "无法打开系统目录选择器，请重新打开 Moon 后重试。"
+          : "无法打开系统文件或目录选择器，请重新打开 Moon 后重试。"
       )
     )
   else if (
@@ -30,7 +30,7 @@ export function acceptDirectoryReply(message) {
       message.result.every((path) => typeof path === "string"))
   )
     pending.finish(null, message.result)
-  else pending.finish(new Error("系统目录选择器返回了无效路径。"))
+  else pending.finish(new Error("系统文件或目录选择器返回了无效路径。"))
   return true
 }
 export function closeDirectoryHost() {
@@ -40,8 +40,8 @@ export function closeDirectoryHost() {
 function pickNative(capability, signal) {
   signal?.throwIfAborted()
   if (!hostSend)
-    throw new Error("系统目录选择器需要 Moon 桌面宿主，请先启动 Moon。")
-  if (pending) throw new Error("已有目录选择窗口，请先完成或取消。")
+    throw new Error("系统文件或目录选择器需要 Moon 桌面宿主，请先启动 Moon。")
+  if (pending) throw new Error("已有文件或目录选择窗口，请先完成或取消。")
   return new Promise((resolve, reject) => {
     const id = randomUUID()
     const finish = (error, value) => {
@@ -54,7 +54,8 @@ function pickNative(capability, signal) {
     }
     const abort = () => finish(signal.reason ?? new Error("请求已取消。"))
     const timer = setTimeout(
-      () => finish(new Error("目录选择等待已超时，请关闭目录窗口后重试。")),
+      () =>
+        finish(new Error("文件或目录选择等待已超时，请关闭选择窗口后重试。")),
       600_000
     )
     pending = { id, finish }
@@ -63,10 +64,12 @@ function pickNative(capability, signal) {
     try {
       hostSend({ id, operation: "$hostRequest", capability })
     } catch {
-      finish(new Error("系统目录选择通道不可用，请重新打开 Moon。"))
+      finish(new Error("系统文件或目录选择通道不可用，请重新打开 Moon。"))
     }
   })
 }
 export const pickNativeDirectory = (signal) =>
   pickNative("pickDirectory", signal)
+export const pickTaskPath = (folder, signal) =>
+  pickNative(folder ? "pickTaskFolder" : "pickTaskFile", signal)
 export const pickNativeFiles = (signal) => pickNative("pickFiles", signal)

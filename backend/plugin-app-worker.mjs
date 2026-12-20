@@ -346,7 +346,12 @@ input.on("line", (line) => {
     const call = hostCalls.get(packet.id)
     hostCalls.delete(packet.id)
     call?.dispose()
-    if (packet.error) call?.reject(new Error(packet.error))
+    if (packet.error)
+      call?.reject(
+        Object.assign(new Error(packet.error), {
+          processState: packet.processState,
+        })
+      )
     else {
       const value = packet.value
       if (call?.processExec && typeof value?.encodedStdout === "string") {
@@ -400,9 +405,17 @@ input.on("line", (line) => {
           await scope.run("resume")
           await application?.resume?.()
           scope.transition("active")
-        } else if (packet.method === "execute") {
+        } else if (
+          packet.method === "execute" ||
+          packet.method === "preflight"
+        ) {
           const { name, input, context } = packet.value
-          value = await application.operations[name].execute(
+          if (
+            packet.method === "preflight" &&
+            typeof application.operations[name].preflight !== "function"
+          )
+            throw new Error("插件缺少已声明的执行前检查。")
+          value = await application.operations[name][packet.method](
             input,
             {
               ...context,

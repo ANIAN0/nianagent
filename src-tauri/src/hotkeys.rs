@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     path::PathBuf,
     ptr::null_mut,
     sync::mpsc::{self, Sender, SyncSender},
@@ -7,7 +7,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use windows_sys::Win32::{
     Foundation::GetLastError,
     System::Threading::GetCurrentThreadId,
@@ -31,7 +31,13 @@ struct Spec {
     default: Option<&'static str>,
 }
 
-const SPECS: [Spec; 9] = [
+const SPECS: [Spec; 10] = [
+    Spec {
+        id: "tasks.launcher",
+        label: "快捷启动",
+        group: Group::Core,
+        default: None,
+    },
     Spec {
         id: "main.toggle",
         label: "显示 / 隐藏 Moon",
@@ -161,11 +167,14 @@ impl Preferences {
                 return Err("快捷键功能不存在。".into());
             }
         }
-        let mut used = BTreeSet::new();
+        let mut used = BTreeMap::new();
         for spec in &SPECS {
             if let Some(value) = self.binding(spec) {
-                if !used.insert(Chord::parse(value)?) {
-                    return Err(format!("{value} 在 Moon 中已被其他功能使用。"));
+                if let Some(other) = used.insert(Chord::parse(value)?, spec.label) {
+                    return Err(format!(
+                        "「{other}」和「{}」不能同时使用 {value}，请更换快捷键。",
+                        spec.label
+                    ));
                 }
             }
         }
@@ -411,6 +420,11 @@ impl Registry {
             Group::Core => {
                 let app = self.app.clone();
                 let _ = self.app.run_on_main_thread(move || {
+                    if SPECS[i].id == "tasks.launcher" {
+                        let _ = crate::window_lifecycle::show_main(&app);
+                        let _ = app.emit_to("main", "moon://task-launcher", ());
+                        return;
+                    }
                     let focused = app
                         .get_webview_window("main")
                         .is_some_and(|win| win.is_focused().unwrap_or(false));

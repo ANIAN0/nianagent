@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useState } from "react"
 import type {
   RpcRequests,
   RpcResults,
@@ -11,6 +11,40 @@ import {
 import { rpcCall, RpcTransportError } from "@/lib/rpc/client"
 import { profileLocalStorage } from "@/lib/rpc/profile-storage"
 
+const favoritesKey = "moon.tasks.favorites.v1"
+export function readFavorites(): string[] {
+  try {
+    const ids: unknown = JSON.parse(
+      profileLocalStorage.getItem(favoritesKey) ?? "[]"
+    )
+    if (Array.isArray(ids))
+      return ids
+        .filter(
+          (id) => typeof id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(id)
+        )
+        .slice(0, 512)
+  } catch {
+    /* Preferences are optional. */
+  }
+  return []
+}
+
+export function useFavorites() {
+  const [favorites, setFavorites] = useState(readFavorites)
+  function toggle(id: string) {
+    const next = favorites.includes(id)
+      ? favorites.filter((v) => v !== id)
+      : [id, ...favorites].slice(0, 512)
+    setFavorites(next)
+    try {
+      profileLocalStorage.setItem(favoritesKey, JSON.stringify(next))
+    } catch {
+      /* In memory only. */
+    }
+  }
+  return { favorites, toggle }
+}
+
 type WriteOperation = ScheduleReceipt["operation"]
 export type Write = {
   [Operation in WriteOperation]: {
@@ -19,7 +53,7 @@ export type Write = {
   }
 }[WriteOperation]
 type WriteResult = RpcResults[WriteOperation]
-type Attempt = { write: Write; timestamp: number }
+type Attempt = { write: Write; timestamp: number; receiptOnly?: boolean }
 const attemptKey = "moon.schedules.write.v1"
 export const retryWindow = 29 * 24 * 60 * 60 * 1000
 export const unknownIssue: FeedbackDescription = {
@@ -34,8 +68,15 @@ const writeOperations: WriteOperation[] = [
   "scheduleSetPaused",
   "scheduleRunNow",
   "scheduleRemove",
+  "scheduleCancel",
+  "scheduleAcknowledge",
 ]
 let localAttempt: Attempt | null = null
+let writing = false
+const listeners = new Set<() => void>()
+function syncWrites() {
+  for (const update of listeners) update()
+}
 
 function restoreAttempt() {
   if (localAttempt) return localAttempt
@@ -49,7 +90,7 @@ function restoreAttempt() {
       typeof attempt.write.input?.requestId === "string" &&
       Number.isFinite(attempt.timestamp)
     )
-      return attempt
+      return { ...attempt, receiptOnly: true }
   } catch {
     /* The host remains authoritative for original requests. */
   }
@@ -60,7 +101,21 @@ function keepAttempt(attempt: Attempt | null) {
   localAttempt = attempt
   try {
     if (attempt)
-      profileLocalStorage.setItem(attemptKey, JSON.stringify(attempt))
+      profileLocalStorage.setItem(
+        attemptKey,
+        JSON.stringify({
+          timestamp: attempt.timestamp,
+          write: {
+            operation: attempt.write.operation,
+            input: {
+              requestId: attempt.write.input.requestId,
+              ...("id" in attempt.write.input && {
+                id: attempt.write.input.id,
+              }),
+            },
+          },
+        })
+      )
     else profileLocalStorage.removeItem(attemptKey)
   } catch {
     /* The in-memory copy remains available. */
@@ -72,20 +127,35 @@ export function useScheduleWrite(
   onChange: () => void
 ) {
   const [attempt, setAttempt] = useState(restoreAttempt)
-  const [pending, setPending] = useState(false)
+  const [pending, setPending] = useState(writing)
   const [issue, setIssue] = useState<FeedbackDescription | undefined>(() =>
     restoreAttempt() ? unknownIssue : undefined
   )
-  const busy = useRef(false)
+  useEffect(() => {
+    const sync = () => {
+      const current = restoreAttempt()
+      setAttempt(current)
+      if (!current) setIssue((old) => (old === unknownIssue ? undefined : old))
+      setPending(writing)
+      if (writing) setIssue(undefined)
+    }
+    listeners.add(sync)
+    sync()
+    return () => {
+      listeners.delete(sync)
+    }
+  }, [])
 
   function remember(next: Attempt | null) {
     keepAttempt(next)
+    syncWrites()
     setAttempt(next)
   }
 
   async function send(next: Attempt) {
-    if (busy.current) return
-    busy.current = true
+    if (writing) return
+    writing = true
+    syncWrites()
     setPending(true)
     setIssue(undefined)
     remember(next)
@@ -94,18 +164,24 @@ export function useScheduleWrite(
       remember(null)
       onSuccess(next.write, value)
     } catch (error) {
-      if (!(error instanceof RpcTransportError)) remember(null)
+      if (
+        !(error instanceof RpcTransportError) &&
+        feedbackFromError(error).code !== "result_unknown"
+      )
+        remember(null)
       setIssue(feedbackFromError(error))
     } finally {
-      busy.current = false
+      writing = false
+      syncWrites()
       setPending(false)
       onChange()
     }
   }
 
   async function check() {
-    if (!attempt || busy.current) return
-    busy.current = true
+    if (!attempt || writing) return
+    writing = true
+    syncWrites()
     setPending(true)
     try {
       const { operation, input } = attempt.write
@@ -125,7 +201,8 @@ export function useScheduleWrite(
     } catch (error) {
       setIssue(feedbackFromError(error, "未能读取原操作，请稍后再核对。"))
     } finally {
-      busy.current = false
+      writing = false
+      syncWrites()
       setPending(false)
       onChange()
     }
@@ -144,12 +221,13 @@ export function useScheduleWrite(
       setIssue(undefined)
     },
     retryOriginal: () => {
-      if (!attempt) return
+      if (!attempt || attempt.receiptOnly) return
       const age = Date.now() - attempt.timestamp
       if (age >= 0 && age < retryWindow) void send(attempt)
     },
     submit: (write: Write) => {
-      if (!attempt) void send({ write, timestamp: Date.now() })
+      if (!attempt && !restoreAttempt())
+        void send({ write, timestamp: Date.now() })
     },
   }
 }

@@ -31,7 +31,9 @@ function unconfirmed(error) {
 // Match the native command deadline. The directory host owns its shorter
 // 600s user-selection wait; this margin lets its specific error reach the UI.
 export const bridgeWaitMs = (operation) =>
-  ["workspaceChoose", "materialChoose"].includes(operation) ? 610_000 : 60_000
+  ["workspaceChoose", "materialChoose", "schedulePickPath"].includes(operation)
+    ? 610_000
+    : 60_000
 
 function requestRuntime(runtime, operation, input, signal, clientId) {
   signal?.throwIfAborted()

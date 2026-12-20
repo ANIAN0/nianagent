@@ -41,9 +41,15 @@ export type TaskActionMeta = {
   unattended: boolean
   resource?: "browser" | "desktop" | "process" | "agent"
   pinnedFile?: string
+  preflight?: boolean
 }
 export type PluginOperation = {
   action?: TaskActionMeta
+  preflight?(
+    input: Record<string, unknown>,
+    context: Record<string, unknown>,
+    signal: AbortSignal
+  ): Promise<{ fingerprint: string; summary?: string }>
   actionOnly?: boolean
   input: Record<string, unknown>
   output: Record<string, unknown>
@@ -76,6 +82,7 @@ export interface ExecSpec {
   managed?: boolean
   /** 为 true 时，若当前环境无受管启动器则直接抛错拒绝启动（如 opencli） */
   requireManaged?: boolean
+  filePin?: { path: string; sha256: string }
   /** 冻结时的行为：独立调用默认 "cancel"；由 onQuiesce="keep" 的任务派生时可设为 "keep" */
   onQuiesce?: "cancel" | "keep"
   timeoutMs?: number // 默认 30_000
@@ -87,6 +94,7 @@ export interface ExecSpec {
   label?: string // 中文可读名称（用于报错与诊断）
 }
 
+/** exec 拒绝时可携带 processState。not_started 表示未启动，stopped 仅表示进程已结束。 */
 export interface ExecResult<TOut extends string | Buffer = string> {
   code: number
   stdout: TOut
