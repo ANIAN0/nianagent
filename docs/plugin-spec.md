@@ -290,6 +290,7 @@ export const agentTools = createCommandTools(toolContract, {
 - 在 `build-app.mjs` 合并 `agentTools.operations`，导出 `agentTools.piTools`，同步清单的 `operations`、`piTools` 和 `contributions.piTools`。在 `app-entry.mjs` 对已通过 `exposeApplicationTools` 绑定执行函数的应用调用 `agentTools.bind(application)`。交付卡片等单操作包装在绑定前完成。
 - 聚合入口的 commands 由命令路由生成，含名称、描述、读写影响及输入 Schema，供本机设置页检索和展示。它不进入 MCP 工具列表，也不增加授权层级。使用 readOnly 配置的插件可声明 respectReadOnly，生成的写工具带 disabledWhenReadOnly 标记。只读期间暂停共享并保留选择，插件仍须在执行时拒绝写入。
 - 默认生成 `help` 与 `run`。`splitRead` 把只读操作拆到 `read`。`standalone` 中的工具独立保留原生 Schema 和权限，不再由聚合入口分发。同插件多组工具可使用不同的 `prefix`。内部专用组不得混入共享组。
+- 需要按业务资源分别授权时可指定 `groups: { 入口名: [操作名, ...] }`，每个非独立操作只属于一个入口，显式分组内读写一致。可选 `includeStandaloneHelp: true` 将同一共享范围的独立操作标为直接调用，仅提供说明。独立操作仍使用自己的参数和授权。声明 `disabledWhenReadOnly` 的写工具在内置 Pi 执行时也由宿主核对只读状态。
 - `help({})` 返回工作流、入口、操作名与必填字段。`help({ operation })` 返回指定操作的描述、原始输入 Schema、效果和入口。帮助描述能力，不授予权限。调用方应以实际可用工具为准。熟悉操作时直接调用，无须先查帮助。
 - `read({ operation, args })` 或 `run({ operation, args })` 只接受本组操作，省略 `args` 等价于空对象。插件在分发前按原 Schema 校验，不做类型转换。错误入口、未知操作和参数不符返回 `isError: true` 及修正提示，不执行操作。业务结果、调用上下文、取消信号和交付信息沿用原实现。
 - 描述应包含可检索的业务词、使用条件和影响范围。完整参数只在查询具体操作时提供。按需列出下一步、游标、版本冲突和重试规则。写入结果不明时先查询实际状态。

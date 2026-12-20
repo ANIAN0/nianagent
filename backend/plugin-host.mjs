@@ -4135,6 +4135,11 @@ export class PluginHost {
               ) {
                 const { validatePluginValue } =
                   await import("./plugin-helpers.mjs")
+                check(
+                  !tool.disabledWhenReadOnly ||
+                    !JSON.parse(entry.configuration)?.readOnly,
+                  "插件当前处于只读模式，已拒绝写入。"
+                )
                 validatePluginValue(definition.input, input)
                 lastToolContext = { ...(await toolContext()), ...identity }
                 const result = await definition.execute(
