@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import QRCode from "qrcode"
 import {
   Check,
@@ -85,14 +85,13 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import type {
+  RemoteAccessConnection,
+  RemoteAccessStatus,
+} from "@/contracts/rpc.generated"
 import { rpcCall } from "@/lib/rpc/client"
 
-export type RemoteStatus = {
-  online: boolean
-  clients: number
-  issue: string
-  url: string
-}
+export type RemoteStatus = RemoteAccessConnection
 
 type RemoteConfigState = {
   revision: number
@@ -184,6 +183,7 @@ function generateShareKey(length = 16): string {
 export function Page() {
   const [status, setStatus] = useState<RemoteStatus>()
   const [qr, setQr] = useState({ url: "", data: "", error: "" })
+  const [statusError, setStatusError] = useState("")
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -193,32 +193,47 @@ export function Page() {
   const [tunnel, setTunnel] = useState<TunnelStatusState>()
   const [tunnelError, setTunnelError] = useState("")
   const [activeTab, setActiveTab] = useState("chat")
+  const [startupFailed, setStartupFailed] = useState(false)
+  const [identityRevision, setIdentityRevision] = useState(0)
+  const statusEpoch = useRef(0)
+  const tunnelEpoch = useRef(0)
+  const configRevision = useRef(-1)
+
+  const applyStatus = useCallback((result: RemoteAccessStatus) => {
+    if (result.revision < configRevision.current) return
+    if (result.revision !== configRevision.current) {
+      configRevision.current = result.revision
+      setOriginDraft(result.origin)
+      setConfigState({
+        revision: result.revision,
+        enabled: result.enabled,
+        origin: result.origin,
+      })
+      tunnelEpoch.current++
+      setTunnel(undefined)
+      setTunnelError("")
+    }
+    setStartupFailed(result.startupFailed)
+    setStatus(result)
+    setStatusError("")
+  }, [])
 
   useEffect(() => {
+    if (busy || savingOrigin) return
     const controller = new AbortController()
     let reading = false
     const read = () => {
       if (reading || document.hidden || controller.signal.aborted) return
       reading = true
+      const epoch = statusEpoch.current
       void rpcCall("remoteAccessStatus", {}, controller.signal)
         .then((result) => {
-          if (!controller.signal.aborted) {
-            setStatus(result)
-            setConfigState((prev) => {
-              if (prev?.revision !== result.revision)
-                setOriginDraft(result.origin)
-              return {
-                revision: result.revision,
-                enabled: result.enabled,
-                origin: result.origin,
-              }
-            })
-            setError("")
-          }
+          if (!controller.signal.aborted && epoch === statusEpoch.current)
+            applyStatus(result)
         })
         .catch((reason) => {
-          if (!controller.signal.aborted) {
-            setError(errorMessage(reason, "远程连接状态读取失败。"))
+          if (!controller.signal.aborted && epoch === statusEpoch.current) {
+            setStatusError(errorMessage(reason, "远程连接状态读取失败。"))
           }
         })
         .finally(() => {
@@ -236,16 +251,25 @@ export function Page() {
       document.removeEventListener("visibilitychange", onVisible)
       clearInterval(timer)
     }
-  }, [])
+  }, [busy, savingOrigin, applyStatus])
+
+  const updateTunnel = (next: TunnelStatusState) => {
+    tunnelEpoch.current++
+    setTunnel((prev) => (prev && prev.revision > next.revision ? prev : next))
+    setTunnelError("")
+  }
 
   useEffect(() => {
-    if (!configState?.enabled) return
+    if (!configState?.enabled || busy || savingOrigin || startupFailed) return
     const controller = new AbortController()
+    let reading = false
     const load = () => {
-      if (document.hidden || controller.signal.aborted) return
+      if (reading || document.hidden || controller.signal.aborted) return
+      reading = true
+      const epoch = ++tunnelEpoch.current
       void rpcCall("remoteAccessTunnelStatus", {}, controller.signal)
         .then((res) => {
-          if (!controller.signal.aborted) {
+          if (!controller.signal.aborted && epoch === tunnelEpoch.current) {
             setTunnel((prev) =>
               prev && prev.revision > res.revision ? prev : res
             )
@@ -253,9 +277,12 @@ export function Page() {
           }
         })
         .catch((reason) => {
-          if (!controller.signal.aborted) {
+          if (!controller.signal.aborted && epoch === tunnelEpoch.current) {
             setTunnelError(errorMessage(reason, "服务隧道状态读取失败。"))
           }
+        })
+        .finally(() => {
+          reading = false
         })
     }
     load()
@@ -264,7 +291,13 @@ export function Page() {
       controller.abort()
       window.clearInterval(timer)
     }
-  }, [configState?.enabled])
+  }, [
+    configState?.enabled,
+    configState?.revision,
+    busy,
+    savingOrigin,
+    startupFailed,
+  ])
 
   useEffect(() => {
     let active = true
@@ -293,9 +326,10 @@ export function Page() {
     const trimmedDraft = originDraft.trim()
     const effectiveOrigin = trimmedDraft || configState.origin.trim()
     if (enabled && !effectiveOrigin) {
-      setError("请先填写远程中继地址（evework），再开启服务。")
+      setError("请先填写 EveWork 中继地址，再启用远程访问。")
       return
     }
+    statusEpoch.current++
     setSavingOrigin(true)
     setError("")
     try {
@@ -306,13 +340,8 @@ export function Page() {
           ? { origin: trimmedDraft }
           : {}),
       })
-      setConfigState({
-        revision: updated.revision,
-        enabled: updated.enabled,
-        origin: updated.origin,
-      })
-      setOriginDraft(updated.origin)
-      setStatus(updated)
+      applyStatus(updated)
+      if (updated.startupFailed) return
       notifyToast(enabled ? "远程访问已启用" : "远程访问已停用", {
         tone: "success",
       })
@@ -326,6 +355,7 @@ export function Page() {
   const saveOrigin = async () => {
     const trimmed = originDraft.trim()
     if (!configState || !trimmed || savingOrigin) return
+    statusEpoch.current++
     setSavingOrigin(true)
     setError("")
     try {
@@ -333,13 +363,8 @@ export function Page() {
         revision: configState.revision,
         origin: trimmed,
       })
-      setConfigState({
-        revision: updated.revision,
-        enabled: updated.enabled,
-        origin: updated.origin,
-      })
-      setOriginDraft(updated.origin)
-      setStatus(updated)
+      applyStatus(updated)
+      if (updated.startupFailed) return
       notifyToast("中继地址已更新", { tone: "success" })
     } catch (reason) {
       setError(errorMessage(reason, "配置保存失败。"))
@@ -348,17 +373,26 @@ export function Page() {
     }
   }
 
-  const originConfigured = !configState || Boolean(configState.origin.trim())
+  const originConfigured = Boolean(configState?.origin.trim())
   const originDirty = originDraft.trim() !== (configState?.origin ?? "")
   const originValidationError = originDirty
     ? validateOriginDraft(originDraft)
     : ""
 
-  const serviceStatusBadge = !configState ? null : !configState.enabled ? (
+  const serviceStatusBadge = statusError ? (
+    <Badge variant="outline">状态未知</Badge>
+  ) : !configState ? null : !configState.enabled ? (
     <Badge variant="outline">已停用</Badge>
+  ) : startupFailed ? (
+    <Badge variant="destructive">启动失败</Badge>
   ) : status?.online ? (
-    <Badge variant="secondary" className="tabular-nums">
-      {status.clients > 0 ? `在线 · ${status.clients} 端` : "在线"}
+    <Badge
+      variant="secondary"
+      className="h-auto max-w-full whitespace-normal tabular-nums"
+    >
+      工作台在线
+      {status.clients > 0 && ` · 已信任 ${status.clients} 台`}
+      {status.pending > 0 && ` · 待确认 ${status.pending} 台`}
     </Badge>
   ) : (
     <Badge variant="outline">
@@ -368,7 +402,7 @@ export function Page() {
           连接中
         </span>
       ) : (
-        "未连接"
+        "工作台未连接"
       )}
     </Badge>
   )
@@ -378,12 +412,12 @@ export function Page() {
       <div className="flex min-w-0 flex-col gap-4">
         <Card>
           <CardHeader>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <CardTitle>远程访问</CardTitle>
               {serviceStatusBadge}
             </div>
             <CardDescription>
-              通过 evework 中继在手机或外部浏览器访问工作台，或共享本机 MCP
+              通过 EveWork 中继在手机或外部浏览器访问工作台，或共享本机 MCP
               与网页服务。
             </CardDescription>
             <CardAction>
@@ -397,85 +431,108 @@ export function Page() {
           </CardHeader>
 
           <CardContent className="flex flex-col gap-3">
-            {error && (
+            {(statusError || error) && (
               <Alert variant="destructive">
-                <AlertTitle>操作未完成</AlertTitle>
+                <AlertTitle>
+                  {statusError ? "状态读取失败，正在自动重试" : "操作未完成"}
+                </AlertTitle>
                 <AlertDescription className="wrap-anywhere">
-                  {error}
+                  {statusError || error}
                 </AlertDescription>
               </Alert>
             )}
 
-            <Collapsible defaultOpen={!originConfigured}>
-              <CollapsibleTrigger className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground select-none hover:text-foreground [&[data-panel-open]>svg]:rotate-90">
-                <ChevronRight className="size-3.5 transition-transform" />
-                <span>中继地址</span>
-                {!originConfigured ? (
-                  <Badge variant="secondary" className="font-normal">
-                    启用前必填
-                  </Badge>
-                ) : (
-                  <code className="font-mono text-xs font-normal text-foreground/80">
-                    {configState?.origin}
-                  </code>
-                )}
-              </CollapsibleTrigger>
-              <CollapsibleContent className="pt-3">
-                <FieldGroup>
-                  <Field
-                    data-invalid={Boolean(originValidationError) || undefined}
-                  >
-                    <FieldLabel htmlFor="remote-relay-origin">
-                      evework 服务地址
-                    </FieldLabel>
-                    <InputGroup>
-                      <InputGroupInput
-                        id="remote-relay-origin"
-                        aria-invalid={
-                          Boolean(originValidationError) || undefined
-                        }
-                        className="font-mono"
-                        disabled={!status || busy}
-                        value={originDraft}
-                        placeholder="https://your-evework-host"
-                        onChange={(event) => setOriginDraft(event.target.value)}
-                      />
-                      <InputGroupAddon align="inline-end">
-                        <InputGroupButton
-                          disabled={
-                            !status ||
-                            busy ||
-                            !originDirty ||
-                            !originDraft.trim() ||
-                            Boolean(originValidationError)
+            {startupFailed && (
+              <Alert variant="destructive">
+                <AlertTitle>启动失败</AlertTitle>
+                <AlertDescription>{status?.issue}</AlertDescription>
+              </Alert>
+            )}
+
+            {!configState ? (
+              <Skeleton className="h-8 w-full" />
+            ) : (
+              <Collapsible defaultOpen={!originConfigured}>
+                <CollapsibleTrigger className="flex max-w-full cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground select-none hover:text-foreground [&[data-open]>svg]:rotate-90">
+                  <ChevronRight className="size-3.5 transition-transform" />
+                  <span className="shrink-0">中继地址</span>
+                  {!originConfigured ? (
+                    <Badge variant="secondary" className="font-normal">
+                      启用前必填
+                    </Badge>
+                  ) : (
+                    <code
+                      className="min-w-0 truncate font-mono text-xs font-normal text-foreground/80"
+                      title={configState.origin}
+                    >
+                      {configState.origin}
+                    </code>
+                  )}
+                </CollapsibleTrigger>
+                <CollapsibleContent className="pt-3">
+                  <FieldGroup>
+                    <Field
+                      data-invalid={Boolean(originValidationError) || undefined}
+                    >
+                      <FieldLabel htmlFor="remote-relay-origin">
+                        EveWork 服务地址
+                      </FieldLabel>
+                      <InputGroup>
+                        <InputGroupInput
+                          id="remote-relay-origin"
+                          aria-describedby="remote-relay-origin-hint"
+                          aria-invalid={
+                            Boolean(originValidationError) || undefined
                           }
-                          onClick={() => void saveOrigin()}
-                        >
-                          {savingOrigin ? "保存中…" : "保存"}
-                        </InputGroupButton>
-                      </InputGroupAddon>
-                    </InputGroup>
-                    {originValidationError ? (
-                      <FieldError>{originValidationError}</FieldError>
-                    ) : (
-                      <FieldDescription>
-                        公网部署请填写 HTTPS 地址；本地调试支持回环 HTTP 地址。
-                      </FieldDescription>
-                    )}
-                  </Field>
-                </FieldGroup>
-              </CollapsibleContent>
-            </Collapsible>
+                          className="font-mono"
+                          disabled={!status || busy}
+                          value={originDraft}
+                          placeholder="https://your-evework-host"
+                          onChange={(event) => {
+                            setOriginDraft(event.target.value)
+                            setError("")
+                          }}
+                        />
+                        <InputGroupAddon align="inline-end">
+                          <InputGroupButton
+                            disabled={
+                              !status ||
+                              busy ||
+                              !originDirty ||
+                              !originDraft.trim() ||
+                              Boolean(originValidationError)
+                            }
+                            onClick={() => void saveOrigin()}
+                          >
+                            {savingOrigin ? "保存中…" : "保存"}
+                          </InputGroupButton>
+                        </InputGroupAddon>
+                      </InputGroup>
+                      {originValidationError ? (
+                        <FieldError id="remote-relay-origin-hint">
+                          {originValidationError}
+                        </FieldError>
+                      ) : (
+                        <FieldDescription id="remote-relay-origin-hint">
+                          填写 HTTPS 地址，无需附加 /moon。本机调试可用回环 HTTP
+                          地址。
+                        </FieldDescription>
+                      )}
+                    </Field>
+                  </FieldGroup>
+                </CollapsibleContent>
+              </Collapsible>
+            )}
           </CardContent>
         </Card>
 
-        {configState?.enabled && (
+        {configState?.enabled && !startupFailed && (
           <Tabs
             value={activeTab}
             onValueChange={setActiveTab}
             className="flex flex-col gap-4"
           >
-            <TabsList className="w-full sm:w-fit">
+            <TabsList className="w-full sm:w-fit max-sm:[&_svg]:hidden">
               <TabsTrigger value="chat">
                 <MonitorSmartphone data-icon="inline-start" />
                 Chat 工作台
@@ -509,11 +566,15 @@ export function Page() {
                     .catch(() => setError("链接复制失败，请重新复制。"))
                 }}
                 onReset={async () => {
+                  statusEpoch.current++
                   setBusy(true)
                   setError("")
                   try {
                     const result = await rpcCall("remoteAccessReset", {})
                     setStatus(result)
+                    setStatusError("")
+                    setTunnel(undefined)
+                    setIdentityRevision((value) => value + 1)
                     notifyToast("远程连接已重置", { tone: "success" })
                   } catch (reason) {
                     setError(errorMessage(reason, "重置未确认。"))
@@ -522,25 +583,23 @@ export function Page() {
                   }
                 }}
               />
-              <Devices />
+              <Devices key={`${configState.revision}:${identityRevision}`} />
               <UploadReservations />
             </TabsContent>
 
             <TabsContent value="mcp" className="flex flex-col gap-4">
               <McpShareCard
                 tunnel={tunnel}
-                error={tunnelError}
-                onUpdate={setTunnel}
-                onError={setTunnelError}
+                readError={tunnelError}
+                onUpdate={updateTunnel}
               />
             </TabsContent>
 
             <TabsContent value="web" className="flex flex-col gap-4">
               <WebMountsCard
                 tunnel={tunnel}
-                error={tunnelError}
-                onUpdate={setTunnel}
-                onError={setTunnelError}
+                readError={tunnelError}
+                onUpdate={updateTunnel}
               />
             </TabsContent>
           </Tabs>
@@ -675,7 +734,7 @@ export function RemoteConnectionView({
                       </InputGroupAddon>
                     </InputGroup>
                     <FieldDescription>
-                      链接内含一次性配对凭据，仅向可信设备提供。
+                      链接可重复使用，仅向可信设备提供。重置连接后旧链接失效。
                     </FieldDescription>
                   </Field>
 
@@ -703,6 +762,7 @@ export function RemoteConnectionView({
 
 /** 设备信任区：新设备完成配对后须在此确认；未确认设备无任何远程操作。 */
 function Devices() {
+  const epoch = useRef(0)
   const [items, setItems] = useState<DeviceRecord[]>()
   const [readError, setReadError] = useState("")
   const [error, setError] = useState("")
@@ -714,15 +774,16 @@ function Devices() {
     const read = () => {
       if (reading || document.hidden || controller.signal.aborted) return
       reading = true
+      const issued = epoch.current
       void rpcCall("remoteAccessClients", {}, controller.signal)
         .then((result) => {
-          if (!controller.signal.aborted) {
+          if (!controller.signal.aborted && issued === epoch.current) {
             setItems(result.items)
             setReadError("")
           }
         })
         .catch((reason) => {
-          if (!controller.signal.aborted) {
+          if (!controller.signal.aborted && issued === epoch.current) {
             setReadError(errorMessage(reason, "设备列表读取失败。"))
           }
         })
@@ -744,6 +805,7 @@ function Devices() {
   }, [])
 
   const act = async (operation: "trust" | "forget", deviceId: string) => {
+    epoch.current++
     setBusy(true)
     setError("")
     try {
@@ -751,6 +813,8 @@ function Devices() {
         operation === "trust" ? "remoteAccessTrust" : "remoteAccessForget",
         { id: deviceId }
       )
+      epoch.current++
+      setReadError("")
       setItems(result.items)
       notifyToast(operation === "trust" ? "已信任该设备" : "已移除该设备", {
         tone: "success",
@@ -774,7 +838,7 @@ function Devices() {
       <CardHeader>
         <CardTitle>设备信任</CardTitle>
         <CardDescription>
-          新客户端首次扫码握手后需在此确认信任，方可访问会话。
+          请核对新设备等待页面上的标识，确认一致后再点击信任。
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
@@ -803,13 +867,13 @@ function Devices() {
             </EmptyHeader>
           </Empty>
         ) : (
-          <ul className="divide-y rounded-lg border">
+          <ul className="@container divide-y rounded-lg border">
             {sortedItems.map((item) => (
               <li
                 key={`${item.state}:${item.id}`}
-                className="flex min-h-11 flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                className="flex min-h-11 items-center justify-between gap-2 px-3 py-2 text-xs"
               >
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                   <span
                     aria-hidden="true"
                     className={
@@ -827,7 +891,7 @@ function Devices() {
                   <Tooltip>
                     <TooltipTrigger
                       render={
-                        <code className="cursor-default font-mono text-foreground">
+                        <code className="order-last basis-full cursor-default font-mono text-foreground @min-[320px]:order-none @min-[320px]:basis-auto">
                           {item.id.slice(0, 12)}…
                         </code>
                       }
@@ -841,7 +905,8 @@ function Devices() {
                 {item.state === "pending" ? (
                   <Button
                     size="sm"
-                    disabled={busy}
+                    aria-label={`信任设备 ${item.id.slice(0, 12)}`}
+                    disabled={busy || !item.online || !!readError}
                     onClick={() => void act("trust", item.id)}
                   >
                     信任
@@ -850,7 +915,12 @@ function Devices() {
                   <AlertDialog>
                     <AlertDialogTrigger
                       render={
-                        <Button size="sm" variant="destructive" disabled={busy}>
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          aria-label={`移除设备 ${item.id.slice(0, 12)}`}
+                          disabled={busy}
+                        >
                           移除
                         </Button>
                       }
@@ -1020,17 +1090,24 @@ export function UploadReservationsView({
                 key={item.token}
                 className="flex flex-wrap items-center justify-between gap-3 px-3 py-2"
               >
-                <div className="min-w-0 flex-1 break-all">
-                  <div className="text-sm font-medium">{item.name}</div>
-                  <p className="text-xs text-muted-foreground tabular-nums">
-                    {item.offset ?? "未知"} / {item.bytes ?? "未知"} 字节
-                    {item.uncertain ? " · 待核对，原副本保留" : " · 接收未结束"}
+                <div className="min-w-0 grow basis-56">
+                  <div className="text-sm font-medium wrap-anywhere">
+                    {item.name}
+                  </div>
+                  <p className="flex flex-wrap gap-x-2 text-xs text-muted-foreground tabular-nums">
+                    <span>
+                      {item.offset ?? "未知"} / {item.bytes ?? "未知"} 字节
+                    </span>
+                    <span>
+                      {item.uncertain ? "待核对，原副本保留" : "接收未结束"}
+                    </span>
                   </p>
                 </div>
                 <Button
                   variant="outline"
                   size="sm"
                   disabled={busy}
+                  aria-label={`取消并保留临时副本：${item.name}`}
                   onClick={() => onCancel(item)}
                 >
                   取消并保留临时副本
@@ -1049,24 +1126,37 @@ export function UploadReservationsView({
   )
 }
 
-function McpShareCard({
-  tunnel,
-  error,
-  onUpdate,
-  onError,
-}: {
+type TunnelCardProps = {
   tunnel?: TunnelStatusState
-  error: string
+  readError: string
   onUpdate: (next: TunnelStatusState) => void
-  onError: (msg: string) => void
+}
+
+function TunnelError({
+  message,
+  reading = false,
+}: {
+  message: string
+  reading?: boolean
 }) {
+  if (!message) return null
+  return (
+    <Alert variant="destructive">
+      <AlertTitle>{reading ? "隧道状态读取失败" : "隧道操作失败"}</AlertTitle>
+      <AlertDescription className="wrap-anywhere">{message}</AlertDescription>
+    </Alert>
+  )
+}
+
+function McpShareCard({ tunnel, readError, onUpdate }: TunnelCardProps) {
+  const [actionError, setActionError] = useState("")
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
 
   async function toggleMcp(enabled: boolean) {
     if (!tunnel) return
     setBusy(true)
-    onError("")
+    setActionError("")
     try {
       const next = await rpcCall("remoteAccessTunnelConfigureMcp", {
         revision: tunnel.revision,
@@ -1077,13 +1167,14 @@ function McpShareCard({
         tone: "success",
       })
     } catch (reason) {
-      onError(errorMessage(reason, "更新 MCP 共享状态失败。"))
+      setActionError(errorMessage(reason, "更新 MCP 共享状态失败。"))
     } finally {
       setBusy(false)
     }
   }
 
   function copyPublicUrl(url: string) {
+    setActionError("")
     void navigator.clipboard
       .writeText(url)
       .then(() => {
@@ -1091,21 +1182,21 @@ function McpShareCard({
         notifyToast("云端 MCP 地址已复制", { tone: "success" })
         window.setTimeout(() => setCopied(false), 1600)
       })
-      .catch(() => onError("复制失败，请手动复制。"))
+      .catch(() => setActionError("复制失败，请手动复制。"))
   }
 
   return (
     <Card aria-label="MCP 云端共享">
       <CardHeader>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <CardTitle>MCP 云端共享</CardTitle>
-          <Badge variant="secondary" className="font-normal">
-            Streamable HTTP
-          </Badge>
+          {tunnel?.mcp.enabled && tunnel.online && !readError && (
+            <Badge variant="secondary">隧道在线</Badge>
+          )}
         </div>
         <CardDescription>
-          将本机「入站 MCP 服务」通过 evework 反向隧道暴露给远端
-          Agent，沿用已勾选的共享工具与 Bearer 凭据。
+          远端 Agent 通过 EveWork 使用 Streamable HTTP 连接本机网关，沿用「对外
+          MCP 共享」中的工具授权和凭据。
         </CardDescription>
         <CardAction>
           <Switch
@@ -1118,19 +1209,24 @@ function McpShareCard({
       </CardHeader>
 
       <CardContent className="flex flex-col gap-3">
-        {error && (
-          <Alert variant="destructive">
-            <AlertTitle>隧道操作失败</AlertTitle>
-            <AlertDescription className="wrap-anywhere">
-              {error}
-            </AlertDescription>
-          </Alert>
-        )}
+        <TunnelError message={readError} reading />
+        <TunnelError message={actionError} />
 
-        {!tunnel && !error && <Skeleton className="h-16 w-full rounded-lg" />}
+        {!tunnel && !readError && (
+          <Skeleton className="h-16 w-full rounded-lg" />
+        )}
 
         {tunnel && (
           <>
+            {tunnel.mcp.enabled &&
+              !tunnel.online &&
+              !readError &&
+              !tunnel.mcp.blocked && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {tunnel.mcp.gatewayRunning && "本机网关仍在运行。"}
+                  隧道未连接，重连后将自动显示云端地址。
+                </p>
+              )}
             {tunnel.mcp.blocked && (
               <Alert variant="destructive">
                 <AlertTitle>管理员已停用此 MCP 分享</AlertTitle>
@@ -1141,9 +1237,9 @@ function McpShareCard({
             )}
             {tunnel.mcp.enabled && !tunnel.mcp.gatewayRunning && (
               <Alert variant="destructive">
-                <AlertTitle>本地入站 MCP 服务未运行</AlertTitle>
+                <AlertTitle>本机 MCP 网关未运行</AlertTitle>
                 <AlertDescription>
-                  请先前往「设置 → 入站 MCP 服务」启动本地网关后再使用云端地址。
+                  请先前往「设置 → 对外 MCP 共享」启动本地网关后再使用云端地址。
                 </AlertDescription>
               </Alert>
             )}
@@ -1175,8 +1271,8 @@ function McpShareCard({
                     </InputGroupAddon>
                   </InputGroup>
                   <FieldDescription>
-                    目标转发：{tunnel.mcp.targetUrl} · 支持 Bearer Token 或
-                    ?key= 鉴权。
+                    转发至 {tunnel.mcp.targetUrl}。优先使用 Bearer Token。也支持
+                    ?key=，请勿分享含凭据的地址。
                   </FieldDescription>
                 </Field>
               </FieldGroup>
@@ -1189,7 +1285,7 @@ function McpShareCard({
                     </EmptyMedia>
                     <EmptyTitle>尚未开启 MCP 云端共享</EmptyTitle>
                     <EmptyDescription>
-                      打开右上角开关即可生成可从公网接入的 MCP 端点地址。
+                      开启后生成中继地址，远端 Agent 需要能访问该中继。
                     </EmptyDescription>
                   </EmptyHeader>
                 </Empty>
@@ -1208,17 +1304,8 @@ function McpShareCard({
   )
 }
 
-function WebMountsCard({
-  tunnel,
-  error,
-  onUpdate,
-  onError,
-}: {
-  tunnel?: TunnelStatusState
-  error: string
-  onUpdate: (next: TunnelStatusState) => void
-  onError: (msg: string) => void
-}) {
+function WebMountsCard({ tunnel, readError, onUpdate }: TunnelCardProps) {
+  const [actionError, setActionError] = useState("")
   const [busy, setBusy] = useState(false)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [dialogRevision, setDialogRevision] = useState(0)
@@ -1230,11 +1317,12 @@ function WebMountsCard({
   const [description, setDescription] = useState("")
 
   function copyText(text: string, label: string) {
+    setActionError("")
     if (!text) return
     void navigator.clipboard
       .writeText(text)
       .then(() => notifyToast(`${label}已复制`, { tone: "success" }))
-      .catch(() => onError("复制失败，请手动复制。"))
+      .catch(() => setActionError("复制失败，请手动复制。"))
   }
 
   function openCreateDialog() {
@@ -1262,7 +1350,7 @@ function WebMountsCard({
   async function toggleMount(mount: TunnelMountItem, enabled: boolean) {
     if (!tunnel) return
     setBusy(true)
-    onError("")
+    setActionError("")
     try {
       const next = await rpcCall("remoteAccessTunnelSaveMount", {
         revision: tunnel.revision,
@@ -1277,7 +1365,7 @@ function WebMountsCard({
         tone: "success",
       })
     } catch (reason) {
-      onError(errorMessage(reason, "切换挂载状态失败。"))
+      setActionError(errorMessage(reason, "切换挂载状态失败。"))
     } finally {
       setBusy(false)
     }
@@ -1286,7 +1374,7 @@ function WebMountsCard({
   async function saveMount() {
     if (!tunnel) return
     setBusy(true)
-    onError("")
+    setActionError("")
     try {
       if (dialogRevision !== tunnel.revision) {
         setSaveError("挂载配置已变化，请关闭后重新打开。")
@@ -1327,7 +1415,7 @@ function WebMountsCard({
   async function removeMount(mountName: string) {
     if (!tunnel) return
     setBusy(true)
-    onError("")
+    setActionError("")
     try {
       const next = await rpcCall("remoteAccessTunnelRemoveMount", {
         revision: tunnel.revision,
@@ -1336,7 +1424,7 @@ function WebMountsCard({
       onUpdate(next)
       notifyToast("已移除挂载", { tone: "success" })
     } catch (reason) {
-      onError(errorMessage(reason, "移除挂载失败。"))
+      setActionError(errorMessage(reason, "移除挂载失败。"))
     } finally {
       setBusy(false)
     }
@@ -1345,7 +1433,7 @@ function WebMountsCard({
   return (
     <Card aria-label="网页服务共享">
       <CardHeader>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 max-sm:col-span-full">
           <CardTitle>网页服务共享</CardTitle>
           {tunnel && (
             <Badge variant={tunnel.online ? "secondary" : "outline"}>
@@ -1353,10 +1441,11 @@ function WebMountsCard({
             </Badge>
           )}
         </div>
-        <CardDescription>
-          将本机回环 HTTP 服务挂载到 evework，生成可带访问密钥的公网预览地址。
+        <CardDescription className="max-sm:col-span-full">
+          通过 EveWork 分享本机回环 HTTP
+          服务。隧道在线仅表示中继已连接，分享前请打开网页确认。
         </CardDescription>
-        <CardAction>
+        <CardAction className="max-sm:col-span-full max-sm:row-start-3 max-sm:mt-2 max-sm:justify-self-start">
           <Button
             size="sm"
             variant="outline"
@@ -1371,13 +1460,13 @@ function WebMountsCard({
 
       <CardContent className="flex flex-col gap-3">
         <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-          <DialogContent>
+          <DialogContent className="max-h-[90dvh] overflow-y-auto">
             <DialogHeader>
-              <DialogTitle>
+              <DialogTitle className="wrap-anywhere">
                 {editingName ? `编辑挂载 · ${editingName}` : "挂载本地网络服务"}
               </DialogTitle>
               <DialogDescription>
-                仅支持本机回环 HTTP 地址；HTTP 隧道转发内容对中继可见。
+                中继可以看到经 HTTP 隧道转发的内容。
               </DialogDescription>
             </DialogHeader>
             <FieldGroup>
@@ -1385,25 +1474,34 @@ function WebMountsCard({
                 <FieldLabel htmlFor="mount-name">服务标识</FieldLabel>
                 <Input
                   id="mount-name"
+                  aria-describedby="mount-name-hint"
                   value={name}
                   disabled={Boolean(editingName)}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="如 web、ollama"
                   className="font-mono"
                 />
-                <FieldDescription>
-                  将作为公网路径 /moon/t/主机/{name || "服务标识"}/
+                <FieldDescription
+                  id="mount-name-hint"
+                  className="wrap-anywhere"
+                >
+                  用于路径 /moon/t/主机/{name || "服务标识"}/。限 1–32
+                  位小写字母、数字和短横线，不能以短横线开头或使用 mcp。
                 </FieldDescription>
               </Field>
               <Field>
                 <FieldLabel htmlFor="mount-target">本地回环地址</FieldLabel>
                 <Input
                   id="mount-target"
+                  aria-describedby="mount-target-hint"
                   value={targetUrl}
                   onChange={(e) => setTargetUrl(e.target.value)}
                   placeholder="http://127.0.0.1:3000"
                   className="font-mono"
                 />
+                <FieldDescription id="mount-target-hint">
+                  仅支持本机回环 HTTP 地址，不含账号、密码、查询参数或片段。
+                </FieldDescription>
               </Field>
               <Field>
                 <FieldLabel htmlFor="mount-token">访问密钥（可选）</FieldLabel>
@@ -1440,7 +1538,7 @@ function WebMountsCard({
                 />
               </Field>
             </FieldGroup>
-            {saveError && <FieldError>{saveError}</FieldError>}
+            {saveError && <FieldError role="alert">{saveError}</FieldError>}
             <DialogFooter>
               <DialogClose render={<Button variant="outline">取消</Button>} />
               <Button
@@ -1453,16 +1551,12 @@ function WebMountsCard({
           </DialogContent>
         </Dialog>
 
-        {error && (
-          <Alert variant="destructive">
-            <AlertTitle>隧道操作失败</AlertTitle>
-            <AlertDescription className="wrap-anywhere">
-              {error}
-            </AlertDescription>
-          </Alert>
-        )}
+        <TunnelError message={readError} reading />
+        <TunnelError message={actionError} />
 
-        {!tunnel && !error && <Skeleton className="h-20 w-full rounded-lg" />}
+        {!tunnel && !readError && (
+          <Skeleton className="h-20 w-full rounded-lg" />
+        )}
 
         {tunnel && !tunnel.mounts.length ? (
           <Empty className="border py-6">
@@ -1491,17 +1585,16 @@ function WebMountsCard({
                   className="flex flex-col gap-3 rounded-lg border p-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <div className="flex min-w-0 grow basis-56 flex-col gap-1 wrap-anywhere">
                       <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
-                        <span className="font-mono">{mount.name}</span>
-                        <span className="text-muted-foreground">→</span>
-                        <span className="truncate font-mono text-muted-foreground">
-                          {mount.targetUrl}
-                        </span>
+                        <span className="min-w-0 font-mono">{mount.name}</span>
                         <Badge variant="secondary" className="font-normal">
                           {mount.hasAccessToken ? "密钥保护" : "公开访问"}
                         </Badge>
                       </div>
+                      <p className="font-mono text-xs wrap-anywhere text-muted-foreground">
+                        {mount.targetUrl}
+                      </p>
                       {mount.blocked && (
                         <p className="text-xs text-destructive">
                           管理员已停用此分享，恢复后将自动重新分享。
@@ -1561,7 +1654,7 @@ function WebMountsCard({
                         </Tooltip>
                         <AlertDialogContent>
                           <AlertDialogHeader>
-                            <AlertDialogTitle>
+                            <AlertDialogTitle className="wrap-anywhere">
                               移除挂载「{mount.name}」？
                             </AlertDialogTitle>
                             <AlertDialogDescription>
@@ -1585,7 +1678,7 @@ function WebMountsCard({
                   {mount.enabled && mount.publicUrl && (
                     <>
                       <Separator />
-                      <div className="flex flex-col gap-2">
+                      <div className="@container flex flex-col gap-2">
                         <InputGroup>
                           <InputGroupInput
                             readOnly
@@ -1595,6 +1688,7 @@ function WebMountsCard({
                           />
                           <InputGroupAddon align="inline-end">
                             <InputGroupButton
+                              aria-label={`复制 ${mount.name} 分享链接`}
                               onClick={() =>
                                 copyText(mount.publicUrl, "分享链接")
                               }
@@ -1611,6 +1705,7 @@ function WebMountsCard({
                               <Button
                                 size="sm"
                                 variant="outline"
+                                aria-label={`复制免密链接 · ${mount.name}`}
                                 onClick={() =>
                                   copyText(mount.shareUrl, "免密链接")
                                 }
@@ -1621,6 +1716,7 @@ function WebMountsCard({
                               <Button
                                 size="sm"
                                 variant="outline"
+                                aria-label={`复制密钥 · ${mount.name}`}
                                 onClick={() =>
                                   copyText(mount.accessToken, "访问密钥")
                                 }
@@ -1633,8 +1729,10 @@ function WebMountsCard({
                           <Button
                             size="sm"
                             variant="outline"
+                            className="ml-auto @max-2xs:w-full"
                             render={
                               <a
+                                aria-label={`打开 ${mount.name}`}
                                 href={mount.shareUrl || mount.publicUrl}
                                 target="_blank"
                                 rel="noreferrer"

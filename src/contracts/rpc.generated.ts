@@ -373,14 +373,18 @@ export type RemoteAccessConnection = {
   online: boolean
   /** 当前连接说明 */
   issue: string
-  /** 已完成握手的客户端数量 */
+  /** 已信任的在线设备数，按设备去重 */
   clients: number
+  /** 在线等待确认的设备数 */
+  pending: number
   /** 在线时的 Moon 连接链接；离线为空，包含访问能力 */
   url: string
 }
 export type RemoteAccessStatus = {
   /** 是否启用远程访问 */
   enabled: boolean
+  /** 当前配置已启用但本机服务未能启动 */
+  startupFailed: boolean
   /** evework 网页入口地址 */
   origin: string
   /** 配置版本 */
@@ -389,8 +393,10 @@ export type RemoteAccessStatus = {
   online: boolean
   /** 当前连接说明 */
   issue: string
-  /** 已完成握手的客户端数量 */
+  /** 已信任的在线设备数，按设备去重 */
   clients: number
+  /** 在线等待确认的设备数 */
+  pending: number
   /** 在线时的 Moon 连接链接；离线为空，包含访问能力 */
   url: string
 }

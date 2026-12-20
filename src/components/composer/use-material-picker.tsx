@@ -30,6 +30,7 @@ import {
   replaceMaterialQuery,
   replaceLeadingSkill,
 } from "@/lib/composer/material-query"
+import { isRemoteWeb } from "@/lib/rpc/remote-transport"
 import type { MaterialPickerProps } from "./material-picker.types"
 
 /** 页面状态与异步所有权在此维护，视图只组合正式组件。 */
@@ -376,7 +377,9 @@ export function useMaterialPicker({
             id: "attachment",
             group: "添加",
             name: "添加附件",
-            description: "选择本地文件；图片发送内容，其他文件引用路径",
+            description: isRemoteWeb()
+              ? "传至主机 ≤ 8 MiB"
+              : "选择本地文件；图片发送内容，其他文件引用路径",
             icon: Paperclip,
           },
           {

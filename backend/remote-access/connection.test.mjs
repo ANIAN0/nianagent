@@ -106,6 +106,10 @@ test("真实本机WebSocket/Noise连接、RPC授权、取消、断线重连与�
   await until(
     async () => (await app.operations.connection.execute()).value.online
   )
+  assert.equal(
+    new URL((await app.operations.connection.execute()).value.url).pathname,
+    "/moon"
+  )
   settings = new URLSearchParams(
     new URL((await app.operations.connection.execute()).value.url).hash.slice(1)
   )
@@ -158,13 +162,13 @@ test("真实本机WebSocket/Noise连接、RPC授权、取消、断线重连与�
   })
   assert.equal(peer.messages[0].clientId, pendingId)
   const secondTab = await open()
+  assert.equal((await app.operations.connection.execute()).value.pending, 1)
   secondTab.socket.close()
-  await until(
-    async () => (await app.operations.connection.execute()).value.clients === 1
-  )
+  await once(secondTab.socket, "close")
   assert.deepEqual((await app.operations.clients.execute()).value.items, [
     { id: pendingId, state: "pending", online: true },
   ])
+  assert.equal((await app.operations.connection.execute()).value.clients, 0)
   const waitingPeer = await open()
   peer.send({
     type: "rpc",
@@ -172,9 +176,8 @@ test("真实本机WebSocket/Noise连接、RPC授权、取消、断线重连与�
     operation: "workspaceList",
     input: {},
   })
-  await until(
-    async () => (await app.operations.connection.execute()).value.clients === 1
-  )
+  await once(peer.socket, "close")
+  assert.equal((await app.operations.connection.execute()).value.pending, 1)
   assert.equal(requests.length, 0)
   const trusted = await app.operations.trust.execute({ id: pendingId })
   assert.ok(
@@ -250,9 +253,13 @@ test("真实本机WebSocket/Noise连接、RPC授权、取消、断线重连与�
   const protocol = await open()
   protocol.socket.send("not binary")
   await until(
-    async () => (await app.operations.connection.execute()).value.clients === 0
+    async () => (await app.operations.connection.execute()).value.pending === 0
   )
   assert.match(app.status(), /protocol-error/)
+  await assert.rejects(
+    () => app.operations.trust.execute({ id: pendingId }),
+    /待确认列表/
+  )
   await open(true)
   await until(() => app.status().includes("authentication-failed"))
   const before = controls

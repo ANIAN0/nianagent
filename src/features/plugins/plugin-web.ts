@@ -89,11 +89,11 @@ function registerWebRuntime() {
 }
 
 async function installPluginStyle(
-  url: string,
+  styleBlob: Blob,
   descriptor: PluginDescriptor,
   signal: AbortSignal
 ) {
-  const css = await (await fetch(url, { signal })).text()
+  const css = await styleBlob.text()
   signal.throwIfAborted()
   if (
     typeof CSSStyleSheet !== "undefined" &&
@@ -144,7 +144,10 @@ export async function loadPluginWeb(
   }
   try {
     if (descriptor.webEntry) {
-      const resource = async (path: string, signal?: AbortSignal) => {
+      const remote = isRemoteWeb()
+      if (remote && !descriptor.contributions.some((item) => item.remote))
+        throw new Error("此插件未授权远程加载。")
+      const readResource = async (path: string, signal?: AbortSignal) => {
         const result = await rpcCall(
           "pluginResource",
           {
@@ -155,22 +158,28 @@ export async function loadPluginWeb(
           },
           AbortSignal.any([lifetime.signal, ...(signal ? [signal] : [])])
         )
-        const bytes = Uint8Array.from(atob(result.data), (c) => c.charCodeAt(0))
-        const url = URL.createObjectURL(
-          new Blob([bytes], { type: result.mime })
+        if (
+          remote &&
+          path === descriptor.webEntry &&
+          result.mime !== "text/javascript"
         )
+          throw new Error("远程插件入口必须是 JavaScript 资源。")
+        const bytes = Uint8Array.from(atob(result.data), (c) => c.charCodeAt(0))
+        return new Blob([bytes], { type: result.mime })
+      }
+      const objectUrl = (blob: Blob) => {
+        lifetime.signal.throwIfAborted()
+        const url = URL.createObjectURL(blob)
         urls.push(url)
         return url
       }
       registerWebRuntime()
-      const url = await resource(descriptor.webEntry)
-      loadingRemoteScript = isRemoteWeb()
-      if (descriptor.development) {
-        const code = await (
-          await fetch(url, { signal: lifetime.signal })
-        ).text()
-        mapStack = inlinePluginSourceMap(code, url)
-      }
+      const entry = await readResource(descriptor.webEntry)
+      const url = objectUrl(entry)
+      loadingRemoteScript = remote
+      if (descriptor.development)
+        mapStack = inlinePluginSourceMap(await entry.text(), url)
+      lifetime.signal.throwIfAborted()
       const imported = (await import(/* @vite-ignore */ url)) as {
         default: PluginWebFactory
       }
@@ -268,7 +277,8 @@ export async function loadPluginWeb(
             pluginWebGeneration(descriptor)
           )
         },
-        resource,
+        resource: async (path, signal) =>
+          objectUrl(await readResource(path, signal)),
         onEvent: (event, listener) =>
           scopedSubscription(() =>
             subscribePluginEvent(descriptor.id, event, listener)
@@ -276,7 +286,7 @@ export async function loadPluginWeb(
       })
       if (descriptor.webStyle)
         removeStyle = await installPluginStyle(
-          await resource(descriptor.webStyle),
+          await readResource(descriptor.webStyle),
           descriptor,
           lifetime.signal
         )

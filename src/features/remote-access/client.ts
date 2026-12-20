@@ -223,7 +223,7 @@ export async function connectRemote(
       false,
       connectionIssue
         ? `${connectionIssue} 正在重新连接…`
-        : "正在与本机Moon建立加密连接…",
+        : "正在与本机 Moon 建立加密连接…",
       {
         phase: connectionIssue ? "reconnecting" : "connecting",
         deviceId: clientDeviceId || undefined,
@@ -247,7 +247,7 @@ export async function connectRemote(
     outgoing = Promise.resolve()
     timeout = setTimeout(() => {
       if (closed || socket !== current || ready) return
-      connectionIssue = "连接本机Moon等待超时，请检查主机和远程插件。"
+      connectionIssue = "连接超时，请检查电脑端 Moon 的「设置 → 远程访问」。"
       status(false, connectionIssue, { phase: "reconnecting" })
       current.close()
     }, 15000)
@@ -296,8 +296,7 @@ export async function connectRemote(
             pluginEvents = packet.pluginEvents === true
             if (typeof packet.clientId === "string")
               clientDeviceId = packet.clientId
-            const isTrusted = packet.trusted !== false
-            if (isTrusted) {
+            if (packet.trusted === true) {
               ready = true
               setRemoteTransport(call)
               if (pluginEvents) send({ type: "plugins-subscribe" })
@@ -366,7 +365,7 @@ export async function connectRemote(
     }
     current.onerror = () => {
       if (closed || socket !== current) return
-      connectionIssue = "无法连接本机Moon；检查主机和远程插件。"
+      connectionIssue = "连接失败，请检查网络和电脑端 Moon 的「设置 → 远程访问」。"
       status(false, connectionIssue, {
         phase: "reconnecting",
         deviceId: clientDeviceId || undefined,

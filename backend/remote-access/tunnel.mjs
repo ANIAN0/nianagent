@@ -461,7 +461,7 @@ function renderUnlockPage(mount, errorMsg = "") {
   const title = escapeHtml(mount.description || mount.name)
   const slug = escapeHtml(mount.name)
   const errBlock = errorMsg
-    ? `<p class="err" role="alert">${escapeHtml(errorMsg)}</p>`
+    ? `<p id="key-error" class="err" role="alert">${escapeHtml(errorMsg)}</p>`
     : ""
   return `<!doctype html>
 <html lang="zh-CN">
@@ -473,7 +473,8 @@ function renderUnlockPage(mount, errorMsg = "") {
     :root { color-scheme: light dark; }
     * { box-sizing: border-box; }
     body {
-      margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
+      margin: 0; min-height: 100vh; min-height: 100dvh; display: grid;
+      grid-template-columns: minmax(0, 1fr); place-items: center; padding: 16px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: #f5f5f7; color: #18181b;
     }
@@ -485,7 +486,8 @@ function renderUnlockPage(mount, errorMsg = "") {
     }
     .card {
       width: 100%; max-width: 380px; background: #fff; border: 1px solid #e4e4e7;
-      border-radius: 14px; padding: 24px; box-shadow: 0 8px 30px rgba(0,0,0,.06);
+      border-radius: 14px; padding: clamp(16px, 5vw, 24px); overflow-wrap: anywhere;
+      box-shadow: 0 8px 30px rgba(0,0,0,.06);
     }
     h1 { margin: 0 0 6px; font-size: 16px; font-weight: 600; }
     .sub { margin: 0 0 18px; font-size: 13px; color: #71717a; line-height: 1.5; }
@@ -496,17 +498,19 @@ function renderUnlockPage(mount, errorMsg = "") {
     }
     input {
       width: 100%; height: 38px; padding: 0 12px; border-radius: 8px;
-      border: 1px solid #d4d4d8; font-size: 14px; outline: none;
+      border: 1px solid #d4d4d8; font-size: 16px; outline: none;
     }
-    input:focus { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37,99,235,.2); }
+    input:focus { outline: 2px solid #2563eb; outline-offset: 2px; }
     button {
-      margin-top: 12px; width: 100%; height: 38px; border: 0; border-radius: 8px;
+      margin-top: 12px; width: 100%; height: 44px; border: 0; border-radius: 8px;
       background: #18181b; color: #fff; font-size: 14px; font-weight: 500; cursor: pointer;
     }
+    .err { margin: 10px 0 0; font-size: 13px; color: #b91c1c; }
     @media (prefers-color-scheme: dark) {
       button { background: #fafafa; color: #09090b; }
+      input:focus { outline-color: #60a5fa; }
+      .err { color: #fca5a5; }
     }
-    .err { margin: 10px 0 0; font-size: 12px; color: #dc2626; }
   </style>
 </head>
 <body>
@@ -514,7 +518,9 @@ function renderUnlockPage(mount, errorMsg = "") {
     <div class="badge">${slug}</div>
     <h1>${title}</h1>
     <p class="sub">此共享服务受访问密钥保护，请输入密钥后继续访问。</p>
-    <input name="_moon_tunnel_key" type="password" placeholder="请输入访问密钥" autofocus required autocomplete="current-password" />
+    <input name="_moon_tunnel_key" type="password" aria-label="访问密钥" placeholder="请输入访问密钥"
+      ${errorMsg ? 'aria-invalid="true" aria-describedby="key-error"' : ""}
+      autofocus required autocomplete="current-password" />
     ${errBlock}
     <button type="submit">验证并进入</button>
   </form>
@@ -573,7 +579,7 @@ function rewriteSetCookiePath(cookie, mountBasePath, target) {
 /**
  * @param {{
  *   storage: { readJson: Function, updateJson: Function },
- *   secrets: { migrateGroupOnce?: Function, getGroup?: Function, setGroup: Function },
+ *   secrets: { getGroup: Function, setGroup: Function },
  *   mcpGatewayStatus: () => Promise<{ url: string, running: boolean, enabled: boolean }>,
  *   getContext: () => { enabled: boolean, origin: string, serverId: string },
  *   onStatusChange?: () => void,
@@ -618,7 +624,7 @@ export function createTunnelManager(deps) {
 
   async function load() {
     if (!hostToken) {
-      const secretGroup = (await deps.secrets.getGroup?.("tunnel-host")) ?? null
+      const secretGroup = await deps.secrets.getGroup("tunnel-host")
       if (secretGroup?.token && typeof secretGroup.token === "string") {
         hostToken = secretGroup.token
       } else {

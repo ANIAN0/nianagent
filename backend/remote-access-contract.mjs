@@ -25,16 +25,19 @@ export const remoteAccessSchemas = {
   RemoteAccessConnection: object({
     online: bool("与 evework 控制通道在线"),
     issue: str("当前连接说明"),
-    clients: num("已完成握手的客户端数量"),
+    clients: num("已信任的在线设备数，按设备去重"),
+    pending: num("在线等待确认的设备数"),
     url: str("在线时的 Moon 连接链接；离线为空，包含访问能力"),
   }),
   RemoteAccessStatus: object({
     enabled: bool("是否启用远程访问"),
+    startupFailed: bool("当前配置已启用但本机服务未能启动"),
     origin: str("evework 网页入口地址"),
     revision: num("配置版本", { minimum: 0 }),
     online: bool("与 evework 控制通道在线"),
     issue: str("当前连接说明"),
-    clients: num("已完成握手的客户端数量"),
+    clients: num("已信任的在线设备数，按设备去重"),
+    pending: num("在线等待确认的设备数"),
     url: str("在线时的 Moon 连接链接；离线为空，包含访问能力"),
   }),
   RemoteAccessDeviceList: object({
@@ -147,7 +150,7 @@ export const remoteAccessOperations = {
     ["id", "$signal"],
     object({ id: str("客户端公钥标识", { minLength: 43, maxLength: 43 }) }),
     ref("RemoteAccessDeviceList"),
-    "将待确认设备写入持久允许表。"
+    "仅允许将仍在线的待确认设备写入持久允许表。"
   ),
   remoteAccessForget: op(
     "移除已信任设备",

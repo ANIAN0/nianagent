@@ -90,6 +90,30 @@
   text-indent: 0.04em;
 }
 
+/* 配对表单随已保存主机数量增高，整组居中，内容过高时从顶部滚动。 */
+.startup-surface.remote-entry {
+  grid-template-rows: 84px auto auto;
+  align-content: center;
+  padding: 24px 16px;
+}
+
+.remote-entry > h1 {
+  font-size: 22px;
+  line-height: 30px;
+}
+
+@media (max-height: 660px) {
+  .startup-surface.remote-entry {
+    grid-template-rows: 56px auto auto;
+    row-gap: 8px;
+    padding-block: 16px;
+  }
+  .remote-entry .startup-moon::before {
+    width: 54px;
+    height: 56px;
+  }
+}
+
 .startup-wait,
 .startup-failure {
   grid-area: 3 / 1;

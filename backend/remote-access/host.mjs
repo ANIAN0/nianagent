@@ -5,10 +5,7 @@ import { randomUUID } from "node:crypto"
 import { requestContext, withRequestContext } from "../request-context.mjs"
 import { operations, validateRequest } from "../contract.mjs"
 import { publicFailure } from "../operation-issue.mjs"
-import {
-  createPluginStorage,
-  readLegacyPluginEntry,
-} from "../plugin-storage.mjs"
+import { createPluginStorage } from "../plugin-storage.mjs"
 import { createPluginScope } from "../plugin-scope.mjs"
 import {
   generateNoiseKeyPair,
@@ -87,7 +84,21 @@ for (const name of safeOperations)
   if (!Object.hasOwn(operations, name))
     throw new Error(`远程操作合同已变化：${name}不存在，请核对准入清单。`)
 
+async function readProfile(directory) {
+  try {
+    const profile = JSON.parse(
+      await readFile(join(directory, "moon-data.json"), "utf8")
+    )
+    if (typeof profile?.dataSetId === "string" && profile.dataSetId.trim())
+      return profile
+  } catch {
+    // Do not expose local paths or file contents in the connection status.
+  }
+  throw new Error("无法读取 Moon 数据标识，请先在桌面端完成初始化。")
+}
+
 export async function activate(host) {
+  const profile = await readProfile(host.dataRoot())
   const origin = remoteOrigin(host.configuration.origin)
   const scope = host.scope ?? createPluginScope().scope
   const fallback =
@@ -103,38 +114,7 @@ export async function activate(host) {
     "受信任设备"
   )
   const valid = (id) => typeof id === "string" && /^[A-Za-z0-9_-]{43}$/.test(id)
-  let { group: identity } = await secrets.migrateGroupOnce({
-    groupId: "identity",
-    legacyFile: "connection.json",
-    label: "远程连接",
-    async transform(old) {
-      if (
-        typeof old.serverId !== "string" ||
-        !old.serverId ||
-        typeof old.secret !== "string" ||
-        Buffer.from(old.secret, "base64").length !== 32
-      )
-        throw new Error("远程连接身份无效，旧文件已保留。")
-      if (saved.serverId === undefined) {
-        const clients = saved.clients.map((item) => item?.id).filter(valid)
-        await storage.writeJson(clientsFile, {
-          serverId: old.serverId,
-          clients,
-        })
-        const bound = await storage.readJson(clientsFile, null, "受信任设备")
-        if (
-          bound?.serverId !== old.serverId ||
-          !Array.isArray(bound.clients) ||
-          bound.clients.length !== clients.length ||
-          !clients.every((id, index) => bound.clients[index] === id)
-        ) {
-          throw new Error("旧设备绑定写入未确认，远程身份记录已保留。")
-        }
-        Object.assign(saved, { serverId: old.serverId, clients })
-      }
-      return { serverId: old.serverId, secret: old.secret }
-    },
-  })
+  let identity = await secrets.getGroup("identity")
   if (!identity) {
     identity = {
       serverId: randomUUID(),
@@ -153,11 +133,6 @@ export async function activate(host) {
     await storage.writeJson(clientsFile, { serverId, clients: [...ids] })
     if (serverId === identity.serverId) trustedClients = ids
   }
-  // 待确认设备仅在内存中：完成握手但未获信任的客户端，供本机页面确认。
-  const pendingClients = new Set()
-  const profile = JSON.parse(
-    await readFile(join(host.dataRoot(), "moon-data.json"), "utf8")
-  )
   const peers = new Map(),
     selected = new Map()
   let control,
@@ -167,7 +142,9 @@ export async function activate(host) {
     online = false,
     attempt = 0,
     lastCloseReason = "",
-    issue = "正在连接evework。"
+    issue = "正在连接 EveWork 中继。"
+  const connectionStatus = () =>
+    lastCloseReason ? `${issue} 最近断开原因：${lastCloseReason}` : issue
   const recordClose = (reason) => {
     lastCloseReason = reason
     host.diagnostics?.append({
@@ -192,8 +169,16 @@ export async function activate(host) {
     for (const peer of peers.values()) peer.close(reason)
     peers.clear()
   }
+  const onlineDevices = () =>
+    new Set(
+      [...peers.values()]
+        .filter((peer) => peer.online)
+        .map((peer) => peer.clientId)
+    )
   const status = () => {
-    const url = new URL("/moon/", origin)
+    const devices = onlineDevices()
+    const clients = [...devices].filter((id) => trustedClients.has(id)).length
+    const url = new URL("/moon", origin)
     url.hash = new URLSearchParams({
       server: identity.serverId,
       key: Buffer.from(keys.publicKey).toString("base64url"),
@@ -201,9 +186,9 @@ export async function activate(host) {
     }).toString()
     return {
       online,
-      issue:
-        issue + (lastCloseReason ? `；最近关闭原因：${lastCloseReason}` : ""),
-      clients: [...peers.values()].filter((peer) => peer.ready).length,
+      issue: connectionStatus(),
+      clients,
+      pending: devices.size - clients,
       url: online ? url.href : "",
     }
   }
@@ -231,6 +216,9 @@ export async function activate(host) {
     const controllers = new Map()
     const peer = {
       ready: false,
+      get online() {
+        return peer.ready && socket.readyState === WebSocket.OPEN
+      },
       notifyTrusted: () => {
         if (peer.ready && !closeReason) {
           void send({ type: "trusted" }).catch(() => {
@@ -241,6 +229,7 @@ export async function activate(host) {
       close: (reason = "normal-offline") => {
         if (closeReason) return
         closeReason = reason
+        peer.ready = false
         lastCloseReason = reason
         clearInterval(timer)
         clearTimeout(handshakeTimer)
@@ -409,7 +398,6 @@ export async function activate(host) {
             const clientId = Buffer.from(result.remoteStaticPublicKey).toString(
               "base64url"
             )
-            if (!trustedClients.has(clientId)) pendingClients.add(clientId)
             context = Object.freeze({
               source: "remote",
               clientId,
@@ -466,7 +454,8 @@ export async function activate(host) {
       channel?.close()
       if (peers.get(connectionId) === peer) peers.delete(connectionId)
       if (context) {
-        selected.delete(context.clientId)
+        if (!onlineDevices().has(context.clientId))
+          selected.delete(context.clientId)
         host.emit?.("state-changed", {})
       }
       for (const controller of controllers.values())
@@ -488,7 +477,7 @@ export async function activate(host) {
     socket.on("open", () => {
       if (closed || control !== socket) return socket.terminate()
       online = true
-      issue = "已连接evework"
+      issue = "已连接 EveWork 中继。"
       attempt = 0
       host.emit?.("state-changed", {})
       heartbeat = setInterval(() => {
@@ -535,7 +524,7 @@ export async function activate(host) {
       closePeers("control-offline")
       recordClose(controlReason || "control-offline")
       online = false
-      issue = "连接已中断；正在重新连接，主机已接受的任务继续。"
+      issue = "中继连接已中断，正在重连。主机已接收的任务会继续执行。"
       host.emit?.("state-changed", {})
       retryAt = Date.now() + Math.min(30000, 500 * 2 ** Math.min(attempt++, 6))
     })
@@ -563,17 +552,12 @@ export async function activate(host) {
   })
   connect()
   const devicesSnapshot = () => {
-    const onlineClients = new Set()
-    for (const peer of peers.values()) {
-      if (peer.ready) onlineClients.add(peer.clientId)
-    }
+    const onlineClients = onlineDevices()
     return {
       items: [
-        ...[...pendingClients].map((id) => ({
-          id,
-          state: "pending",
-          online: onlineClients.has(id),
-        })),
+        ...[...onlineClients]
+          .filter((id) => !trustedClients.has(id))
+          .map((id) => ({ id, state: "pending", online: true })),
         ...[...trustedClients].map((id) => ({
           id,
           state: "trusted",
@@ -610,12 +594,11 @@ export async function activate(host) {
         execute: serialize(async (input) => {
           const id = String(input?.id || "")
           if (!/^[A-Za-z0-9_-]{43}$/.test(id)) throw new Error("设备标识无效。")
-          if (!pendingClients.has(id))
+          if (!onlineDevices().has(id) || trustedClients.has(id))
             throw new Error("该设备不在待确认列表中。")
           const next = new Set(trustedClients)
           next.add(id)
           await saveClients(next)
-          pendingClients.delete(id)
           for (const peer of peers.values())
             if (peer.ready && peer.clientId === id) peer.notifyTrusted?.()
           host.emit?.("state-changed", {})
@@ -626,12 +609,10 @@ export async function activate(host) {
         execute: serialize(async (input) => {
           const id = String(input?.id || "")
           if (!/^[A-Za-z0-9_-]{43}$/.test(id)) throw new Error("设备标识无效。")
-          if (!trustedClients.has(id) && !pendingClients.has(id))
-            throw new Error("该设备不在信任列表中。")
+          if (!trustedClients.has(id)) throw new Error("该设备不在信任列表中。")
           const next = new Set(trustedClients)
           next.delete(id)
           await saveClients(next)
-          pendingClients.delete(id)
           // 未信任即断开；再次连接需重新本机确认。
           for (const peer of peers.values())
             if (peer.ready && peer.clientId === id) peer.close()
@@ -654,7 +635,6 @@ export async function activate(host) {
           await secrets.setGroup("identity", nextIdentity)
           // 重置身份即清空允许表：所有设备需凭新链接重新本机确认。
           trustedClients.clear()
-          pendingClients.clear()
           retryAt = Infinity
           clearInterval(heartbeat)
           closePeers()
@@ -674,8 +654,7 @@ export async function activate(host) {
         }),
       },
     },
-    status: () =>
-      issue + (lastCloseReason ? `；最近关闭原因：${lastCloseReason}` : ""),
+    status: connectionStatus,
     async close() {
       close()
       await Promise.allSettled(dispatches)
@@ -731,18 +710,11 @@ export function createRemoteAccessService(dataDir, ports) {
     await mkdir(directory, { recursive: true })
     storage ??= createPluginStorage(directory)
     if (!settings) {
-      let saved = await storage.storage.readJson(settingsFile, null, "远程访问")
-      if (!saved) {
-        const legacy = await readLegacyPluginEntry(dataDir, "remote-access")
-        saved = {
-          enabled: legacy?.enabled === true,
-          origin: legacy
-            ? (JSON.parse(legacy.configuration ?? "{}")?.origin ??
-              "http://127.0.0.1:3000")
-            : "",
-          revision: 0,
-        }
-      }
+      const saved = await storage.storage.readJson(
+        settingsFile,
+        { enabled: false, origin: "", revision: 0 },
+        "远程访问"
+      )
       settings ??= {
         enabled: saved.enabled === true,
         origin: typeof saved.origin === "string" ? saved.origin : "",
@@ -787,9 +759,16 @@ export function createRemoteAccessService(dataDir, ports) {
         .then((t) => t.sync())
         .catch(() => {})
       return created
-    })().finally(() => {
-      starting = undefined
-    })
+    })()
+      .catch(async (error) => {
+        scopeOwner?.transition("closing")
+        await scopeOwner?.run("dispose")
+        scopeOwner = undefined
+        throw error
+      })
+      .finally(() => {
+        starting = undefined
+      })
     return starting
   }
 
@@ -826,17 +805,26 @@ export function createRemoteAccessService(dataDir, ports) {
     initialize: () => startInstance(),
     async status() {
       const current = await loadSettings()
-      if (current.enabled) await startInstance().catch(() => {})
+      let failure = ""
+      if (current.enabled) {
+        try {
+          await startInstance()
+        } catch {
+          failure = "远程访问启动失败，请检查桌面初始化、远程配置和凭据。"
+        }
+      }
       const conn = instance
         ? (await instance.operations.connection.execute({}, undefined)).value
         : {
             online: false,
-            issue: current.enabled ? "正在连接…" : "远程访问已停用",
+            issue: failure || "远程访问已停用",
+            pending: 0,
             clients: 0,
             url: "",
           }
       return {
         enabled: current.enabled,
+        startupFailed: !!failure,
         origin: current.origin,
         revision: current.revision,
         ...conn,
@@ -858,6 +846,7 @@ export function createRemoteAccessService(dataDir, ports) {
       if (next.enabled || next.origin) {
         next.origin = remoteOrigin(next.origin)
       }
+      if (next.enabled) await readProfile(dataDir)
       await storage.storage.updateJson(
         settingsFile,
         current,
@@ -866,7 +855,6 @@ export function createRemoteAccessService(dataDir, ports) {
       )
       settings = next
       await stopInstance()
-      if (next.enabled) await startInstance()
       return this.status()
     },
     connection: (signal) => run("connection", {}, signal),
@@ -896,6 +884,18 @@ export function createRemoteAccessService(dataDir, ports) {
     tunnelRemoveMount: async (input) =>
       (await ensureTunnel()).removeMount(input),
   }
+  // A status read must never start a second instance during a configuration switch.
+  let lifecycle = Promise.resolve()
+  const serialized = new Set([
+    "initialize",
+    "status",
+    "configure",
+    "reset",
+    "clients",
+    "trust",
+    "forget",
+    "connection",
+  ])
   const admitted = new Set()
   const guarded = /** @type {typeof api} */ (
     Object.fromEntries(
@@ -904,7 +904,13 @@ export function createRemoteAccessService(dataDir, ports) {
         (...args) => {
           if (paused || closed)
             return Promise.reject(new Error("远程访问正在维护或关闭。"))
-          const pending = Promise.resolve().then(() => action.apply(api, args))
+          const ordered = serialized.has(name)
+          const pending = lifecycle.then(() => action.apply(api, args))
+          if (ordered)
+            lifecycle = pending.then(
+              () => {},
+              () => {}
+            )
           admitted.add(pending)
           pending.then(
             () => admitted.delete(pending),

@@ -26,6 +26,7 @@ import "./breathing/startup-breathing.css"
 
 const savedKey = "moon.remote.connection"
 const savedHostsKey = "moon.remote.connections"
+const switchKey = "moon.remote.confirmed-switch"
 const activeSessionKey = "moon.remote.active-connection"
 
 type SavedHostEntry = {
@@ -121,7 +122,14 @@ function initialEntryState() {
   }
   const activeLink = sessionStorage.getItem(activeSessionKey) || ""
   if (activeLink) {
-    return { link: activeLink, submittedLink: "" }
+    // Only a reload triggered by an explicit host switch can resume a submission.
+    const navigation = performance.getEntriesByType("navigation")[0] as
+      | PerformanceNavigationTiming
+      | undefined
+    const resume =
+      navigation?.type === "reload" &&
+      sessionStorage.getItem(switchKey) === activeLink
+    return { link: activeLink, submittedLink: resume ? activeLink : "" }
   }
   return { link: localStorage.getItem(savedKey) || "", submittedLink: "" }
 }
@@ -160,6 +168,7 @@ export default function RemoteEntry({
   const [savedHosts, setSavedHosts] = useState<SavedHostEntry[]>(readSavedHosts)
 
   useEffect(() => {
+    sessionStorage.removeItem(switchKey)
     consumeUrlConnectionLink()
   }, [])
 
@@ -215,11 +224,13 @@ export default function RemoteEntry({
                 connected,
                 deviceId: meta?.deviceId,
               })
+              // Pending peers already own the profile storage prefix.
+              if (connected || meta?.phase === "pending-trust")
+                setMountedHost((prev) => prev ?? info)
               if (meta?.phase === "pending-trust") {
                 setReadyOnce(false)
               } else if (connected) {
                 setReadyOnce(true)
-                setMountedHost((prev) => prev ?? info)
               }
             }
           })
@@ -285,6 +296,7 @@ export default function RemoteEntry({
             "",
             window.location.pathname + window.location.search
           )
+          sessionStorage.setItem(switchKey, trimmed)
           window.location.reload()
           return
         }
@@ -352,9 +364,9 @@ export default function RemoteEntry({
             variant="warning"
             className="flex flex-wrap items-center justify-between gap-2 rounded-none border-x-0 border-t-0 px-4 py-2 text-xs"
           >
-            <div className="flex min-w-0 items-center gap-2">
-              <WifiOff className="size-3.5 shrink-0 text-status-warning" />
-              <span className="truncate">
+            <div className="flex min-w-0 flex-1 items-start gap-2">
+              <WifiOff className="mt-0.5 size-3.5 shrink-0 text-status-warning" />
+              <span className="wrap-anywhere">
                 {issue || "连接已中断，正在重连…"}
               </span>
             </div>
@@ -375,12 +387,10 @@ export default function RemoteEntry({
   if (connecting && phase === "pending-trust") {
     return (
       <ThemeProvider defaultTheme="system" storageKey="theme">
-        <main className="startup-surface">
+        <main className="startup-surface remote-entry">
           <div className="startup-moon-light" aria-hidden="true" />
           <div className="startup-moon" aria-hidden="true" />
-          <h1 className="text-[20px] leading-7 font-semibold tracking-[-0.015em]">
-            等待本机 Moon 确认信任
-          </h1>
+          <h1>等待本机 Moon 确认信任</h1>
           <Card className="w-full py-5 text-left">
             <CardContent className="px-5">
               <div className="flex items-center gap-2.5 text-sm font-medium">
@@ -390,8 +400,10 @@ export default function RemoteEntry({
               <div className="mt-3 flex flex-col gap-2 rounded-lg border bg-muted/40 p-3 text-xs">
                 {target && (
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-muted-foreground">目标主机</span>
-                    <span className="font-mono">
+                    <span className="shrink-0 text-muted-foreground">
+                      目标主机
+                    </span>
+                    <span className="text-right font-mono wrap-anywhere">
                       {target.gatewayHost} ({target.serverShort})
                     </span>
                   </div>
@@ -431,12 +443,10 @@ export default function RemoteEntry({
   }
   return (
     <ThemeProvider defaultTheme="system" storageKey="theme">
-      <main className="startup-surface">
+      <main className="startup-surface remote-entry">
         <div className="startup-moon-light" aria-hidden="true" />
         <div className="startup-moon" aria-hidden="true" />
-        <h1 className="text-[20px] leading-7 font-semibold tracking-[-0.015em]">
-          连接本机 Moon
-        </h1>
+        <h1>连接本机 Moon</h1>
         <Card className="w-full py-5 text-left">
           <CardContent className="flex flex-col gap-3 px-5">
             <p className="text-xs leading-relaxed text-muted-foreground">
@@ -447,7 +457,9 @@ export default function RemoteEntry({
               <div className="flex flex-col gap-3 rounded-lg border bg-muted/40 p-3.5">
                 <div className="flex items-center gap-2 text-sm font-medium">
                   <Spinner className="shrink-0 text-primary" />
-                  <span>正在连接 {target.gatewayHost}</span>
+                  <span className="wrap-anywhere">
+                    正在连接 {target.gatewayHost}
+                  </span>
                   <span className="font-mono text-xs text-muted-foreground">
                     ({target.serverShort})
                   </span>
@@ -480,8 +492,10 @@ export default function RemoteEntry({
                 </Field>
                 {target && (
                   <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs">
-                    <span className="text-muted-foreground">待连接主机</span>
-                    <span className="font-mono">
+                    <span className="shrink-0 text-muted-foreground">
+                      待连接主机
+                    </span>
+                    <span className="text-right font-mono wrap-anywhere">
                       {target.gatewayHost} ({target.serverShort})
                     </span>
                   </div>
@@ -508,7 +522,7 @@ export default function RemoteEntry({
                     <Separator />
                     <div className="flex flex-col gap-2">
                       <span className="text-xs font-medium text-muted-foreground">
-                        已保存的本机客户端（点击切换）
+                        已保存的主机
                       </span>
                       <div className="flex flex-col gap-1.5">
                         {savedHosts.map((host) => {
@@ -522,6 +536,8 @@ export default function RemoteEntry({
                                 type="button"
                                 variant="ghost"
                                 size="sm"
+                                aria-pressed={selected}
+                                title={host.gatewayHost}
                                 onClick={() => {
                                   setLink(host.link)
                                   setIssue("")
@@ -529,9 +545,11 @@ export default function RemoteEntry({
                                 className="h-auto min-w-0 flex-1 justify-start gap-2 px-1 py-0.5 font-normal hover:bg-transparent hover:text-primary"
                               >
                                 <Monitor className="size-3.5 shrink-0 text-muted-foreground" />
-                                <span className="truncate font-mono">
-                                  {host.gatewayHost} ({host.server.slice(0, 8)}
-                                  …)
+                                <span className="grid min-w-0 text-left font-mono">
+                                  <span>{host.server.slice(0, 8)}…</span>
+                                  <span className="truncate text-xs text-muted-foreground">
+                                    {host.gatewayHost}
+                                  </span>
                                 </span>
                                 {selected && (
                                   <Badge
@@ -544,7 +562,7 @@ export default function RemoteEntry({
                               </Button>
                               <Button
                                 variant="ghost"
-                                size="icon-xs"
+                                size="icon-sm"
                                 className="shrink-0 text-muted-foreground hover:text-destructive"
                                 aria-label={`移除 ${host.server.slice(0, 8)}`}
                                 onClick={() => removeHost(host)}
