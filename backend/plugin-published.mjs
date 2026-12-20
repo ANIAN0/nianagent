@@ -303,9 +303,9 @@ export class PublishedPlugins {
   }
 
   async catalogItems(tag, index, ref) {
+    check(index.schema === 2, "插件目录格式不受支持，请更新目录或宿主。")
     check(
-      [1, 2].includes(index.schema) &&
-        index.tag === tag &&
+      index.tag === tag &&
         index.origin === origin &&
         index.sourceCommit === ref.sha,
       "插件集来源与标签不一致。"
@@ -485,7 +485,7 @@ export class PublishedPlugins {
     return join(this.host.builds.root, ".catalog-workbench.json")
   }
 
-  async recoverGroup(live = false) {
+  async recoverGroup(live = false, preparedEntries) {
     const record = await readFile(this.groupJournal, "utf8")
       .then(JSON.parse)
       .catch((error) => {
@@ -518,14 +518,11 @@ export class PublishedPlugins {
         await replaceJson(this.host.builds.pointer(id), next)
         if (!live) continue
         const entry =
-          this.host.entryForIdentity(id) || this.host.managedEntry(id)
+          preparedEntries?.get(id) ??
+          (await this.host.publicationEntry(id, backend))
         if (backend) {
-          if (entry.managed && !entry.manifest)
-            entry.configuration = JSON.stringify(
-              backend.manifest.defaultConfiguration ?? {}
-            )
           if (
-            (!entry.development || this.host.safeMode) &&
+            !this.host.usesDevelopment(entry) &&
             entry.backendBuild?.buildId !== backend.buildId
           )
             await this.replaceBackend(entry, backend)
@@ -534,8 +531,10 @@ export class PublishedPlugins {
         }
         entry.publishedFrontendBuild = web
         entry.previousFrontendBuildId = next.previousFrontendBuildId
+        entry.paired = next.paired
         entry.lastPublication = next.lastPublication
-        if (!entry.development || this.host.safeMode)
+        await this.host.refreshRollback(entry)
+        if (!this.host.usesDevelopment(entry))
           this.host.useWebBuild(
             entry,
             web || backend || this.host.baseBuild(entry)
@@ -565,8 +564,9 @@ export class PublishedPlugins {
     const changes = []
     for (const item of pages) {
       const { plugin, backend, expectation } = prepared.get(item.id)
-      const entry =
-        this.host.entryForIdentity(item.id) || this.host.managedEntry(item.id)
+      const entry = await this.host.publicationEntry(item.id, backend || plugin)
+      const task = this.host.packageTasks.get(entry.id)
+      check(!task || task.terminal, "插件任务尚未完成，请稍后再安装。")
       const before = await this.host.builds.selection(item.id)
       const app =
         backend || (plugin?.manifest.frontendOnly !== true ? plugin : undefined)
@@ -590,6 +590,7 @@ export class PublishedPlugins {
       }
       changes.push({ id: item.id, entry, app, base, expectation, next })
     }
+    const entries = new Map(changes.map(({ id, entry }) => [id, entry]))
     const stopped = []
     const group = {
       modules: changes
@@ -609,7 +610,7 @@ export class PublishedPlugins {
           if (
             !change.app ||
             !change.entry.enabled ||
-            (change.entry.development && !this.host.safeMode)
+            this.host.usesDevelopment(change.entry)
           )
             continue
           stopped.push(change)
@@ -644,10 +645,10 @@ export class PublishedPlugins {
         for (const { entry, base } of stopped.reverse())
           await this.replaceBackend(entry, base)
       }
-      if (!pointer.pendingTarget) await this.recoverGroup(true)
+      if (!pointer.pendingTarget) await this.recoverGroup(true, entries)
       throw error
     }
-    await this.recoverGroup(true)
+    await this.recoverGroup(true, entries)
   }
 
   cancel(taskId) {
@@ -777,6 +778,17 @@ export class PublishedPlugins {
       const pages = ordered
         .map((id) => byId.get(id))
         .filter((item) => item.dependencies.includes("moon-workbench"))
+      const success = (id) => {
+        const { backend, plugin } = prepared.get(id)
+        const installed = Object.values(byId.get(id).installed).some(Boolean)
+        const message =
+          !backend && !plugin
+            ? "已是所选构建"
+            : installed
+              ? "更新成功"
+              : "安装成功"
+        return { id, ok: true, message }
+      }
       const grouped = new Set()
       if (service && pages.length) {
         const group = ["moon-workbench", ...pages.map((item) => item.id)]
@@ -789,8 +801,7 @@ export class PublishedPlugins {
             signal,
             () => this.applyGroup(service, pages, prepared, signal)
           )
-          for (const id of group)
-            results.push({ id, ok: true, message: "已应用工作台组合" })
+          for (const id of group) results.push(success(id))
         } catch (error) {
           errors.set("moon-workbench", safeError(error))
           for (const id of group)
@@ -832,7 +843,7 @@ export class PublishedPlugins {
                 )
             )
           }
-          results.push({ id, ok: true, message: "已是所选构建" })
+          results.push(success(id))
         } catch (error) {
           signal?.throwIfAborted()
           const message = safeError(error)

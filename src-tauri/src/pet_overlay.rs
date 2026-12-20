@@ -553,6 +553,19 @@ pub async fn pet_panel_hide(window: tauri::WebviewWindow) -> Result<(), String> 
     hide_panel(&window, *owner)
 }
 
+// Match the frontend's findPluginByCapability selection order.
+fn overlay_provider(plugins: &serde_json::Value) -> Option<&serde_json::Value> {
+    let mut providers = plugins["plugins"].as_array()?.iter().filter(|plugin| {
+        plugin["capabilities"]["backend"]
+            .as_array()
+            .is_some_and(|names| names.iter().any(|name| name == "desktop.petOverlay"))
+    });
+    providers
+        .clone()
+        .find(|plugin| plugin["state"] == "active")
+        .or_else(|| providers.next())
+}
+
 #[tauri::command]
 pub async fn pet_panel_library(
     window: tauri::WebviewWindow,
@@ -572,18 +585,13 @@ pub async fn pet_panel_library(
         let backend = window.state::<crate::models::ModelBackend>();
         let timeout = Duration::from_secs(10);
         let plugins = backend.internal("pluginList", serde_json::json!({}), timeout)?;
-        let plugin = plugins["plugins"]
-            .as_array()
-            .and_then(|items| {
-                items
-                    .iter()
-                    .find(|item| item["id"] == "resource-monitor" && item["state"] == "active")
-            })
+        let plugin = overlay_provider(&plugins)
+            .filter(|item| item["state"] == "active")
             .ok_or("请先启用桌面浮窗插件。")?;
         let result = backend.internal(
             "pluginCall",
             serde_json::json!({
-                "id": "resource-monitor", "operation": operation, "payload": input.to_string(),
+                "id": plugin["id"], "operation": operation, "payload": input.to_string(),
                 "generation": plugin["generation"], "webGeneration": plugin["webGeneration"],
             }),
             timeout,
@@ -600,9 +608,7 @@ pub async fn configure_plugin(app: AppHandle, enabled: Option<bool>) -> Result<(
         let backend = app.state::<crate::models::ModelBackend>();
         let timeout = Duration::from_secs(60);
         let plugins = backend.internal("pluginList", serde_json::json!({}), timeout)?;
-        let plugin = plugins["plugins"]
-            .as_array()
-            .and_then(|items| items.iter().find(|item| item["id"] == "resource-monitor"))
+        let plugin = overlay_provider(&plugins)
             .ok_or("找不到桌面浮窗插件。")?;
         let current = plugin["enabled"]
             .as_bool()
@@ -611,14 +617,35 @@ pub async fn configure_plugin(app: AppHandle, enabled: Option<bool>) -> Result<(
         if current == target {
             return Ok(());
         }
-        let result = backend.internal(
+        let mut result = backend.internal(
             "pluginConfigure",
             serde_json::json!({
-                "id": "resource-monitor", "revision": plugin["revision"],
+                "id": plugin["id"], "revision": plugin["revision"],
                 "configuration": plugin["configuration"], "enabled": target,
             }),
             timeout,
         )?;
+        if let Some(task_id) = result["taskId"].as_str().map(str::to_owned) {
+            loop {
+                std::thread::sleep(Duration::from_millis(750));
+                let task = backend.internal(
+                    "pluginPackageStatus",
+                    serde_json::json!({ "id": plugin["id"] }),
+                    timeout,
+                )?;
+                if task["taskId"] != task_id.as_str() {
+                    return Err("浮窗构建任务已变化，请重新读取插件状态。".to_owned());
+                }
+                match task["phase"].as_str() {
+                    Some("running" | "applying" | "cancelling") => continue,
+                    Some("done") => {
+                        result = task["plugin"].clone();
+                        break;
+                    }
+                    _ => return Err(task["error"].as_str().unwrap_or("浮窗构建失败。").to_owned()),
+                }
+            }
+        }
         if target && result["state"] != "active" {
             return Err(result["error"]
                 .as_str()

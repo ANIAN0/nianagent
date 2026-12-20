@@ -1,8 +1,9 @@
 // @ts-check
 // 内置插件本机回环托管的公共构件：子进程监管与 JSON 响应。
 // Host/Origin 校验由各插件执行（MCP 使用官方 SDK 校验器），此处只沉淀双方重复的实现。
+import { homedir } from "node:os"
 import { spawn } from "node:child_process"
-import { createHash, randomBytes, randomUUID } from "node:crypto"
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto"
 import { access, mkdir, readFile, unlink, writeFile } from "node:fs/promises"
 import {
   createPluginProcesses,
@@ -164,8 +165,19 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
     }
   }
 
+  let startedAt
   let child = null
   let childRpc = null
+  let developmentRpc = null
+
+  async function detachDevelopmentRpc() {
+    if (!developmentRpc) return
+    const { file, rpc } = developmentRpc
+    developmentRpc = null
+    rpc.close()
+    await unlink(file).catch(() => {})
+  }
+
   let external = false
   let running = false
   let issue = ""
@@ -245,6 +257,60 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
     return url.href
   }
 
+  // Never send a credential to a user-supplied port during discovery or rechecks.
+  async function developmentHealth(port, timeoutMs, current) {
+    const challenge = randomBytes(24).toString("hex")
+    const response = await fetch(`http://127.0.0.1:${port}/api/health`, {
+      signal: AbortSignal.timeout(timeoutMs),
+      redirect: "error",
+      headers: { "x-moon-workbench-challenge": challenge },
+    })
+    const body = response.ok && await response.json()
+    const identity = body?.developmentId
+    check(
+      body?.app === "moon-workbench" && body.protocol === 1 &&
+        typeof identity === "string" && /^workbench-dev-[a-f0-9]{32}$/.test(identity),
+      "该地址不是工作台开发服务，请使用最新启动命令。"
+    )
+    const token = current?.token ?? await readFile(
+      join(homedir(), ".moon", "workbench-dev", `${identity}.key`), "utf8"
+    )
+    const proof = createHmac("sha256", token)
+      .update(`health:${challenge}:${identity}:${port}:${body.pid}`)
+      .digest("base64url")
+    check(body.proof === proof, "工作台实例已变化，请重新连接。")
+    return { body, candidate: { port, identity, token } }
+  }
+
+  function matchingProcess(body, port, candidate, release) {
+    const matches =
+      body?.ok === true &&
+      body.app === "moon-workbench" &&
+      (!candidate ||
+        (body.protocol === 1 && body.developmentId === candidate.identity)) &&
+      (!release || body.buildId === release.buildId) &&
+      [...activeModules].every((token) =>
+        body.modules?.includes(token.description)
+      ) &&
+      (!pluginRelease || body.protocol === pluginRelease.protocol) &&
+      ((!candidate && !body.projectDataRoot) ||
+        (body.skillManagementVersion === 1 &&
+          typeof body.projectDataRoot === "string" &&
+          relative(body.projectDataRoot, resolve(plugins, "..")) === "")) &&
+      body.port === port &&
+      Object.entries(dataDirs).every(([kind, directory]) => {
+        const actual = body.dataDirs?.[kind]
+        return (
+          typeof actual === "string" &&
+          isAbsolute(actual) &&
+          relative(actual, directory) === ""
+        )
+      })
+    return matches && Number.isSafeInteger(body.pid) && body.pid > 0
+      ? body.pid
+      : null
+  }
+
   const probeInstance = async (
     port,
     timeoutMs = 1500,
@@ -253,39 +319,19 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
     try {
       const release = candidate ? null : await installedRelease()
       if (!candidate && !release) return false
-      const response = await fetch(`http://127.0.0.1:${port}/api/health`, {
-        signal: AbortSignal.timeout(timeoutMs),
-        redirect: "error",
-        headers: requestHeaders(candidate),
-      })
-      if (!response.ok) return false
-      const body = await response.json().catch(() => null)
-      const matches =
-        body?.ok === true &&
-        body.app === "moon-workbench" &&
-        (!candidate ||
-          (body.protocol === 1 && body.developmentId === candidate.identity)) &&
-        (!release || body.buildId === release.buildId) &&
-        [...activeModules].every((token) =>
-          body.modules?.includes(token.description)
-        ) &&
-        (!pluginRelease || body.protocol === pluginRelease.protocol) &&
-        (!body.projectDataRoot ||
-          (body.skillManagementVersion === 1 &&
-            typeof body.projectDataRoot === "string" &&
-            relative(body.projectDataRoot, resolve(plugins, "..")) === "")) &&
-        body.port === port &&
-        Object.entries(dataDirs).every(([kind, directory]) => {
-          const actual = body.dataDirs?.[kind]
-          return (
-            typeof actual === "string" &&
-            isAbsolute(actual) &&
-            relative(actual, directory) === ""
-          )
+      let body
+      if (candidate) {
+        body = (await developmentHealth(port, timeoutMs, candidate)).body
+      } else {
+        const response = await fetch(`http://127.0.0.1:${port}/api/health`, {
+          signal: AbortSignal.timeout(timeoutMs),
+          redirect: "error",
+          headers: requestHeaders(candidate),
         })
-      return matches && Number.isSafeInteger(body.pid) && body.pid > 0
-        ? body.pid
-        : null
+        if (!response.ok) return false
+        body = await response.json()
+      }
+      return matchingProcess(body, port, candidate, release)
     } catch {
       return null
     }
@@ -453,6 +499,7 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
     (await canReuse(port)) ? null : startChild(port)
 
   const adopt = (proc) => {
+    startedAt = new Date().toISOString()
     child = proc
     external = proc === null
     running = true
@@ -625,7 +672,7 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
       resolvedBaseUrl,
       baseOperations,
       statusText: () =>
-        issue || (running ? `共享工作台 ${settings.port}` : "按需连接"),
+        issue || (running ? `共享工作台 ${currentPort()}` : "按需连接"),
       quiesce() {
         paused = true
       },
@@ -657,6 +704,22 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
   }
 
   return {
+    stopManaged(instance) {
+      return change(async () => {
+        if (external && !development && !child && instance === `external:${startedAt}`) {
+          external = false
+          running = false
+          attempted = false
+          return
+        }
+        check(child && !external && !development && `${child.pid}:${startedAt}` === instance,
+          "共享工作台实例已变化，请刷新。")
+        await this.assertGroupIdle()
+        await stopChild()
+        attempted = false
+        issue = ""
+      })
+    },
     async assertGroupIdle() {
       if (!child) return
       const response = await fetch(`${baseUrl()}/api/health`, {
@@ -669,6 +732,7 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
         "共享工作台仍有写请求或无法确认空闲，请稍后重试。"
       )
     },
+    get developmentConnected() { return !!development },
     async installedBuildId() {
       try {
         return (await installedRelease())?.buildId ?? ""
@@ -687,22 +751,55 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
       return {
         dataRoot: resolve(plugins, ".."),
         ...(installedBuildId && { installedBuildId }),
-        ...(candidate && { developmentId: candidate.identity }),
+        ...(candidate && { developmentId: candidate.identity, developmentPort: candidate.port }),
         developmentConnected,
         running: candidate ? developmentConnected : running,
         statusLabel: snapshot?.statusLabel ?? "已停止",
       }
     },
-    async connectDevelopment(candidate) {
+    async connectDevelopment(port, expectedInstance) {
       return change(async () => {
-        if (!candidate && !development) return
+        if (expectedInstance !== undefined)
+          check(development?.identity === expectedInstance, "工作台连接已变化，请刷新。")
+        if (!port && !development) return
         check(!recovery && !unverifiedData, "请先完成共享工作台迁移恢复。")
-        if (
-          candidate &&
-          !(await probeInstance(candidate.port, 5000, candidate))
-        )
-          throw new Error("本机开发服务的身份、凭据、端口或数据目录不匹配。")
+        let candidate = null
+        if (port) {
+          const result = await developmentHealth(port, 30000, null).catch((error) => {
+            if (error.code === "ENOENT")
+              throw new Error("未找到当前用户的工作台实例，请重启工作台开发服务。")
+            if (error instanceof TypeError || error instanceof SyntaxError || error.name === "TimeoutError")
+              throw new Error("无法连接工作台，请检查启动命令和本机地址后重试。")
+            throw error
+          })
+          check(
+            matchingProcess(result.body, port, result.candidate, null),
+            "工作台数据目录或模块与当前 Moon 不匹配，请检查开发服务的数据目录。"
+          )
+          candidate = result.candidate
+        }
         if (child) await stopChild()
+        await detachDevelopmentRpc()
+        development = null
+        external = false
+        running = false
+        if (candidate) {
+          const nonce = randomBytes(32).toString("base64url")
+          const sign = (text) => createHmac("sha256", candidate.token).update(text).digest("base64url")
+          const rpc = await startWorkbenchRpc(callPlugin, sign(`rpc:${nonce}`))
+          const key = createHash("sha256").update(candidate.token).digest("hex")
+          const file = join(invitations, `rpc-${key}.json`)
+          try {
+            // The paired dev server has the link token. Never persist its RPC credential.
+            const url = rpc.env.MOON_CORE_RPC_URL
+            const signature = sign(`endpoint:${nonce}:${url}`)
+            await replaceJson(file, { url, nonce, signature, pid: process.pid })
+            developmentRpc = { file, rpc }
+          } catch (error) {
+            rpc.close()
+            throw error
+          }
+        }
         development = candidate
         external = Boolean(candidate)
         running = Boolean(candidate)
@@ -777,7 +874,7 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
             await advance("validating")
           }
           pickRelease(release)
-          if (group || intent || (restart && activeModules.size)) {
+          if (group || intent || (release && restart && activeModules.size)) {
             adopt(await connect(settings.port))
             attempted = true
           }
@@ -967,6 +1064,7 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
           external,
           ...(settings && { port: currentPort() }),
           ...(child?.pid && { pid: child.pid }),
+          ...(running && !development && startedAt && { startedAt }),
           activeModules: [
             ...new Set([...activeModules].map((token) => token.description)),
           ],
@@ -992,6 +1090,7 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
         await changing?.catch(() => {})
         await connecting
         await releasing
+        await detachDevelopmentRpc()
         await stopChild()
         if (attempted) await event("stopped")
       })()

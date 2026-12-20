@@ -22,6 +22,8 @@ const uniqueList = (items, validate, label) => {
 export function validatePluginManifest(moon, metadata) {
   if (moon?.schemaVersion !== 2)
     throw operationError(unsupportedPluginSchema, upgradeMessage, "settings")
+  check(moon.appStartup === undefined, "请使用 appPolicy 声明启动策略。")
+  check(moon.legacyPi === undefined, "插件入口已失效，请改用 pi。")
   check(
     stableId(moon.id) &&
       text(moon.name) &&
@@ -316,6 +318,7 @@ export const pluginSchemas = {
       dataRoot: s("本地共享工作台使用的数据根目录"),
       installedBuildId: id,
       developmentId: id,
+      developmentPort: { type: "integer", description: "开发服务监听端口" },
       developmentConnected: { type: "boolean" },
       running: { type: "boolean" },
       statusLabel: s("共享进程的当前状态"),
@@ -329,6 +332,7 @@ export const pluginSchemas = {
       external: { type: "boolean" },
       port: { type: "integer" },
       pid: { type: "integer" },
+      startedAt: s("服务启动时间"),
       activeModules: a(s("使用模块")),
       errorCategory: r("RuntimeErrorCategory"),
       statusLabel: s("状态"),
@@ -346,7 +350,16 @@ export const pluginSchemas = {
       "statusLabel",
     ]
   ),
+  PluginRunPolicy: s("运行策略", { enum: ["demand", "background", "startup"] }),
+  PluginWorkerSummary: o({
+    pluginId: id,
+    instance: s("后台实例"),
+    policy: r("PluginRunPolicy"),
+    busy: { type: "boolean" },
+    tasks: { type: "integer" },
+  }),
   PluginRuntimeSnapshot: o({
+    workers: a(r("PluginWorkerSummary")),
     capturedAt: s("采集时间"),
     processes: { type: "array", items: r("RuntimeProcessSummary") },
     tasks: { type: "array", items: r("RuntimeTaskSummary") },
@@ -371,6 +384,7 @@ export const pluginSchemas = {
     {
       id,
       stableId: id,
+      runPolicy: r("PluginRunPolicy"),
       name: s("名称"),
       description: s("用途"),
       version: s("代码版本"),
@@ -419,6 +433,10 @@ export const pluginSchemas = {
       webGeneration: { type: "integer", minimum: 0 },
       workbenchModule: s("依赖共享工作台的模块"),
       workbenchService: { type: "boolean" },
+      baseInstalled: { type: "boolean", description: "已安装非开发版本" },
+      activeSource: s("实际生效来源", {
+        enum: ["installed", "development", "none"],
+      }),
       development: s("当前选择的本地开发目录"),
       savedDevelopment: s("可切回的本地开发目录"),
       removableBuild: { type: "boolean" },
@@ -426,6 +444,8 @@ export const pluginSchemas = {
       buildId: s("实际前端构建"),
       backendBuildId: s("实际后端构建"),
       installedBuildId: s("已安装来源构建"),
+      canRollback: { type: "boolean" },
+      rollbackReason: s("无法回退的原因"),
       previousBuildId: s("上一已安装构建"),
       candidateBuildId: s("等待应用的构建"),
       waitingBuild: s("等待安全切换的原因"),
@@ -469,6 +489,8 @@ export const pluginSchemas = {
       "version",
       "source",
       "sourceKind",
+      "baseInstalled",
+      "activeSource",
       "installed",
       "enabled",
       "revision",
@@ -527,8 +549,12 @@ export const pluginSchemas = {
           "cancelled",
         ],
       }),
+      taskId: s("开发构建任务编号"),
+      script: s("正在执行的构建脚本"),
+      details: s("脱敏构建日志"),
+      plugin: r("PluginDescriptor"),
       action: s("包管理动作", {
-        enum: ["install", "update", "remove"],
+        enum: ["install", "update", "remove", "build"],
       }),
       error: s("受控失败原因"),
       failedAt: s("失败所在阶段", {
@@ -573,6 +599,24 @@ const op = (
   transportRecovery: recovery,
 })
 export const pluginOperations = {
+  pluginRunPolicy: op(
+    "plugins.setRunPolicy",
+    ["id", "generation", "policy", "$signal"],
+    o({ id, generation: { type: "integer" }, policy: r("PluginRunPolicy") }),
+    r("PluginDescriptor"),
+    "设置本机插件后台运行策略",
+    { id: "plugin-id", generation: 1, policy: "demand" },
+    "reload"
+  ),
+  pluginStopRuntime: op(
+    "plugins.stopRuntime",
+    ["id", "instance", "confirmed"],
+    o({ id, instance: s("当前运行实例"), confirmed: { type: "boolean" } }),
+    r("PluginRuntimeSnapshot"),
+    "停止指定运行实例，保留启用状态",
+    { id: "plugin-id", instance: "instance", confirmed: false },
+    "reload"
+  ),
   pluginRuntimeSnapshot: op(
     "plugins.runtimeSnapshot",
     [],
@@ -603,6 +647,7 @@ export const pluginOperations = {
     o({}),
     o({
       plugins: a(r("PluginDescriptor")),
+      builds: a(o({ id, task: r("PluginPackageTask") })),
       configCorrupted: { type: "boolean" },
     }),
     "读取插件及应用状态",
@@ -639,8 +684,8 @@ export const pluginOperations = {
       },
       ["id", "revision", "enabled", "configuration"]
     ),
-    r("PluginDescriptor"),
-    "配置或启停应用插件",
+    { anyOf: [r("PluginDescriptor"), r("PluginPackageTask")] },
+    "启用开发插件返回构建任务，其余配置直接返回插件状态",
     { id: "plugin-id", revision: 0, enabled: false, configuration: "{}" },
     "check"
   ),
@@ -816,6 +861,7 @@ export const pluginOperations = {
               "develop",
               "uninstall",
               "reload",
+              "rebuild",
               "rollback",
               "cancel",
             ],
@@ -832,8 +878,8 @@ export const pluginOperations = {
       },
       ["action", "id", "generation", "webGeneration"]
     ),
-    r("PluginDescriptor"),
-    "修改实际使用的插件构建",
+    { anyOf: [r("PluginDescriptor"), r("PluginPackageTask")] },
+    "关联、启用开发版、重载或重建返回任务，其余操作返回插件状态",
     {
       action: "attach",
       id: "board",
@@ -964,15 +1010,13 @@ export const pluginOperations = {
   ),
   pluginWorkbenchDevelopment: op(
     "plugins.workbenchDevelopment",
-    ["action", "port", "identity", "token"],
+    ["action", "address"],
     o(
       {
         action: s("连接或断开开发者自启的 Next 服务", {
           enum: ["connect", "disconnect"],
         }),
-        port: { type: "integer", minimum: 1024 },
-        identity: id,
-        token: s("仅本机传输的开发服务凭据", { minLength: 24, maxLength: 128 }),
+        address: s("本机工作台 HTTP 地址，连接时必填", { maxLength: 128 }),
       },
       ["action"]
     ),
@@ -1012,7 +1056,7 @@ export const pluginOperations = {
     ["id"],
     o({ id }),
     r("PluginPackageTask"),
-    "读取插件包任务状态",
+    "读取插件包或开发构建任务的进度和结果",
     { id: "plugin-id" }
   ),
   pluginPackageCancel: op(
@@ -1020,7 +1064,7 @@ export const pluginOperations = {
     ["id", "$signal"],
     o({ id }),
     r("PluginPackageTask"),
-    "请求取消进行中的包任务；包管理器结束后结果不应用",
+    "取消运行中的开发构建，或请求包管理器结束后放弃结果",
     { id: "plugin-id" },
     "check"
   ),

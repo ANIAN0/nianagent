@@ -144,7 +144,9 @@ export class PluginCli {
             ],
             cwd: build.root,
             signal,
-            managed: true,
+            // A user-opened desktop window outlives its short-lived launcher.
+            // Keep normal CLI trees in the Windows job.
+            managed: receipt.command !== "open-application",
             onQuiesce: "keep",
             label: receipt.command,
             timeoutMs: cli.timeoutMs,

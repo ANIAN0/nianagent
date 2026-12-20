@@ -1,5 +1,7 @@
 // Generated from backend/schema.mjs and backend/contract.mjs. Do not edit.
 export const transportRecoveryByOperation = {
+  pluginRunPolicy: "reload",
+  pluginStopRuntime: "reload",
   pluginRuntimeSnapshot: "reload",
   pluginResource: "reload",
   pluginList: "reload",
@@ -295,7 +297,7 @@ export type SharedToolDescriptor = {
   /** 工具说明及外部影响 */
   description: string
   /**  */
-  inputSchema: Record<string, never>
+  inputSchema: Record<string, unknown>
   /**  */
   annotations: Record<string, never>
 }
@@ -568,6 +570,8 @@ export type WorkbenchDependency = {
   installedBuildId?: string
   /** 受信清单声明的稳定标识 */
   developmentId?: string
+  /** 开发服务监听端口 */
+  developmentPort?: number
   /**  */
   developmentConnected: boolean
   /**  */
@@ -586,6 +590,8 @@ export type RuntimeSharedServiceSummary = {
   port?: number
   /**  */
   pid?: number
+  /** 服务启动时间 */
+  startedAt?: string
   /**  */
   activeModules: string[]
   /**  */
@@ -601,7 +607,22 @@ export type RuntimeSharedServiceSummary = {
   /**  */
   recovery?: WorkbenchRecovery
 }
+export type PluginRunPolicy = "demand" | "background" | "startup"
+export type PluginWorkerSummary = {
+  /** 受信清单声明的稳定标识 */
+  pluginId: string
+  /** 后台实例 */
+  instance: string
+  /**  */
+  policy: PluginRunPolicy
+  /**  */
+  busy: boolean
+  /**  */
+  tasks: number
+}
 export type PluginRuntimeSnapshot = {
+  /**  */
+  workers: PluginWorkerSummary[]
   /** 采集时间 */
   capturedAt: string
   /**  */
@@ -638,6 +659,8 @@ export type PluginDescriptor = {
   id: string
   /** 受信清单声明的稳定标识 */
   stableId?: string
+  /**  */
+  runPolicy?: PluginRunPolicy
   /** 名称 */
   name: string
   /** 用途 */
@@ -708,6 +731,10 @@ export type PluginDescriptor = {
   workbenchModule?: string
   /**  */
   workbenchService?: boolean
+  /** 已安装非开发版本 */
+  baseInstalled: boolean
+  /** 实际生效来源 */
+  activeSource: "installed" | "development" | "none"
   /** 当前选择的本地开发目录 */
   development?: string
   /** 可切回的本地开发目录 */
@@ -722,6 +749,10 @@ export type PluginDescriptor = {
   backendBuildId?: string
   /** 已安装来源构建 */
   installedBuildId?: string
+  /**  */
+  canRollback?: boolean
+  /** 无法回退的原因 */
+  rollbackReason?: string
   /** 上一已安装构建 */
   previousBuildId?: string
   /** 等待应用的构建 */
@@ -836,8 +867,16 @@ export type PluginPackageTask = {
     | "done"
     | "failed"
     | "cancelled"
+  /** 开发构建任务编号 */
+  taskId?: string
+  /** 正在执行的构建脚本 */
+  script?: string
+  /** 脱敏构建日志 */
+  details?: string
+  /**  */
+  plugin?: PluginDescriptor
   /** 包管理动作 */
-  action?: "install" | "update" | "remove"
+  action?: "install" | "update" | "remove" | "build"
   /** 受控失败原因 */
   error?: string
   /** 失败所在阶段 */
@@ -876,6 +915,8 @@ export type OperationIssue = {
   traceId?: string
   /** 所属操作允许的恢复方向；具体按钮由该操作的调用方提供 */
   recovery: "retry" | "reload" | "check" | "settings" | "restart" | "none"
+  /** 操作回执的终态；未提供时不推断是否已提交 */
+  outcome?: "committed" | "rejected" | "unknown"
   /** 取消/等待属于info，非阻断问题warning，操作失败error */
   severity: "error" | "warning" | "info"
 }
@@ -2288,6 +2329,22 @@ export type AuthState = {
 export type RpcRequests = {
   bootStatus: Record<string, never>
   telemetryReportPerf: FrontendPerfReportRequest
+  pluginRunPolicy: {
+    /** 受信清单声明的稳定标识 */
+    id: string
+    /**  */
+    generation: number
+    /**  */
+    policy: PluginRunPolicy
+  }
+  pluginStopRuntime: {
+    /** 受信清单声明的稳定标识 */
+    id: string
+    /** 当前运行实例 */
+    instance: string
+    /**  */
+    confirmed: boolean
+  }
   pluginRuntimeSnapshot: Record<string, never>
   pluginResource: {
     /** 受信清单声明的稳定标识 */
@@ -2377,6 +2434,7 @@ export type RpcRequests = {
       | "develop"
       | "uninstall"
       | "reload"
+      | "rebuild"
       | "rollback"
       | "cancel"
     /** 受信清单声明的稳定标识 */
@@ -2438,12 +2496,8 @@ export type RpcRequests = {
   pluginWorkbenchDevelopment: {
     /** 连接或断开开发者自启的 Next 服务 */
     action: "connect" | "disconnect"
-    /**  */
-    port?: number
-    /** 受信清单声明的稳定标识 */
-    identity?: string
-    /** 仅本机传输的开发服务凭据 */
-    token?: string
+    /** 本机工作台 HTTP 地址，连接时必填 */
+    address?: string
   }
   pluginImport: {
     /** 本地绝对路径、npm:包名或Git来源 */
@@ -3123,11 +3177,20 @@ export type RpcRequests = {
 export type RpcResults = {
   bootStatus: BrowserBootStatus
   telemetryReportPerf: FrontendPerfReportResult
+  pluginRunPolicy: PluginDescriptor
+  pluginStopRuntime: PluginRuntimeSnapshot
   pluginRuntimeSnapshot: PluginRuntimeSnapshot
   pluginResource: PluginResource
   pluginList: {
     /**  */
     plugins: PluginDescriptor[]
+    /**  */
+    builds: {
+      /** 受信清单声明的稳定标识 */
+      id: string
+      /**  */
+      task: PluginPackageTask
+    }[]
     /**  */
     configCorrupted: boolean
   }
@@ -3135,7 +3198,7 @@ export type RpcResults = {
     /** 工作台本机页面的一次性链接 */
     url: string
   }
-  pluginConfigure: PluginDescriptor
+  pluginConfigure: PluginDescriptor | PluginPackageTask
   pluginCall: PluginResponse
   pluginPublishedSources: string[]
   pluginPublishedCatalog: {
@@ -3181,7 +3244,7 @@ export type RpcResults = {
   pluginDevelopmentRepositories: string[]
   pluginDevelopmentCatalog: PluginDevelopmentPackage[]
   pluginPickBuildDirectory: string | null
-  pluginChangeBuild: PluginDescriptor
+  pluginChangeBuild: PluginDescriptor | PluginPackageTask
   pluginInstallBuild: PluginDescriptor
   pluginRunCli: PluginCliReceipt
   pluginCliStatus: PluginCliReceipt

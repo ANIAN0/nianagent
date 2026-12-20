@@ -13,6 +13,7 @@ export function taskLabel(task?: PluginPackageTask) {
   if (!task || !TASK_ACTIVE_PHASES.includes(task.phase)) return ""
   if (task.phase === "applying") return "正在应用…"
   if (task.phase === "cancelling") return "正在取消…"
+  if (task.action === "build") return "正在构建…"
   if (task.action === "remove") return "正在卸载…"
   return task.action === "update" ? "正在更新…" : "正在安装…"
 }
@@ -92,7 +93,34 @@ export type NormalizedPluginStatus = {
   tone: PluginStatusTone
 }
 
-/** 列表与详情标题共用的归一化短状态；底层运行时诊断信息（businessState）统一下沉到详情页展示。 */
+export const pluginIdentity = (plugin: PluginDescriptor) =>
+  plugin.stableId ?? plugin.id
+export const isBase = (plugin: PluginDescriptor) =>
+  !!plugin.workbenchService || pluginIdentity(plugin) === "moon-workbench"
+export const needsBase = (plugin: PluginDescriptor) =>
+  !!plugin.workbenchModule || !!plugin.dependencies?.includes("moon-workbench")
+
+export function pluginState(plugin: PluginDescriptor) {
+  const linked = !!(plugin.development || plugin.savedDevelopment)
+  const development = plugin.activeSource === "development"
+  const installed = plugin.baseInstalled
+  const invalid =
+    !!plugin.development &&
+    !development &&
+    !plugin.safeMode &&
+    !!plugin.buildError
+  const usable = plugin.installed && (installed || development)
+  return {
+    installed,
+    development,
+    linked,
+    invalid,
+    usable,
+    source: development ? "开发版" : installed ? "正式版" : "未安装",
+    runtime: pluginNormalizedStatus(plugin),
+  }
+}
+
 export function pluginNormalizedStatus(
   plugin: PluginDescriptor,
   task?: PluginPackageTask
@@ -106,6 +134,8 @@ export function pluginNormalizedStatus(
   if (plugin.state === "loading") return { label: "正在启用", tone: "pending" }
   if (plugin.state === "stopping") return { label: "正在停用", tone: "pending" }
   if (plugin.state === "active") return { label: "已启用", tone: "active" }
+  if (plugin.enabled && needsBase(plugin))
+    return { label: "等待基座", tone: "warning" }
   return { label: "已停用", tone: "muted" }
 }
 

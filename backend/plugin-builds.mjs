@@ -125,6 +125,8 @@ export async function readDevelopmentBuild(record, restore = false) {
       development: true,
       pinned: restore ? record.applied : undefined,
     })
+  const { moon } = await packageMetadata(record.webDirectory, true)
+  check(moon.frontendOnly && moon.web, "开发关联已失效，请解除后重新关联。")
   const [appResult, webResult] = await Promise.allSettled([
     readPluginBuild(record.directory, {
       development: true,
@@ -282,6 +284,32 @@ async function packageMetadata(directory, allowIncompatible = false) {
           operation.output.additionalProperties === false,
         "按需操作需要声明严格的输入与输出 schema。"
       )
+      if (operation.action || operation.actionOnly) {
+        const meta = operation.action
+        check(
+          meta &&
+            typeof meta.title === "string" &&
+            meta.title.trim() &&
+            meta.title.length <= 120 &&
+            Number.isSafeInteger(meta.major) &&
+            meta.major > 0 &&
+            typeof meta.unattended === "boolean" &&
+            ["read", "write", "launch", "execute"].includes(meta.effect) &&
+            (!meta.resource ||
+              ["desktop", "browser", "process", "agent"].includes(
+                meta.resource
+              )) &&
+            operation.input.properties &&
+            operation.output.properties &&
+            (!meta.pinnedFile ||
+              Object.hasOwn(operation.input.properties, meta.pinnedFile)) &&
+            !operation.toolOnly &&
+            operation.scope !== "session" &&
+            (!operation.actionOnly ||
+              !(moon.piTools ?? []).some((tool) => tool.operation === name)),
+          "任务动作声明无效。"
+        )
+      }
       check(
         operation.timeoutMs === undefined ||
           (Number.isSafeInteger(operation.timeoutMs) &&
@@ -346,13 +374,15 @@ async function packageMetadata(directory, allowIncompatible = false) {
         "按需会话钩子须声明已登记的操作。"
       )
     }
-    if (moon.appStartup !== undefined) {
-      check(moon.appStartup === "eager", "按需应用启动策略无效。")
-    }
+    check(
+      moon.appPolicy === undefined ||
+        (!moon.desktopActivation &&
+          ["demand", "background", "startup"].includes(moon.appPolicy)),
+      "独立后台运行策略无效或与启动方式冲突。"
+    )
     if (moon.desktopActivation !== undefined) {
       check(
         moon.desktopActivation === "host" &&
-          !moon.appStartup &&
           moon.appRuntime === "on-demand-process" &&
           Array.isArray(moon.capabilities?.backend) &&
           moon.capabilities.backend.some((cap) =>
@@ -423,16 +453,9 @@ export async function readPluginBuild(
       },
     }
   if (development && !marker) {
-    const instructions = [
-      ["build:web", "前端"],
-      ["build:app", "后端"],
-    ].filter(([script]) => typeof metadata.scripts?.[script] === "string")
-    const [script, target] = instructions.length === 1 ? instructions[0] : []
     throw operationError(
       missingDevelopmentBuild,
-      script
-        ? `插件「${moon.id}」缺少${target}构建完成记录（${readyFile}）。请在对应子包运行 pnpm run ${script}，构建成功后重试。`
-        : `插件「${moon.id}」缺少开发构建完成记录（${readyFile}）。请先按该子包的开发说明完成构建，再重试。`
+      `插件「${moon.id}」缺少开发构建完成记录（${readyFile}）。请在开发者页面重新构建，或检查子包的构建脚本。`
     )
   }
   const buildId = marker?.buildId ?? moon.buildId
@@ -455,7 +478,7 @@ export async function readPluginBuild(
   const style = marker?.style ?? moon.style
   const app = marker?.app ?? moon.app
   const pi = marker?.pi ?? moon.pi
-  const cli = await readCliEntries(root, moon.cli)
+  const cli = await readCliEntries(root, moon.cli, buildRoot, marker?.assets)
   if (moon.frontendOnly === true)
     check(
       (web || manifestOnly) &&
@@ -583,7 +606,7 @@ export async function readPluginBuild(
   }
 }
 
-async function readCliEntries(root, declaration) {
+async function readCliEntries(root, declaration, buildRoot, assets) {
   if (declaration === undefined) return {}
   check(
     declaration &&
@@ -620,7 +643,13 @@ async function readCliEntries(root, declaration) {
               cli.timeoutMs <= 600000),
           "CLI 超时配置无效。"
         )
-        const executable = await inside(root, cli.entry)
+        if (name === "open-application")
+          check(
+            cli.runtime === "native" && !cli.forwardArgs,
+            "独立应用入口须使用固定参数的原生 CLI。"
+          )
+        const packaged = Array.isArray(assets) && assets.includes(cli.entry)
+        const executable = await inside(packaged ? buildRoot : root, cli.entry)
         if (process.platform === "win32" && cli.runtime === "native")
           check(
             /\.exe$/i.test(executable),

@@ -1,6 +1,9 @@
+import { PluginRuntimePanel } from "./plugin-runtime-panel"
 import { useEffect, useState } from "react"
 import {
   ArrowLeft,
+  GripVertical,
+  Star,
   MoreHorizontal,
   RefreshCw,
   Settings,
@@ -16,6 +19,8 @@ import {
   feedbackFromError,
   type FeedbackDescription,
 } from "@/lib/operation-issue"
+import { profileLocalStorage } from "@/lib/rpc/profile-storage"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
@@ -62,7 +67,7 @@ import {
   EmptyDescription,
 } from "@/components/ui/empty"
 import { PageErrorBoundary } from "@/components/feedback/page-error-boundary"
-import { notifyToast } from "@/components/ui/notification-toast"
+import { dismissToast, notifyToast } from "@/components/ui/notification-toast"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { pluginWebGeneration } from "./plugin-web"
 import { pluginConfigurationErrors } from "./plugin-config-form"
@@ -72,11 +77,12 @@ import {
   closePluginDraftGuard,
   configurePlugin,
   consumePluginTarget,
-  defaultPluginPage,
+  pluginLaunchTarget,
   getPluginDescriptor,
   getPluginModule,
   guardPluginDraft,
   navigatePlugin,
+  openNativeApplication,
   openWorkbenchPage,
   packagePlugin,
   refreshPlugins,
@@ -89,8 +95,10 @@ import {
 } from "./plugin-store"
 import { PluginDeveloper, uninstallPluginBuild } from "./plugin-developer"
 import { PluginDetail } from "./plugin-detail"
-import { PluginMarket } from "./plugin-market"
+import { useWorkbenchDependency } from "./plugin-workbench-link"
+import { PluginDistribution, type PublicationRequest } from "./plugin-market"
 import {
+  HiddenPluginSelection,
   PluginEnableSwitch,
   PluginIcon,
   PluginOpenButton,
@@ -99,6 +107,10 @@ import {
   type PluginStatusTone,
 } from "./plugin-manager-ui"
 import {
+  pluginIdentity as stable,
+  pluginState,
+  needsBase,
+  isBase,
   configurationReadable,
   draftChanged,
   pluginNormalizedStatus,
@@ -367,8 +379,10 @@ function resolveRowStatus(
   plugin: PluginDescriptor,
   task: PluginPackageTask | undefined,
   updateAvailable: boolean,
-  developerMode: boolean
+  pending?: ActionKind
 ): { tone: PluginStatusTone; label: string; title?: string } | undefined {
+  if (pending === "configure")
+    return { tone: "pending", label: "正在应用配置…" }
   const status = pluginNormalizedStatus(plugin, task)
   if (status.tone === "destructive")
     return { tone: "destructive", label: status.label }
@@ -384,8 +398,7 @@ function resolveRowStatus(
   if (status.tone === "pending") return { tone: "pending", label: status.label }
   if (plugin.integrityChanged) return { tone: "warning", label: "来源变更" }
   if (updateAvailable) return { tone: "update", label: "可更新" }
-  if (developerMode && plugin.development && !plugin.safeMode)
-    return { tone: "dev", label: "开发覆盖" }
+  if (!plugin.enabled) return { tone: "muted", label: "已停用" }
   return undefined
 }
 
@@ -394,7 +407,9 @@ function PluginInstalledRow({
   pending,
   task,
   updateAvailable,
-  developerMode,
+  managing,
+  onUpdate,
+  onRemove,
   onOpen,
   onConfig,
   onToggle,
@@ -403,19 +418,19 @@ function PluginInstalledRow({
   pending?: ActionKind
   task?: PluginPackageTask
   updateAvailable: boolean
-  developerMode: boolean
+  managing: boolean
+  onUpdate?: () => void
+  onRemove?: () => void
   onOpen: () => void
   onConfig: () => void
   onToggle: (enabled: boolean) => void
 }) {
-  const page =
-    plugin.enabled && plugin.state === "active"
-      ? defaultPluginPage(plugin)
-      : undefined
+  const page = pluginLaunchTarget(plugin)
   const busy = !!pending || !!taskLabel(task)
-  const badge = resolveRowStatus(plugin, task, updateAvailable, developerMode)
+  const badge = resolveRowStatus(plugin, task, updateAvailable, pending)
   const summary = plugin.ui?.summary || plugin.description
   const handleRowClick = () => {
+    if (managing) return
     if (page) {
       if (!busy) onOpen()
       return
@@ -425,17 +440,23 @@ function PluginInstalledRow({
 
   return (
     <article
-      className="group flex cursor-pointer items-center justify-between gap-4 px-4 py-3 transition-colors hover:bg-muted/40"
+      data-managing={managing || undefined}
+      className="group flex cursor-pointer flex-wrap items-center justify-between gap-2 px-3 py-3 transition-colors hover:bg-muted/40 data-[managing]:cursor-default data-[managing]:pl-1"
       aria-label={plugin.name}
       onClick={handleRowClick}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-3">
-        <PluginIcon icon={plugin.ui?.icon} plugin={plugin} />
+      <div className="flex min-w-0 flex-1 basis-32 items-center gap-3">
+        <div className="contents @max-md:group-data-[managing]:hidden">
+          <PluginIcon icon={plugin.ui?.icon} plugin={plugin} />
+        </div>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <h2 className="truncate text-sm leading-5 font-medium text-foreground">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 title={plugin.name} className="truncate text-sm leading-5 font-medium text-foreground">
               {plugin.name}
             </h2>
+            {pluginState(plugin).development && (
+              <PluginStatusTag tone="dev" label="开发版" />
+            )}
             {badge && (
               <PluginStatusTag
                 tone={badge.tone}
@@ -456,36 +477,59 @@ function PluginInstalledRow({
       </div>
 
       <div
-        className="flex shrink-0 items-center gap-2"
+        className="flex shrink-0 items-center gap-2 @max-md:group-data-[managing]:flex-col"
         onClick={(event) => event.stopPropagation()}
       >
-        {page && (
+        {!managing && page && (
           <PluginOpenButton
             variant="outline"
-            external={page.host === "workbench"}
-            pending={pending === "openWorkbench"}
+            external={page.host === "workbench" || page.host === "native"}
+            pending={pending === "openWorkbench" || pending === "openApplication"}
             disabled={!!pending || !!taskLabel(task)}
             onClick={onOpen}
           />
         )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          className="text-muted-foreground hover:text-foreground"
-          aria-label={`设置 ${plugin.name}`}
-          title="插件设置"
-          onClick={onConfig}
-        >
-          <Settings />
-        </Button>
-        <Separator orientation="vertical" className="mx-0.5 h-4" />
+        {!page && !managing && (
+          <Button size="sm" variant="outline" onClick={onConfig}>
+            设置
+          </Button>
+        )}
         <PluginEnableSwitch
           plugin={plugin}
           pending={pending}
           task={task}
           onToggle={onToggle}
         />
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`管理 ${plugin.name}`}
+              >
+                <MoreHorizontal />
+              </Button>
+            }
+          />
+          <DropdownMenuContent align="end">
+            <DropdownMenuGroup>
+              <DropdownMenuItem onClick={onConfig}>
+                插件详情与设置
+              </DropdownMenuItem>
+              {onUpdate && (
+                <DropdownMenuItem disabled={busy} onClick={onUpdate}>
+                  更新正式版
+                </DropdownMenuItem>
+              )}
+              {onRemove && (
+                <DropdownMenuItem disabled={busy} onClick={onRemove}>
+                  卸载…
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
     </article>
   )
@@ -495,13 +539,24 @@ function RemovePluginDialog({
   plugin,
   developerMode,
   onClose,
+  onRemoved,
 }: {
   plugin: PluginDescriptor
   developerMode: boolean
   onClose: () => void
+  onRemoved?: () => void
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<FeedbackDescription>()
+  const plugins = usePluginStore((state) => state.pluginsById)
+  const dependents = plugin.workbenchService
+    ? Object.values(plugins).filter(
+        (item) =>
+          item.id !== plugin.id &&
+          (item.workbenchModule ||
+            item.dependencies?.includes(plugin.stableId ?? plugin.id))
+      )
+    : []
   const uninstall = async () => {
     setBusy(true)
     setError(undefined)
@@ -513,6 +568,7 @@ function RemovePluginDialog({
           throw new Error(task.error || "卸载未完成，请重试。")
       }
       onClose()
+      onRemoved?.()
     } catch (failure) {
       setError(feedbackFromError(failure, "卸载未完成，请重试。"))
     } finally {
@@ -527,19 +583,30 @@ function RemovePluginDialog({
         if (!open && !busy) onClose()
       }}
     >
-      <AlertDialogContent aria-busy={busy}>
+      <AlertDialogContent
+        aria-busy={busy}
+        className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto"
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>
             {label} {plugin.name}
           </AlertDialogTitle>
           <AlertDialogDescription>
             {plugin.removableBuild
-              ? "将停用插件并移除安装版本，保留插件配置和业务数据。"
+              ? pluginState(plugin).linked ? "将停用插件、移除正式版并解除开发关联。源码、配置和业务数据保留。" : "将停用插件并移除安装版本，保留插件配置和业务数据。"
               : plugin.sourceKind === "local"
                 ? "将从列表移除此来源，原文件会保留。"
                 : "将移除此来源及已安装的插件包。"}
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {dependents.length > 0 && (
+          <Alert>
+            <AlertTitle>请先移除以下应用</AlertTitle>
+            <AlertDescription className="wrap-anywhere">
+              {dependents.map((item) => item.name).join("、")}。已停用的应用仍依赖此服务。
+            </AlertDescription>
+          </Alert>
+        )}
         {error && (
           <Alert variant="destructive" data-code={error.code}>
             <AlertTitle>{label}失败</AlertTitle>
@@ -659,6 +726,68 @@ function ImportPluginDialog({
   )
 }
 
+type Layout = { pinned: string[]; order: string[] }
+const layoutKey = "moon.plugin-manager.layout.v1"
+function readLayout(): Layout {
+  try {
+    const value = JSON.parse(profileLocalStorage.getItem(layoutKey) || "null")
+    if (
+      Array.isArray(value?.pinned) &&
+      Array.isArray(value?.order) &&
+      [...value.pinned, ...value.order].every((id) => typeof id === "string")
+    )
+      return value
+  } catch {
+    /* A blocked storage area should not hide plugins. */
+  }
+  return { pinned: [], order: [] }
+}
+
+function PluginStatusCheck({
+  pluginId,
+  toastId,
+  message,
+}: {
+  pluginId: string
+  toastId: string
+  message: string
+}) {
+  const [checking, setChecking] = useState(false)
+  const [status, setStatus] = useState("")
+  const check = async () => {
+    setChecking(true)
+    try {
+      await refreshPlugins()
+      const plugin = getPluginDescriptor(pluginId)
+      setStatus(
+        plugin
+          ? `当前状态：${pluginNormalizedStatus(plugin).label}`
+          : "当前列表中找不到该插件。"
+      )
+    } catch {
+      setStatus("读取失败，请稍后再查。")
+    } finally {
+      setChecking(false)
+    }
+  }
+  return (
+    <>
+      <span className="mt-1 block font-normal">{message}</span>
+      <span className="block" role="status">
+        {status}
+      </span>
+      <span className="mt-1 flex flex-wrap gap-x-4">
+        <Button size="sm" variant="link" disabled={checking} onClick={check}>
+          {checking ? "正在查询…" : "核对状态"}
+        </Button>
+        <Button size="sm" variant="link" onClick={() => dismissToast(toastId)}>
+          关闭
+        </Button>
+      </span>
+    </>
+  )
+}
+
 export function PluginWorkbench({ active }: { active: boolean }) {
   const {
     entries,
@@ -685,22 +814,74 @@ export function PluginWorkbench({ active }: { active: boolean }) {
     (!local && tab !== "installed") || (tab === "developer" && !development)
       ? "installed"
       : tab
-  const plugins = entries.map(({ descriptor }) => descriptor)
+  const registered = entries.map(({ descriptor }) => descriptor)
+  const plugins = registered.filter((p) => pluginState(p).usable)
+  const applications = plugins.filter((p) => !isBase(p))
   const selected =
     route === "overview" ? undefined : pluginsById[route.pluginId]
   const [removeTarget, setRemoveTarget] = useState<PluginDescriptor>()
   const [importOpen, setImportOpen] = useState(false)
   const [recovering, setRecovering] = useState(false)
+  const dependency = useWorkbenchDependency(
+    active && local && route === "overview"
+  )
+  const [layout, setLayout] = useState(readLayout)
+  // Retain the arrival order even when a later catalog refresh re-sorts entries.
+  if (
+    ready &&
+    layout.order.length &&
+    plugins.some((p) => !layout.order.includes(stable(p)))
+  ) {
+    setLayout({
+      ...layout,
+      order: [...new Set([...layout.order, ...plugins.map(stable)])],
+    })
+  }
+  useEffect(() => {
+    try {
+      profileLocalStorage.setItem(layoutKey, JSON.stringify(layout))
+    } catch {
+      notifyToast("无法保存插件排序", { tone: "error" })
+    }
+  }, [layout])
+  const [request, setRequest] = useState<PublicationRequest>([])
+  const [managing, setManaging] = useState(false)
+  const [checked, setChecked] = useState<string[]>([])
+  const [changing, setChanging] = useState(false)
+  const [failed, setFailed] = useState("")
+  const [dropTarget, setDropTarget] = useState("")
+  const rowAt = (x: number, y: number) =>
+    document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-plugin-sort]")
+      ?.dataset.pluginSort
   const guard = active && draftGuard && (
     <PluginDraftGuard developerMode={development} />
   )
 
-  const apply = async (operation: () => Promise<unknown>) => {
+  const apply = async (
+    operation: () => Promise<unknown>,
+    plugin?: PluginDescriptor
+  ) => {
     try {
       await operation()
     } catch (failure) {
       const feedback = feedbackFromError(failure)
       const message = visiblePluginMessage(feedback.message, development)
+      if (plugin && feedback.code === "result_unknown") {
+        const id = `plugin-check:${plugin.id}`
+        notifyToast(plugin.name, {
+          id,
+          tone: "warning",
+          persistent: true,
+          actions: (
+            <PluginStatusCheck
+              pluginId={plugin.id}
+              toastId={id}
+              message={message}
+            />
+          ),
+        })
+        return
+      }
       notifyToast("插件操作未完成", { tone: "error", actions: message })
       if (feedback.recovery === "reload") void refreshPlugins()
     }
@@ -719,11 +900,12 @@ export function PluginWorkbench({ active }: { active: boolean }) {
     }
     if (draftChanged(draftsByPluginId[plugin.id]))
       guardPluginDraft(change, plugin.id, true)
-    else void apply(change)
+    else void apply(change, plugin)
   }
   const showOverview = (next: PluginTab = "installed") =>
     guardPluginDraft(() => {
       navigatePlugin("overview")
+      setRequest([])
       if (next !== "installed") changePluginView({ tab: next })
     })
   const showConfig = (id: string) =>
@@ -731,8 +913,9 @@ export function PluginWorkbench({ active }: { active: boolean }) {
       navigatePlugin({ kind: "config", pluginId: id })
     })
   const openPlugin = (plugin: PluginDescriptor) => {
-    const page = defaultPluginPage(plugin)
-    if (!page || !plugin.enabled || plugin.state !== "active") return
+    const page = pluginLaunchTarget(plugin)
+    if (!page) return
+    if (page.host === "native") return void apply(() => openNativeApplication(plugin))
     const open = () => {
       if (page.host === "workbench")
         return apply(() => openWorkbenchPage(plugin.id, page.id))
@@ -757,7 +940,7 @@ export function PluginWorkbench({ active }: { active: boolean }) {
           onConfig={() => showConfig(selected.id)}
           onOpen={(id) => {
             const plugin = getPluginDescriptor(id)
-            if (plugin && defaultPluginPage(plugin)) openPlugin(plugin)
+            if (plugin && pluginLaunchTarget(plugin)) openPlugin(plugin)
             else if (plugin) showConfig(id)
           }}
         />
@@ -804,6 +987,7 @@ export function PluginWorkbench({ active }: { active: boolean }) {
               plugin={removeTarget}
               developerMode={development}
               onClose={() => setRemoveTarget(undefined)}
+              onRemoved={() => showOverview()}
             />
           )}
           {guard}
@@ -812,17 +996,141 @@ export function PluginWorkbench({ active }: { active: boolean }) {
     )
   }
 
+  const base = plugins.find(isBase)
+  const group = (p: PluginDescriptor) =>
+    layout.pinned.includes(stable(p))
+      ? "常用"
+      : needsBase(p)
+        ? "工作台应用"
+        : "独立插件"
+  const order = [...new Set([...layout.order, ...plugins.map(stable)])]
+  const move = (from: string, to: string) => {
+    const source = plugins.find((p) => stable(p) === from)
+    const target = plugins.find((p) => stable(p) === to)
+    if (
+      !source ||
+      !target ||
+      source === target ||
+      group(source) !== group(target)
+    )
+      return
+    const next = order.filter((id) => id !== from)
+    next.splice(order.indexOf(to), 0, from)
+    setLayout({ ...layout, order: next })
+  }
+  const batchToggle = async (enabled: boolean) => {
+    const targets = plugins.filter(
+      (p) => checked.includes(stable(p)) && p !== base
+    )
+    const errors: string[] = []
+    const retry: string[] = []
+    setChanging(true)
+    try {
+      for (const target of targets) {
+        const current = getPluginDescriptor(target.id)
+        if (
+          !current ||
+          (current.enabled === enabled &&
+            !(enabled && current.state === "failed"))
+        )
+          continue
+        try {
+          if (draftChanged(draftsByPluginId[current.id]))
+            throw new Error("请先处理未保存的配置")
+          const result = await configurePlugin({
+            id: current.id,
+            revision: current.revision,
+            enabled,
+            configuration: current.configuration,
+          })
+          if (result.state === "failed")
+            throw new Error("启动失败，请查看插件详情")
+        } catch (error) {
+          errors.push(target.name + "：" + feedbackFromError(error).message)
+          retry.push(stable(target))
+        }
+      }
+      setFailed(errors.join("；"))
+      setChecked(retry)
+    } finally {
+      setChanging(false)
+    }
+  }
   const available = new Set(
     marketCatalog?.items
-      .filter(({ update, compatible }) => update && compatible)
+      .filter(
+        ({ installed, update, compatible }) => installed && update && compatible
+      )
       .map(({ id }) => id)
   )
-  const hasUpdate = (plugin: PluginDescriptor) =>
-    !!plugin.candidateBuildId || available.has(plugin.stableId ?? plugin.id)
+  const hasUpdate = (plugin: PluginDescriptor) => available.has(stable(plugin))
   const text = query.trim().toLowerCase()
   const filtered = Boolean(text || statusFilter !== "all")
+  const externalBase = dependency.status?.developmentConnected
+  const baseReady =
+    externalBase ||
+    (base ? base.enabled : !!dependency.status?.installedBuildId)
+  const hasBase =
+    !!base || externalBase || !!dependency.status?.installedBuildId
+  const basePanel =
+    hasBase &&
+    (!filtered ||
+      (statusFilter === "all" &&
+        "next.js 工作台 moon-workbench".includes(text))) ? (
+      <section className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-4">
+        <div className="min-w-0 flex-1 basis-36">
+          <h2 className="text-sm font-medium">Next.js 工作台</h2>
+          <p className="text-xs text-muted-foreground">
+            {externalBase
+              ? "已连接开发服务"
+              : !baseReady
+                ? "已停用"
+                : (dependency.status?.statusLabel ?? "已安装")}
+            {base?.version && ` · v${base.version}`}
+          </p>
+        </div>
+        {local && baseReady && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!!pendingByPluginId[base?.id ?? "moon-workbench"]}
+            onClick={() =>
+              void apply(() =>
+                openWorkbenchPage(base?.id ?? "moon-workbench", "home")
+              )
+            }
+          >
+            打开
+          </Button>
+        )}
+        {local && available.has("moon-workbench") && (
+          <Button size="sm" onClick={() => setRequest(["moon-workbench"])}>
+            更新
+          </Button>
+        )}
+        {base && !externalBase && (
+          <PluginEnableSwitch
+            plugin={base}
+            pending={pendingByPluginId[base.id]}
+            task={tasks[base.id]}
+            onToggle={(enabled) => toggle(base, enabled)}
+          />
+        )}
+        {base && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="工作台设置"
+            onClick={() => showConfig(base.id)}
+          >
+            <Settings />
+          </Button>
+        )}
+      </section>
+    ) : null
   const visible = plugins.filter(
     (plugin) =>
+      plugin !== base &&
       (statusFilter === "all" ||
         (statusFilter === "enabled" && plugin.enabled) ||
         (statusFilter === "issue" &&
@@ -845,9 +1153,13 @@ export function PluginWorkbench({ active }: { active: boolean }) {
         <Tabs
           value={currentTab}
           className="gap-5"
-          onValueChange={(value) =>
+          onValueChange={(value) => {
+            setRequest([])
+            setManaging(false)
+            setChecked([])
+            setFailed("")
             changePluginView({ tab: value as PluginTab })
-          }
+          }}
         >
           <header className="flex flex-wrap items-center justify-between gap-4">
             <h1 className="text-xl leading-7 font-semibold text-foreground">
@@ -855,6 +1167,7 @@ export function PluginWorkbench({ active }: { active: boolean }) {
             </h1>
             {local && (
               <div className="flex items-center gap-3">
+                {active && <PluginRuntimePanel plugins={registered} />}
                 <label className="flex h-8 cursor-pointer items-center gap-2 text-xs text-muted-foreground select-none hover:text-foreground">
                   <Switch
                     checked={development}
@@ -933,7 +1246,15 @@ export function PluginWorkbench({ active }: { active: boolean }) {
               </AlertDescription>
             </Alert>
           )}
-          <TabsContent value="installed" className="grid gap-4">
+          <TabsContent value="installed" className="@container grid gap-4">
+            {ready && basePanel}
+            {local && active && currentTab === "installed" && (
+              <PluginDistribution
+                market={false}
+                requested={request}
+                setReview={setRequest}
+              />
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <PluginSearch
                 label="搜索已安装插件"
@@ -960,7 +1281,93 @@ export function PluginWorkbench({ active }: { active: boolean }) {
                   </SelectGroup>
                 </SelectContent>
               </Select>
+              {local && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setRequest("updates")}
+                >
+                  全部更新{available.size ? ` (${available.size})` : ""}
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={changing}
+                onClick={() => {
+                  setManaging(!managing)
+                  setChecked([])
+                  setFailed("")
+                }}
+              >
+                {managing ? "完成" : "管理"}
+              </Button>
             </div>
+            {managing && (
+              <div className="flex flex-wrap items-center gap-2 @max-md:grid @max-md:grid-cols-3 @max-md:gap-1 @max-md:[&>button]:px-1">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={changing}
+                  onClick={() => setChecked(visible.map(stable))}
+                >
+                  全选当前列表
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={changing}
+                  onClick={() => setChecked([])}
+                >
+                  取消选择 ({checked.length})
+                </Button>
+                {local && (
+                  <Button
+                    size="sm"
+                    disabled={
+                      !checked.some((id) => available.has(id)) || changing
+                    }
+                    onClick={() =>
+                      setRequest(checked.filter((id) => available.has(id)))
+                    }
+                  >
+                    更新所选
+                  </Button>
+                )}
+                {[true, false].map((enabled) => (
+                  <Button
+                    key={String(enabled)}
+                    variant="outline"
+                    size="sm"
+                    disabled={!checked.length || changing}
+                    onClick={() => void batchToggle(enabled)}
+                  >
+                    {enabled ? "启用" : "停用"}
+                  </Button>
+                ))}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setLayout({ order: [], pinned: [] })}
+                >
+                  恢复默认排序
+                </Button>
+                <HiddenPluginSelection
+                  names={applications
+                    .filter(
+                      (plugin) =>
+                        checked.includes(stable(plugin)) &&
+                        !visible.includes(plugin)
+                    )
+                    .map((plugin) => plugin.name)}
+                />
+              </div>
+            )}
+            {failed && (
+              <p role="alert" className="text-sm break-words text-destructive">
+                {failed}
+              </p>
+            )}
             {(readError || lifecycleError) && (
               <Alert>
                 <AlertTitle>插件状态尚未确认</AlertTitle>
@@ -996,38 +1403,200 @@ export function PluginWorkbench({ active }: { active: boolean }) {
                 ))}
               </div>
             ) : visible.length ? (
-              <section
-                aria-label="插件列表"
-                className="divide-y rounded-xl border bg-card"
-              >
-                {visible.map((plugin) => (
-                  <PluginInstalledRow
-                    key={plugin.id}
-                    plugin={plugin}
-                    pending={pendingByPluginId[plugin.id]}
-                    task={tasks[plugin.id]}
-                    updateAvailable={hasUpdate(plugin)}
-                    developerMode={development}
-                    onOpen={() => openPlugin(plugin)}
-                    onConfig={() => showConfig(plugin.id)}
-                    onToggle={(enabled) => toggle(plugin, enabled)}
-                  />
-                ))}
-              </section>
+              ["常用", "工作台应用", "独立插件"].map((title) => {
+                const members = visible
+                  .filter((p) => group(p) === title)
+                  .sort(
+                    (a, b) =>
+                      order.indexOf(stable(a)) - order.indexOf(stable(b))
+                  )
+                if (!members.length) return null
+                return (
+                  <section key={title} className="grid gap-2">
+                    <h2 className="text-sm font-medium">
+                      {title} · {members.length}
+                    </h2>
+                    {title === "工作台应用" && local && !baseReady && (
+                      <p className="text-sm text-muted-foreground">
+                        请先安装并启用工作台基座。
+                        {!hasBase && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() =>
+                              changePluginView({
+                                tab: "market",
+                                marketQuery: "",
+                              })
+                            }
+                          >
+                            前往市场
+                          </Button>
+                        )}
+                      </p>
+                    )}
+                    <div className="divide-y rounded-xl border bg-card">
+                      {members.map((plugin, index) => {
+                        const id = stable(plugin)
+                        const pinned = layout.pinned.includes(id)
+                        return (
+                          <div
+                            key={id}
+                            data-plugin-sort={id}
+                            data-drop={dropTarget === id || undefined}
+                            className="flex items-center gap-1 data-[drop=true]:bg-accent"
+                          >
+                            {managing && (
+                              <>
+                                <Checkbox
+                                  aria-label={`选择 ${plugin.name}`}
+                                  className="ml-3"
+                                  disabled={changing}
+                                  checked={checked.includes(id)}
+                                  onCheckedChange={(value) =>
+                                    setChecked(
+                                      value
+                                        ? [...checked, id]
+                                        : checked.filter((item) => item !== id)
+                                    )
+                                  }
+                                />
+                                <Button
+                                  variant="ghost"
+                                  size="icon-xs"
+                                  className="cursor-grab touch-none text-muted-foreground active:cursor-grabbing"
+                                  aria-label={`调整 ${plugin.name} 顺序`}
+                                  title="拖动排序，或按上下方向键"
+                                  onPointerDown={(event) => {
+                                    if (event.isPrimary && event.button === 0)
+                                      event.currentTarget.setPointerCapture(
+                                        event.pointerId
+                                      )
+                                  }}
+                                  onPointerMove={(event) => {
+                                    if (
+                                      !event.currentTarget.hasPointerCapture(
+                                        event.pointerId
+                                      )
+                                    )
+                                      return
+                                    const target = rowAt(
+                                      event.clientX,
+                                      event.clientY
+                                    )
+                                    setDropTarget(
+                                      target &&
+                                        members.some(
+                                          (p) => stable(p) === target
+                                        )
+                                        ? target
+                                        : ""
+                                    )
+                                  }}
+                                  onPointerUp={(event) => {
+                                    if (
+                                      !event.currentTarget.hasPointerCapture(
+                                        event.pointerId
+                                      )
+                                    )
+                                      return
+                                    const target = rowAt(
+                                      event.clientX,
+                                      event.clientY
+                                    )
+                                    if (target) move(id, target)
+                                    setDropTarget("")
+                                  }}
+                                  onLostPointerCapture={() => setDropTarget("")}
+                                  onKeyDown={(event) => {
+                                    if (
+                                      !["ArrowUp", "ArrowDown"].includes(
+                                        event.key
+                                      )
+                                    )
+                                      return
+                                    event.preventDefault()
+                                    const next =
+                                      members[
+                                        index +
+                                          (event.key === "ArrowUp" ? -1 : 1)
+                                      ]
+                                    if (next) move(id, stable(next))
+                                  }}
+                                >
+                                  <GripVertical />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon-xs"
+                                  aria-pressed={pinned}
+                                  aria-label={`${pinned ? "取消常用" : "设为常用"} ${plugin.name}`}
+                                  onClick={() =>
+                                    setLayout({
+                                      order,
+                                      pinned: pinned
+                                        ? layout.pinned.filter(
+                                            (item) => item !== id
+                                          )
+                                        : [...layout.pinned, id],
+                                    })
+                                  }
+                                >
+                                  <Star
+                                    className={
+                                      pinned
+                                        ? "fill-current text-amber-500"
+                                        : "text-muted-foreground"
+                                    }
+                                  />
+                                </Button>
+                              </>
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <PluginInstalledRow
+                                plugin={plugin}
+                                pending={pendingByPluginId[plugin.id]}
+                                task={tasks[plugin.id]}
+                                updateAvailable={hasUpdate(plugin)}
+                                managing={managing}
+                                onUpdate={
+                                  local && available.has(id)
+                                    ? () => setRequest([id])
+                                    : undefined
+                                }
+                                onRemove={
+                                  local &&
+                                  (plugin.removableBuild || !plugin.buildId)
+                                    ? () => setRemoveTarget(plugin)
+                                    : undefined
+                                }
+                                onOpen={() => openPlugin(plugin)}
+                                onConfig={() => showConfig(plugin.id)}
+                                onToggle={(enabled) => toggle(plugin, enabled)}
+                              />
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </section>
+                )
+              })
             ) : (
-              !readError && (
+              !readError &&
+              !(basePanel && filtered) && (
                 <Empty className="rounded-xl border border-dashed py-12">
                   <EmptyHeader>
                     <EmptyTitle>
-                      {plugins.length ? "没有匹配的插件" : "还没有插件"}
+                      {applications.length ? "没有匹配的插件" : "还没有插件"}
                     </EmptyTitle>
-                    {plugins.length > 0 && (
+                    {applications.length > 0 && (
                       <EmptyDescription>
                         可调整搜索词或状态筛选。
                       </EmptyDescription>
                     )}
                   </EmptyHeader>
-                  {plugins.length > 0 && filtered && (
+                  {applications.length > 0 && filtered && (
                     <Button
                       variant="outline"
                       size="sm"
@@ -1038,7 +1607,7 @@ export function PluginWorkbench({ active }: { active: boolean }) {
                       清空筛选
                     </Button>
                   )}
-                  {local && !plugins.length && (
+                  {local && !applications.length && (
                     <Button
                       variant="outline"
                       size="sm"
@@ -1053,12 +1622,37 @@ export function PluginWorkbench({ active }: { active: boolean }) {
           </TabsContent>
           {local && (
             <TabsContent value="market">
-              {currentTab === "market" && <PluginMarket />}
+              {active && currentTab === "market" && (
+                <PluginDistribution
+                  market
+                  requested={request}
+                  setReview={setRequest}
+                />
+              )}
+              {registered
+                .filter(
+                  (p) =>
+                    !p.installed &&
+                    !p.development &&
+                    !p.savedDevelopment &&
+                    (p.sourceKind === "npm" || p.sourceKind === "git")
+                )
+                .map((p) => (
+                  <Button
+                    key={p.id}
+                    variant="outline"
+                    onClick={() => showConfig(p.id)}
+                  >
+                    管理外部来源 · {p.name}
+                  </Button>
+                ))}
             </TabsContent>
           )}
           {development && (
             <TabsContent value="developer">
-              <PluginDeveloper plugins={plugins} />
+              {active && currentTab === "developer" && (
+                <PluginDeveloper plugins={registered} />
+              )}
             </TabsContent>
           )}
         </Tabs>

@@ -40,6 +40,7 @@ export type PluginRoute =
 export type ActionKind =
   | "configure"
   | "openWorkbench"
+  | "openApplication"
   | "install"
   | "update"
   | "remove"
@@ -96,7 +97,6 @@ const initialState = {
   query: "",
   statusFilter: "all" as StatusFilter,
   marketQuery: "",
-  marketCategory: "all",
   marketCatalog: undefined as RpcResults["pluginPublishedCatalog"] | undefined,
   marketInstall: null as RpcResults["pluginPublishedInstallStatus"],
   marketInstallError: "",
@@ -241,11 +241,22 @@ async function reconcile(
 function readPlugins() {
   return enqueue(async () => {
     try {
-      const { plugins, configCorrupted } = await rpcCall(
+      const { plugins, configCorrupted, builds } = await rpcCall(
         "pluginList",
         {},
         lifetime.signal
       )
+      for (const { id, task } of builds) {
+        if (buildWatches.has(id) || snapshot.pendingByPluginId[id]) continue
+        if (taskLabel(task)) {
+          void resolveBuild(id, task)
+            .then((plugin) => applyPlugin(plugin))
+            .catch((error) => {
+              if (error instanceof RpcTransportError)
+                update({ readError: "无法读取构建进度，请刷新插件列表。" })
+            })
+        } else recordTask(id, task)
+      }
       await reconcile(plugins, {
         ready: true,
         configCorrupted,
@@ -504,7 +515,7 @@ export async function runPluginActions<T>(
     if (Object.hasOwn(snapshot.pendingByPluginId, id))
       throw new Error("此插件已有操作正在进行。")
     if (action !== "cancel" && taskLabel(snapshot.tasks[id]))
-      throw new Error("此插件已有安装或更新任务正在进行。")
+      throw new Error("此插件已有任务正在进行。")
   }
   update({
     pendingByPluginId: byId({
@@ -594,14 +605,63 @@ export async function followPublishedInstall(
   }
 }
 
+const buildWatches = new Set<string>()
+
+export async function resolveBuild(
+  id: string,
+  result: PluginDescriptor | PluginPackageTask
+): Promise<PluginDescriptor> {
+  if ("id" in result) return result
+  const taskId = result.taskId
+  if (!taskId) throw new Error("缺少构建任务编号，请刷新插件列表。")
+  buildWatches.add(id)
+  try {
+    let task = result
+    let retries = 0
+    while (taskLabel(task)) {
+      recordTask(id, task)
+      await new Promise((resolve) => setTimeout(resolve, 750))
+      lifetime.signal.throwIfAborted()
+      try {
+        task = await rpcCall("pluginPackageStatus", { id }, lifetime.signal)
+        retries = 0
+      } catch (error) {
+        if (error instanceof RpcTransportError && ++retries <= 3) continue
+        throw error
+      }
+      if (task.taskId !== taskId)
+        throw new Error("构建任务已变化，请刷新插件列表。")
+    }
+    const { plugin, ...status } = task
+    recordTask(id, status)
+    if (task.phase === "done" && plugin) return plugin
+    throw new Error(task.error || "未取得构建结果，请刷新插件列表。")
+  } finally {
+    buildWatches.delete(id)
+    if (
+      snapshot.tasks[id]?.taskId === taskId &&
+      taskLabel(snapshot.tasks[id])
+    ) {
+      const tasks = byId(snapshot.tasks)
+      delete tasks[id]
+      update({ tasks })
+    }
+  }
+}
+
 export function configurePlugin(
   input: RpcRequests["pluginConfigure"],
   signal?: AbortSignal,
   waitForWeb = true
 ) {
   return runPluginAction(input.id, "configure", async () => {
-    const plugin = await rpcCall("pluginConfigure", input, signal)
+    const plugin = await resolveBuild(
+      input.id,
+      await rpcCall("pluginConfigure", input, signal)
+    )
     const applied = applyPlugin(plugin)
+    // 基座启停还会更新依赖应用，浏览器收不到桌面端的目录变更事件。
+    if (plugin.workbenchService) refreshBrowserPlugins()
     if (waitForWeb) await applied
     else void applied.catch(() => {})
     return plugin
@@ -641,13 +701,44 @@ export async function resolvePluginAlias(
   return matches.length === 1 ? matches[0] : undefined
 }
 
-export function openWorkbenchPage(pluginId: string, pageId: string) {
+export function pluginLaunchTarget(plugin: PluginDescriptor) {
+  if (!plugin.enabled || plugin.state !== "active") return
+  const page = defaultPluginPage(plugin)
+  if (page) return page
+  if (!isRemoteWeb() && plugin.cliCommands?.includes("open-application"))
+    return { host: "native" as const, id: "open-application" }
+}
+
+export function openNativeApplication(plugin: PluginDescriptor) {
+  return runPluginAction(plugin.id, "openApplication", async () => {
+    const receipt = await rpcCall("pluginRunCli", {
+      id: plugin.id,
+      generation: plugin.generation,
+      webGeneration: pluginWebGeneration(plugin),
+      command: "open-application",
+      args: [],
+      callId: crypto.randomUUID(),
+    })
+    if (receipt.outcome !== "completed")
+      throw new Error(
+        receipt.message || receipt.stderr || "无法打开应用，请检查插件安装。"
+      )
+  })
+}
+
+export function openWorkbenchPage(
+  pluginId: string,
+  pageId: string,
+  targetId?: string
+) {
   return runPluginAction(pluginId, "openWorkbench", async () => {
     const { url } = await rpcCall("pluginOpenWorkbenchPage", {
       pluginId,
       pageId,
     })
-    await openLocalPluginUrl(url)
+    const target = new URL(url)
+    if (targetId) target.searchParams.set("target", targetId)
+    await openLocalPluginUrl(target.href)
   })
 }
 
@@ -722,12 +813,7 @@ export function changePluginView(
   patch: Partial<
     Pick<
       State,
-      | "query"
-      | "statusFilter"
-      | "tab"
-      | "developerMode"
-      | "marketQuery"
-      | "marketCategory"
+      "query" | "statusFilter" | "tab" | "developerMode" | "marketQuery"
     >
   >
 ) {

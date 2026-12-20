@@ -1,3 +1,5 @@
+import { RunPolicyField } from "./plugin-runtime-panel"
+import { pluginState } from "./plugin-settings-state"
 import { useEffect, useState } from "react"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import {
@@ -37,7 +39,7 @@ import {
   PluginOpenButton,
 } from "./plugin-manager-ui"
 import {
-  defaultPluginPage,
+  pluginLaunchTarget,
   refreshBrowserPlugins,
   runPluginAction,
   usePluginStore,
@@ -294,10 +296,7 @@ export function PluginDetail({
   onRefresh: () => void
 }) {
   const busy = !!pending || !!taskLabel(task)
-  const page =
-    plugin.enabled && plugin.state === "active"
-      ? defaultPluginPage(plugin)
-      : undefined
+  const page = pluginLaunchTarget(plugin)
   const service =
     local && !!plugin.workbenchService && plugin.state === "active"
   const workbench = useWorkbenchService(plugin.id, service)
@@ -330,12 +329,11 @@ export function PluginDetail({
       !(id === "moon-workbench" && workbenchDevReady)
   )
   const missingDependency = missingDependencies.length > 0
-  const source =
-    developerMode && plugin.development && !plugin.safeMode
-      ? "开发覆盖"
-      : plugin.installedBuildId || plugin.workbenchService
-        ? "已安装正式版"
-        : { local: "本地来源", npm: "npm", git: "Git" }[plugin.sourceKind]
+  const source = pluginState(plugin).development
+    ? "开发版"
+    : plugin.installedBuildId || plugin.workbenchService
+      ? "已安装正式版"
+      : { local: "本地来源", npm: "npm", git: "Git" }[plugin.sourceKind]
 
   const messages: { tone: "destructive" | "warning" | "info"; text: string }[] =
     []
@@ -445,8 +443,8 @@ export function PluginDetail({
             <>
               <PluginOpenButton
                 variant="default"
-                external={page.host === "workbench"}
-                pending={pending === "openWorkbench"}
+                external={page.host === "workbench" || page.host === "native"}
+                pending={pending === "openWorkbench" || pending === "openApplication"}
                 disabled={busy}
                 onClick={onOpen}
               />
@@ -462,6 +460,7 @@ export function PluginDetail({
         </div>
       </header>
 
+      {local && <RunPolicyField plugin={plugin} disabled={busy} />}
       {!!messages.length && (
         <Alert
           variant={
@@ -565,26 +564,34 @@ export function PluginDetail({
               className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
               role="status"
             >
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "size-2 rounded-full",
-                  workbench.status?.running
-                    ? "bg-status-success"
-                    : "bg-muted-foreground/40"
-                )}
-              />
-              {workbench.status
-                ? workbench.status.running
-                  ? "运行中"
-                  : "已停止"
-                : workbench.error
-                  ? "状态未知"
-                  : "正在读取…"}
+              {pending === "workbenchService" ? (
+                <>
+                  <Spinner aria-hidden="true" />
+                  处理中…
+                </>
+              ) : workbench.status ? (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "size-2 rounded-full",
+                      workbench.status.running
+                        ? "bg-status-success"
+                        : "bg-muted-foreground/40"
+                    )}
+                  />
+                  {workbench.status.running ? "运行中" : "已停止"} · 端口{" "}
+                  {workbench.status.port}
+                </>
+              ) : workbench.error ? (
+                "状态未知"
+              ) : (
+                "正在读取…"
+              )}
             </span>
           </div>
           <form
-            className="flex flex-wrap items-end gap-2"
+            className="@container flex flex-wrap items-end gap-2"
             onSubmit={(event) => {
               event.preventDefault()
               void workbench.operate({
@@ -594,7 +601,7 @@ export function PluginDetail({
               })
             }}
           >
-            <Field className="w-32">
+            <Field className="w-32 @max-[19rem]:w-full">
               <FieldLabel htmlFor="shared-workbench-port">
                 工作台端口
               </FieldLabel>
@@ -630,10 +637,7 @@ export function PluginDetail({
               disabled={busy || !workbench.status}
               onClick={() => void workbench.operate({ action: "reload" })}
             >
-              {pending === "workbenchService" && (
-                <Spinner data-icon="inline-start" />
-              )}
-              {pending === "workbenchService" ? "处理中…" : "重启服务"}
+              重启服务
             </Button>
           </form>
         </section>

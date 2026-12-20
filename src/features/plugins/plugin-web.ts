@@ -127,6 +127,7 @@ export async function loadPluginWeb(
   let portalContainer: HTMLElement | undefined
   let removeStyle: (() => void) | undefined
   let mapStack: PluginWebEntry["mapStack"]
+  let loadingRemoteScript = false
   let generation = descriptor.generation
   const updateGeneration = (next: number) => {
     generation = Math.max(generation, next)
@@ -163,6 +164,7 @@ export async function loadPluginWeb(
       }
       registerWebRuntime()
       const url = await resource(descriptor.webEntry)
+      loadingRemoteScript = isRemoteWeb()
       if (descriptor.development) {
         const code = await (
           await fetch(url, { signal: lifetime.signal })
@@ -172,6 +174,7 @@ export async function loadPluginWeb(
       const imported = (await import(/* @vite-ignore */ url)) as {
         default: PluginWebFactory
       }
+      loadingRemoteScript = false
       const portal = document.createElement("div")
       portal.dataset.moonPluginRoot = descriptor.webPluginId || descriptor.id
       portal.dataset.moonPluginPortal = ""
@@ -316,7 +319,12 @@ export async function loadPluginWeb(
     return {
       descriptor,
       error:
-        feedbackFromError(error, "插件前端未能加载。").message +
+        feedbackFromError(
+          error,
+          loadingRemoteScript
+            ? "已收到插件资源，但远程页面无法加载脚本。请检查浏览器是否提示内容安全策略（CSP）拦截，或在桌面端打开。"
+            : "插件前端未能加载。"
+        ).message +
         (cleanupFailed ? " 插件资源释放也未完成，请重新启动 moon。" : "") +
         (descriptor.development && error instanceof Error && error.stack
           ? `\n${mapStack?.(error.stack) ?? error.stack}`

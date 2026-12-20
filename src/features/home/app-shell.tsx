@@ -413,7 +413,7 @@ export function AppShell({
                   variant="ghost"
                   size="icon"
                   aria-label="打开导航"
-                  className="absolute top-3 left-3 z-10 md:hidden"
+                  className="absolute top-3 left-3 z-10 in-[main:has([data-sidebar-presentation=fullscreen])]:hidden md:hidden"
                   disabled={navigationBlocked}
                 >
                   <PanelLeft />

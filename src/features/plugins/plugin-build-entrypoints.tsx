@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { invoke, isTauri } from "@tauri-apps/api/core"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { notifyToast } from "@/components/ui/notification-toast"
+import { feedbackFromError } from "@/lib/operation-issue"
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -73,7 +74,6 @@ export function PluginBuildEntrypoints({
   const [callId, setCallId] = useState("")
   const [busy, setBusy] = useState(false)
   const [runningCli, setRunningCli] = useState(false)
-  const [error, setError] = useState("")
   const abort = useRef<AbortController | null>(null)
   useEffect(() => () => abort.current?.abort(), [])
   const expectation = {
@@ -84,11 +84,10 @@ export function PluginBuildEntrypoints({
   const selected = commands.includes(command) ? command : commands[0]
   const run = async (action: () => Promise<void>) => {
     setBusy(true)
-    setError("")
     try {
       await action()
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "操作未完成。")
+      notifyToast(feedbackFromError(failure).message, { tone: "error" })
     } finally {
       setBusy(false)
     }
@@ -212,12 +211,6 @@ export function PluginBuildEntrypoints({
             </Button>
           )}
         </div>
-      )}
-      {error && (
-        <Alert>
-          <AlertTitle>操作未完成</AlertTitle>
-          <AlertDescription className="break-words">{error}</AlertDescription>
-        </Alert>
       )}
       {callId && (
         <p className="text-xs break-all text-muted-foreground">

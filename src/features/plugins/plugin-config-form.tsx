@@ -87,8 +87,19 @@ export function pluginConfigurationErrors(
           (field.type === "integer" && !Number.isInteger(value)) ||
           value < (field.minimum ?? -Infinity) ||
           value > (field.maximum ?? Infinity)
-        )
-          errors.push(`「${label}」不符合数值要求。`)
+        ) {
+          const { minimum, maximum } = field
+          const range =
+            minimum !== undefined && maximum !== undefined
+              ? ` ${minimum} 到 ${maximum} 之间的`
+              : minimum !== undefined
+                ? `不小于 ${minimum} 的`
+                : maximum !== undefined
+                  ? `不大于 ${maximum} 的`
+                  : ""
+          const kind = field.type === "integer" ? "整数" : "数字"
+          errors.push(`「${label}」须为${range}${kind}。`)
+        }
         break
       case "boolean":
         if (typeof value !== "boolean") errors.push(`「${label}」需要开关值。`)
@@ -164,8 +175,13 @@ export function PluginConfigForm({
         const inputId = `${id}-${name}`
         const required = schema.required?.includes(name)
         const value = values[name]
-        const label = `${field.title ?? name}${required ? " *" : ""}`
         const isSwitch = field.type === "boolean" && !field.enum
+        // Required keys can still accept an empty string or a false switch.
+        const acceptsBlank =
+          field.type === "string" && !field.enum && !field.minLength
+        const markRequired =
+          required && (value === undefined || (!isSwitch && !acceptsBlank))
+        const label = `${field.title ?? name}${markRequired ? " *" : ""}`
         const ordinary = ["string", "number", "integer"].includes(
           field.type ?? ""
         )

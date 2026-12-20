@@ -12,6 +12,12 @@ function type(schema) {
   if (schema.enum)
     return schema.enum.map((value) => JSON.stringify(value)).join(" | ")
   if (schema.type === "array") return `(${type(schema.items)})[]`
+  if (
+    schema.type === "object" &&
+    schema.additionalProperties === true &&
+    !Object.keys(schema.properties).length
+  )
+    return "Record<string, unknown>"
   if (schema.type === "object" && !Object.keys(schema.properties).length)
     return "Record<string, never>"
   if (schema.type === "object")

@@ -1,11 +1,13 @@
 import { createElement, useEffect, useState } from "react"
 import {
   Activity,
+  ChevronDown,
   ExternalLink,
   FileText,
   FolderOpen,
   Folders,
   GitBranch,
+  Images,
   Kanban,
   KeyRound,
   Languages,
@@ -25,6 +27,11 @@ import {
 import { cn } from "cn"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import {
   InputGroup,
   InputGroupAddon,
@@ -47,6 +54,7 @@ const icons = new Map([
   ["folder", FolderOpen],
   ["folders", Folders],
   ["git-branch", GitBranch],
+  ["images", Images],
   ["kanban", Kanban],
   ["key-round", KeyRound],
   ["languages", Languages],
@@ -127,6 +135,27 @@ export function PluginIcon({
   )
 }
 
+export function HiddenPluginSelection({ names }: { names: string[] }) {
+  if (!names.length) return null
+  return (
+    <Collapsible className="col-span-full min-w-0 basis-full">
+      <CollapsibleTrigger
+        render={<Button type="button" size="sm" variant="ghost" />}
+        className="group text-muted-foreground"
+      >
+        另有 {names.length} 项已选，当前筛选未显示
+        <ChevronDown
+          aria-hidden="true"
+          className="transition-transform group-aria-expanded:rotate-180"
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent className="px-2 py-1 text-sm wrap-anywhere">
+        {names.join("、")}
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
 export function PluginSearch({
   label,
   value,
@@ -169,6 +198,7 @@ export function PluginSearch({
 }
 
 export type PluginStatusTone =
+  | "muted"
   | "destructive"
   | "warning"
   | "update"
@@ -182,6 +212,7 @@ const statusToneVariants: Record<
     className?: string
   }
 > = {
+  muted: { variant: "secondary", className: "text-muted-foreground" },
   destructive: { variant: "destructive" },
   warning: {
     variant: "outline",
@@ -258,30 +289,36 @@ export function PluginEnableSwitch({
   onToggle: (enabled: boolean) => void
 }) {
   const toggling = pending === "configure"
+  const building = task?.action === "build" && !!taskLabel(task)
   return (
     <span
       className="relative inline-flex shrink-0 items-center"
       aria-busy={toggling || undefined}
       onClick={(event) => event.stopPropagation()}
     >
-      <Switch
-        aria-label={`启用${plugin.name}`}
-        checked={plugin.enabled}
-        disabled={
-          !!pending ||
-          !!taskLabel(task) ||
-          plugin.state === "incompatible" ||
-          (!plugin.enabled &&
-            (!plugin.installed || !configurationReadable(plugin)))
-        }
-        onCheckedChange={onToggle}
-      />
-      {toggling && (
-        <Spinner
-          aria-hidden="true"
-          className="pointer-events-none absolute left-1/2 size-3 -translate-x-1/2 text-foreground"
-        />
+      {toggling && building && (
+        <span className="mr-2 text-xs text-muted-foreground">构建中…</span>
       )}
+      <span className="relative inline-flex items-center">
+        <Switch
+          aria-label={`启用${plugin.name}`}
+          checked={plugin.enabled}
+          disabled={
+            !!pending ||
+            !!taskLabel(task) ||
+            plugin.state === "incompatible" ||
+            (!plugin.enabled &&
+              (!plugin.installed || !configurationReadable(plugin)))
+          }
+          onCheckedChange={onToggle}
+        />
+        {toggling && (
+          <Spinner
+            aria-hidden="true"
+            className="pointer-events-none absolute left-1/2 size-3 -translate-x-1/2 text-foreground"
+          />
+        )}
+      </span>
     </span>
   )
 }

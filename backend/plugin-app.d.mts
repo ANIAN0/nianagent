@@ -34,7 +34,17 @@ export type SharedTool = {
     result?: SharedToolResult
   }): string
 }
+export type TaskActionMeta = {
+  title: string
+  major: number
+  effect: "read" | "launch" | "execute" | "write"
+  unattended: boolean
+  resource?: "browser" | "desktop" | "process" | "agent"
+  pinnedFile?: string
+}
 export type PluginOperation = {
+  action?: TaskActionMeta
+  actionOnly?: boolean
   input: Record<string, unknown>
   output: Record<string, unknown>
   scope?: "session" | "global"
@@ -326,6 +336,8 @@ export interface PluginHostContext<TConfig = Record<string, unknown>> {
   emit(event: string, payload: unknown): void
   scope: PluginScope
   tasks: PluginTasks
+  /** 独立后台上报当前活动任务数，空闲时上报 0。 */
+  reportActivity?(count: number): void
   keepAlive(): () => void
   processes?: PluginProcesses
   storage?: PluginStorage

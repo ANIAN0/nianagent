@@ -22,6 +22,11 @@ export const issueSchemas = {
         enum: ["retry", "reload", "check", "settings", "restart", "none"],
         description: "所属操作允许的恢复方向；具体按钮由该操作的调用方提供",
       },
+      outcome: {
+        type: "string",
+        enum: ["committed", "rejected", "unknown"],
+        description: "操作回执的终态；未提供时不推断是否已提交",
+      },
       severity: {
         type: "string",
         enum: ["error", "warning", "info"],

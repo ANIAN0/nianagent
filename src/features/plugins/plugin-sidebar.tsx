@@ -117,6 +117,7 @@ export function PluginSidebar({
 }) {
   const root = useRef<HTMLDivElement>(null)
   const pane = useRef<HTMLElement>(null)
+  const tabStrip = useRef<HTMLDivElement>(null)
   const returnFocus = useRef<HTMLElement | null>(null)
   const wasExpanded = useRef(false)
   const previousSelection = useRef(layout.selected)
@@ -154,6 +155,20 @@ export function PluginSidebar({
     observer.observe(root.current)
     return () => observer.disconnect()
   }, [])
+  useLayoutEffect(() => {
+    const strip = tabStrip.current
+    if (!expanded || !strip) return
+    const selected = strip.querySelector<HTMLElement>(
+      ".plugin-pane-tab:has([aria-selected=true])"
+    )
+    if (!selected) return
+    const observer = new ResizeObserver(() =>
+      selected.scrollIntoView({ block: "nearest", inline: "nearest" })
+    )
+    observer.observe(strip)
+    observer.observe(selected)
+    return () => observer.disconnect()
+  }, [expanded, layout.selected])
   useEffect(() => {
     if (
       expanded &&
@@ -313,7 +328,7 @@ export function PluginSidebar({
                 className="plugin-pane-tabs"
               >
                 <header className="plugin-pane-strip">
-                  <div className="plugin-pane-tab-scroll">
+                  <div ref={tabStrip} className="plugin-pane-tab-scroll">
                     <TabsList variant="line" aria-label="已打开的插件标签">
                       {layout.guide && (
                         <div className="plugin-pane-tab">
@@ -506,7 +521,6 @@ export function PluginSidebar({
                       value={key}
                       keepMounted
                       hidden={!visible}
-                      inert={!visible}
                       className="plugin-pane-body"
                     >
                       {entry.render(tab, visible)}

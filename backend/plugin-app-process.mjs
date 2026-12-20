@@ -99,6 +99,9 @@ export function createProcessApplication(build, runtime, options) {
     closed = false,
     paused = false,
     keepAlive = false
+  let policy = options.policy ?? "demand"
+  let taskLeases = 0
+  let activity = 0
   let status = "按需启动"
   const hostWork = new Set()
   const hostCalls = new Map()
@@ -128,6 +131,7 @@ export function createProcessApplication(build, runtime, options) {
 
   function releaseWorkerResources() {
     keepAlive = false
+    activity = 0
     taskSummary = []
     for (const controller of hostCalls.values()) controller.abort()
     for (const { child } of services.values()) void child.stop().catch(() => {})
@@ -141,18 +145,21 @@ export function createProcessApplication(build, runtime, options) {
     desktopSubscriptions.clear()
     if (!closed && !closing && typeof caps.overlayPanel === "function")
       void caps.overlayPanel("destroy").catch(() => {})
-    void releaseWorkbench().catch(() => {})
+    // The module registration belongs to the enabled plugin, not the worker.
   }
 
   function canRelease() {
     return (
       processHandle &&
-      !spec.workbenchModule &&
+      policy === "demand" &&
       !closing &&
       !paused &&
+      !booting &&
+      !taskLeases &&
       !keepAlive &&
+      !activity &&
       !hostWork.size &&
-      !services.size &&
+      ![...services.values()].some((service) => service.keep) &&
       !taskSummary.some((item) => !item.terminal) &&
       [...calls.values()].every(
         (call) => call.method === "execute" && call.signal?.aborted
@@ -234,7 +241,11 @@ export function createProcessApplication(build, runtime, options) {
       await child.stop()
       signal.throwIfAborted()
     }
-    services.set(child.id, { child, blocksUpdate: spec.onUpdate !== "stop" })
+    services.set(child.id, {
+      child,
+      blocksUpdate: spec.onUpdate !== "stop",
+      keep: spec.onQuiesce === "keep",
+    })
     const publicHandle = { id: child.id, pid: child.pid, state: child.state }
     const forward = (channel, chunk) => {
       try {
@@ -334,6 +345,13 @@ export function createProcessApplication(build, runtime, options) {
       } catch {
         // Progress callbacks do not own the request result.
       }
+    } else if (
+      packet.type === "activity" &&
+      Number.isSafeInteger(packet.value) &&
+      packet.value >= 0
+    ) {
+      activity = packet.value
+      scheduleIdle()
     } else if (packet.type === "keepAlive") {
       keepAlive = packet.value === true
       scheduleIdle()
@@ -439,7 +457,7 @@ export function createProcessApplication(build, runtime, options) {
           const receiver = packet.group === "host" ? caps : caps[packet.group]
           const invoke = async () => {
             if (packet.group === "workbench") {
-              if (packet.key === "close") return releaseWorkbench()
+              if (packet.key === "close") return
               const supervisor = getWorkbench()
               if (packet.key === "connection") {
                 const resolvedBaseUrl =
@@ -555,7 +573,7 @@ export function createProcessApplication(build, runtime, options) {
 
   async function start() {
     check(!closed && !paused, "插件执行进程已经暂停或停止。")
-    await closing
+    if (closing) await closing
     check(!closed && !paused, "插件执行进程已经暂停或停止。")
     if (processHandle) return processHandle
     if (booting) return booting
@@ -662,6 +680,9 @@ export function createProcessApplication(build, runtime, options) {
         // The process supervisor still owns forced cleanup.
       } finally {
         await instance.stop()
+        await Promise.all(
+          [...services.values()].map(({ child }) => child.stop())
+        )
       }
       status = "按需启动"
     })()
@@ -747,6 +768,47 @@ export function createProcessApplication(build, runtime, options) {
         return response?.value ?? null
       },
     }),
+    retainForTask() {
+      taskLeases++
+      clearTimeout(idle)
+      return () => {
+        taskLeases--
+        scheduleIdle()
+      }
+    },
+    workerSummary(pluginId) {
+      if (!processHandle || closing) return
+      const tasks =
+        activity + taskSummary.filter((item) => !item.terminal).length
+      return {
+        pluginId,
+        instance: processHandle.id,
+        policy,
+        tasks,
+        busy: Boolean(
+          paused ||
+          taskLeases ||
+          keepAlive ||
+          tasks ||
+          calls.size ||
+          hostWork.size ||
+          desktopSubscriptions.size ||
+          [...services.values()].some((service) => service.keep)
+        ),
+      }
+    },
+    async setPolicy(next) {
+      policy = next
+      if (policy === "startup") await start()
+      scheduleIdle()
+    },
+    stopWorker(instance) {
+      check(
+        !closed && !paused && !closing && processHandle?.id === instance,
+        "运行实例已变化，请刷新。"
+      )
+      return release()
+    },
     async warm() {
       await start()
       scheduleIdle()
@@ -754,8 +816,10 @@ export function createProcessApplication(build, runtime, options) {
     get blocksUpdate() {
       // 常驻监听在关闭旧进程时释放，更新仍需等正在处理的工作结束。
       return (
+        taskLeases > 0 ||
         calls.size > 0 ||
-        (keepAlive && spec.appStartup !== "eager") ||
+        activity > 0 ||
+        (keepAlive && policy !== "startup") ||
         hostWork.size > 0 ||
         [...services.values()].some((service) => service.blocksUpdate) ||
         taskSummary.some((item) => !item.terminal)
@@ -764,6 +828,7 @@ export function createProcessApplication(build, runtime, options) {
     async close() {
       closed = true
       await release()
+      await releaseWorkbench()
     },
     taskSummary: () => taskSummary,
     async quiesce() {

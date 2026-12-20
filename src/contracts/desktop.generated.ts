@@ -624,7 +624,7 @@ export const desktopCommandMetadata = {
     input: null,
     result: "PetOverlayPerfSnapshot",
     effect:
-      "仅桌面浮窗调用，只读返回当前 Moon 宿主及子进程的 CPU 与工作集内存。",
+      "主窗口运行管理与桌面浮窗调用，只读返回当前 Moon 宿主及子进程的 CPU 与工作集内存。",
     source: "src-tauri/src/pet_overlay.rs",
   },
   pet_overlay_action: {

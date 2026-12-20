@@ -295,6 +295,10 @@ async function activate(options) {
     scope: scope.scope,
     tasks: taskOwner.tasks,
     emit,
+    reportActivity(count) {
+      if (Number.isSafeInteger(count) && count >= 0)
+        send({ type: "activity", value: count })
+    },
     keepAlive() {
       let active = true
       if (++keepAlive === 1) send({ type: "keepAlive", value: true })

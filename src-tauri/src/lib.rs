@@ -157,7 +157,7 @@ pub fn run() -> Result<(), String> {
             );
             let bubble_command = matches!(name, "pet_bubble_state" | "pet_bubble_action");
             let allowed = (label == "main"
-                && (!overlay_command || name == "pet_clipboard_copy")
+                && (!overlay_command || matches!(name, "pet_clipboard_copy" | "pet_overlay_get_perf"))
                 && !bubble_command
                 && (backend_ready || boot_command))
                 || (label == pet_overlay::PANEL_LABEL && overlay_command && backend_ready)
