@@ -512,7 +512,7 @@ export function createProcessApplication(build, runtime, options) {
                       value,
                     })
                   } catch (error) {
-                    if (desktopEvents[packet.key] === "translationRequest") throw error
+                    if (["translationRequest", "screenPinHotkey"].includes(desktopEvents[packet.key])) throw error
                     // Worker exited.
                   }
                 })

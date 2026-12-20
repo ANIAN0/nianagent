@@ -259,11 +259,11 @@ for (const restore of [false, true]) {
           }
           entries.push(entry)
           if (restore && cap === "screenPin") {
-            const dir = join(host.dataDirectory(entry), "screen-pin")
+            const dir = host.dataDirectory(entry)
             await mkdir(dir, { recursive: true })
             await writeFile(
-              join(dir, "session.xml"),
-              "<PinSession><Hidden>false</Hidden><Pins><PinRecord><Closed>false</Closed></PinRecord></Pins></PinSession>"
+              join(dir, "desktop-restore.json"),
+              JSON.stringify({ schemaVersion: 1, hasVisiblePins: true })
             )
           }
           await host.start(entry)

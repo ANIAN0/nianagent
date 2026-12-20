@@ -510,6 +510,19 @@ impl ModelBackend {
                             );
                             continue;
                         }
+                        if value["operation"] == "$desktopPluginError" {
+                            if let Some(app) = host_app.as_ref() {
+                                use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                                let id = value["pluginId"].as_str().unwrap_or("Moon");
+                                let text = value["message"].as_str().unwrap_or("桌面操作失败。");
+                                app.dialog()
+                                    .message(text.to_owned())
+                                    .title(format!("Moon · {id}"))
+                                    .kind(MessageDialogKind::Error)
+                                    .show(|_| {});
+                            }
+                            continue;
+                        }
                         if value["operation"] == "$notify" {
                             // Forward plugin state and runtime events through one desktop channel.
                             if let Some(app) = host_app.as_ref() {

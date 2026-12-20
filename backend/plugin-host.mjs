@@ -15,7 +15,6 @@ import {
   setScreenPinHotkeysEnabled,
   onScreenPinHotkey,
   createScreenPinDelivery,
-  hasVisibleSavedPins,
 } from "./native-screen-pin.mjs"
 import { onOverlayAction, overlayPanel } from "./native-overlay.mjs"
 import { loadPiSdk } from "./pi-sdk.mjs"
@@ -2436,6 +2435,19 @@ export class PluginHost {
                 this.frozen
               )
                 return
+              if (
+                event === "desktop.error" &&
+                hostDesktop &&
+                typeof payload === "string" &&
+                entry.runtime?.scope.phase === "active"
+              ) {
+                this.ports.notify?.({
+                  operation: "$desktopPluginError",
+                  pluginId: entry.id,
+                  message: payload.slice(0, 500),
+                })
+                return
+              }
               this.ports.notify?.({
                 operation: "$notify",
                 event: {
@@ -2603,16 +2615,33 @@ export class PluginHost {
                   scope.phase === "active" &&
                   !this.closed &&
                   !this.frozen
-                const deliver = (action) =>
-                  delivery.deliver(action, () => application.warm(), available)
+                let pending = Promise.resolve()
+                let deliveryError
+                const deliver = (action) => {
+                  pending = pending.then(async () => {
+                    try {
+                      await delivery.deliver(action, () => application.warm(), available)
+                      if (deliveryError && entry.error === deliveryError) entry.error = ""
+                      deliveryError = undefined
+                    } catch (error) {
+                      if (!available()) return
+                      deliveryError = safeError(error)
+                      entry.error = deliveryError
+                      this.ports.notify?.({
+                        operation: "$desktopPluginError",
+                        pluginId: entry.id,
+                        message: deliveryError,
+                      })
+                    }
+                  })
+                  return pending
+                }
                 const configure = (enabled) => {
                   if (enabled) {
                     // Subscribe after acquiring the switch and before Rust registers the keys.
                     scope.onDispose(
                       onScreenPinHotkey((action) => {
-                        void deliver(action).catch((error) => {
-                          if (available()) entry.error = safeError(error)
-                        })
+                        void deliver(action)
                       })
                     )
                   }
@@ -2624,8 +2653,12 @@ export class PluginHost {
                   configure,
                   scope
                 )
-                if (await hasVisibleSavedPins(directory))
-                  await deliver("restore")
+                const marker = join(directory, "desktop-restore.json")
+                const restore = await stat(marker).then(
+                  (file) => file.isFile(),
+                  (error) => error.code !== "ENOENT"
+                )
+                if (restore) await deliver("restore")
               }
             }
             if (entry.warmBuild || this.runPolicy(entry) === "startup")

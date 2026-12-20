@@ -52,7 +52,7 @@ const SPECS: [Spec; 9] = [
     },
     Spec {
         id: "capture.paste",
-        label: "从剪贴板创建贴图",
+        label: "剪贴板贴图，无图片时恢复最近关闭的贴图",
         group: Group::Capture,
         default: Some("F3"),
     },
@@ -194,6 +194,7 @@ struct Registry {
     problems: BTreeMap<usize, String>,
     recording: Option<usize>,
     translation: crate::selection_translate::Listener,
+    capture_delivery: Option<tauri::async_runtime::JoinHandle<()>>,
     app: AppHandle,
 }
 
@@ -225,6 +226,7 @@ impl Registry {
             problems: BTreeMap::new(),
             recording: None,
             translation: crate::selection_translate::Listener::default(),
+            capture_delivery: None,
         };
         registry.reconcile();
         registry
@@ -401,7 +403,7 @@ impl Registry {
             .collect()
     }
 
-    fn trigger(&self, i: usize, chord: Chord) {
+    fn trigger(&mut self, i: usize, chord: Chord) {
         if self.registered.get(&i) != Some(&chord) {
             return;
         }
@@ -437,34 +439,39 @@ impl Registry {
                     _ => None,
                 };
                 let app = self.app.clone();
-                tauri::async_runtime::spawn_blocking(move || {
-                    let payload = if let Some(action) = action {
-                        if send_screen_pin_action(action) {
-                            return;
+                if let Some(action) = action {
+                    // Preserve key order without blocking the native message loop.
+                    let previous = self.capture_delivery.take();
+                    self.capture_delivery = Some(tauri::async_runtime::spawn(async move {
+                        if let Some(task) = previous {
+                            let _ = task.await;
                         }
-                        serde_json::json!({"operation":"$screenPinHotkey","action":action})
-                    } else {
-                        serde_json::json!({"operation":"$petOverlayAction","action":SPECS[i].id})
-                    };
-                    let _ = app
-                        .state::<crate::models::ModelBackend>()
-                        .send_host_notification(&payload);
-                });
+                        let _ = tauri::async_runtime::spawn_blocking(move || {
+                            let payload = serde_json::json!({"operation":"$screenPinHotkey","action":action});
+                            if let Err(error) = app
+                                .state::<crate::models::ModelBackend>()
+                                .send_host_notification(&payload)
+                            {
+                                use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                                app.dialog()
+                                    .message(error)
+                                    .title("Moon · 快捷键投递失败")
+                                    .kind(MessageDialogKind::Error)
+                                    .show(|_| {});
+                            }
+                        }).await;
+                    }));
+                } else {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let payload = serde_json::json!({"operation":"$petOverlayAction","action":SPECS[i].id});
+                        let _ = app
+                            .state::<crate::models::ModelBackend>()
+                            .send_host_notification(&payload);
+                    });
+                }
             }
         }
     }
-}
-
-// The prewarmed editor belongs to this desktop process. A missing or busy pipe
-// falls back to the existing host path, which can start the editor on demand.
-fn send_screen_pin_action(action: u8) -> bool {
-    use std::io::Write;
-    let path = format!(r"\\.\pipe\moon-screen-pin-{}", std::process::id());
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open(path)
-        .and_then(|mut pipe| pipe.write_all(&[action]))
-        .is_ok()
 }
 
 impl Drop for Registry {

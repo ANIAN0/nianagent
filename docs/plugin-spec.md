@@ -351,7 +351,8 @@ MCP 服务、远程访问及日志页面属于核心设置，在应用设置中�
 
 - 按需进程可以在 `moon` 中设置 `desktopActivation: "host"`，同时在 `moon.capabilities.backend` 声明 `desktop.translation` 或 `desktop.screenPin`。宿主在插件启停时管理对应 Rust 开关和代次。该模式与 `appPolicy` 互斥。省略该字段的制品沿用原有 worker 开关接口。
 - 划词扩展使用 `onTranslationRequest(handler, { capturePlan: true })` 时，用户选区完成后先收到不含截图的 `sourceKind: "capturePlan"`。返回 `{captureMode, revision}`，分别用 `text`、`image`、`both` 声明需要本机 OCR 文本、PNG 或两者。宿主按同一请求 ID 回送 `screenshot` 及配置版本，版本已变化时插件应拒绝发送内容。双输入模式下本机 OCR 失败仍提供图片。未声明时宿主提供双输入。显式取消发送同一 ID 的 `cancel`，新请求替换未完成请求，处理器应取消相关网络和进程操作。取消选区不替换之前的请求。
-- `screenPin` 执行器在激活时通过 `host.onScreenPinHotkey` 订阅动作。宿主在首次按键时唤醒执行器并投递原始动作（1–4），冷启动有可见贴图时投递 `"restore"`。执行器在界面启动及窗口存活期间持有保活句柄，最后一个窗口所属进程退出时释放。
+- `screenPin` 执行器在激活时通过 `host.onScreenPinHotkey` 订阅动作。Rust 只通过宿主转发热键，宿主按顺序唤醒执行器并投递原始动作（1–4）。执行器在启动、投递及等待受理期间保活，窗口进程通过 `host.processes.supervise` 托管。无可见窗口、编辑或待完成任务时保存状态并释放进程。结果不明的动作禁止自动重放。
+- 桌面恢复由插件维护。启用截图贴图能力时，宿主仅检查插件数据目录下的 `desktop-restore.json` 是否存在，存在则投递 `"restore"`。插件自行校验标记并决定是否启动界面，应用负责原子更新标记，无需恢复时删除。宿主不读取业务会话。使用 `desktopActivation: "host"` 的插件可通过 `host.emit("desktop.error", message)` 报告用户需要处理的桌面操作错误，消息为不含凭据的文本，最多显示 500 个字符。
 
 - 按需后台在 `moon.operations` 声明操作的严格输入和输出 schema。在 `activate(host)` 返回的 `operations` 中实现相应 `execute(input, context, signal)`，并提供 `close()`。`host.keepAlive()` 返回释放函数。宿主可跨边界代理 JSON 存储、凭据组、短时进程，以及明确授权的工作区、项目和材料方法。`moon.piTools` 可把操作映射到稳定工具名，工具可以通过 `context.onUpdate()` 报告进度。`shareable: true` 允许该工具进入现有 MCP 授权目录。
 - `moon.cli` 是具名命令表。命令声明 `entry` 与 `runtime`，运行方式支持 `node` 或本机可执行文件 `native`。可设置固定 `args`、`timeoutMs` 和 `forwardArgs`。每次调用携带 `callId`，执行受理后固定构建。通过 `pluginCliStatus` 核对原始回执，丢失进程结果时返回 `unknown`。
