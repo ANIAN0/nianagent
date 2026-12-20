@@ -360,6 +360,35 @@ async function packageMetadata(directory, allowIncompatible = false) {
               !sharedTools.has(name),
             "共享工具须声明唯一的工具名称。"
           )
+          check(
+            tool.disabledWhenReadOnly === undefined ||
+              (tool.disabledWhenReadOnly === true && tool.effect === "write"),
+            "只读模式限制仅适用于写工具。"
+          )
+          if (tool.commands !== undefined) {
+            check(
+              Array.isArray(tool.commands) &&
+                tool.commands.length > 0 &&
+                tool.commands.length <= 128,
+              "共享工具操作目录无效。"
+            )
+            const names = new Set()
+            for (const command of tool.commands) {
+              check(
+                typeof command?.name === "string" &&
+                  /^[a-z][a-z0-9_-]{0,127}$/.test(command.name) &&
+                  !names.has(command.name) &&
+                  typeof command.description === "string" &&
+                  command.description.length <= 8000 &&
+                  (command.effect === "read" ||
+                    (command.effect === "write" && tool.effect === "write")) &&
+                  command.inputSchema?.type === "object" &&
+                  command.inputSchema.additionalProperties === false,
+                "共享工具子操作声明无效。"
+              )
+              names.add(command.name)
+            }
+          }
           sharedTools.add(name)
         }
       }

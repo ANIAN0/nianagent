@@ -4,7 +4,6 @@ import test from "node:test"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { activate } from "./mcp-gateway.mjs"
-import { LEGACY_ACTOR_ID } from "./mcp-gateway-identity.mjs"
 import http from "node:http"
 import { randomBytes } from "node:crypto"
 test("MCP 身份传输：会话隔离、并发配额、轮换撤销与现代协议", async (t) => {
@@ -111,27 +110,14 @@ test("MCP 身份传输：会话隔离、并发配额、轮换撤销与现代协�
     })
   }
   try {
+    const keyA = { actorId: A.actorId, credentialId: A.credentialId }
+    assert.equal((await op("reveal", keyA)).token, A.token)
+    assert.ok(
+      (await op("credentials")).credentials.every((item) => !("token" in item))
+    )
+    await assert.rejects(op("reveal", { ...keyA, actorId: B.actorId }))
     assert.equal((await req({ token: "invalid" }, "tools/list")).status, 401)
-    const legacySession = await init(legacy)
-    const denied = await req(
-      legacy,
-      "tools/call",
-      {
-        name: "identity_probe",
-        arguments: {},
-      },
-      legacySession.sid
-    )
-    assert.equal(denied.data.result.isError, true)
-    assert.match(denied.data.result.content[0].text, /identity_denied/)
-    assert.equal(calls.length, 0)
-    const saved = JSON.parse(
-      await readFile(join(directory, "credentials.json"), "utf8")
-    )
-    await op("revoke", {
-      credentialId: saved.credentials.find((c) => c.actorId === LEGACY_ACTOR_ID)
-        .credentialId,
-    })
+    assert.equal((await init(legacy)).status, 401)
     const a = await init(A),
       b = await init(B)
     assert.equal(a.status, 200)
@@ -159,7 +145,11 @@ test("MCP 身份传输：会话隔离、并发配额、轮换撤销与现代协�
     for (let i = 1; i < 8; i++) assert.equal((await init(A)).status, 200)
     assert.equal((await init(A)).status, 503)
     t.diagnostic("PASS same credential 8 sessions; ninth denied")
-    const rotated = await op("rotate", { actorId: A.actorId })
+    const rotated = await op("rotate", {
+      actorId: A.actorId,
+      credentialId: A.credentialId,
+    })
+    await assert.rejects(op("reveal", keyA))
     assert.equal(rotated.actorId, A.actorId)
     assert.notEqual(rotated.credentialId, A.credentialId)
     assert.equal((await req(A, "tools/list", {}, a.sid)).status, 401)
@@ -182,6 +172,9 @@ test("MCP 身份传输：会话隔离、并发配额、轮换撤销与现代协�
     ).catch((e) => ({ network: e.name }))
     await waiting
     await op("revoke", { credentialId: B.credentialId })
+    await assert.rejects(
+      op("reveal", { actorId: B.actorId, credentialId: B.credentialId })
+    )
     const count = calls.length
     assert.equal(
       (

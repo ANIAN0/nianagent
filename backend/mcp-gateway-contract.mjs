@@ -23,6 +23,20 @@ export const mcpGatewaySchemas = {
     plugin: str("所属插件"),
     generation: int("当前应用代次", 0),
     description: str("工具说明及外部影响"),
+    available: { type: "boolean" },
+    commands: {
+      type: "array",
+      items: object({
+        name: str("操作名"),
+        description: str("操作说明"),
+        effect: str("读写范围"),
+        inputSchema: {
+          type: "object",
+          properties: {},
+          additionalProperties: true,
+        },
+      }),
+    },
     inputSchema: { type: "object", properties: {}, additionalProperties: true },
     annotations: {
       type: "object",
@@ -50,7 +64,7 @@ export const mcpGatewaySchemas = {
   RegisteredCredential: object({
     actorId: str("作者身份标识；轮换保持不变"),
     displayName: str("登记时显示名"),
-    kind: str("agent 为专属 Agent 凭据，legacy 为旧共享凭据"),
+    kind: str("agent 为专属 Agent 凭据"),
     credentialId: str("本次接入凭据标识；轮换后变化"),
     createdAt: str("登记时间"),
     revokedAt: str("撤销时间；空字符串未撤销"),
@@ -60,7 +74,7 @@ export const mcpGatewaySchemas = {
     actorId: str("作者身份标识"),
     displayName: str("登记显示名"),
     credentialId: str("凭据标识"),
-    token: str("仅本次响应显示的接入 token"),
+    token: str("当前有效的 Agent 接入 Token"),
     revision: int("登记表版本", 0),
   }),
   McpGatewayCredentialsResult: object({
@@ -69,11 +83,6 @@ export const mcpGatewaySchemas = {
       items: ref("RegisteredCredential"),
       maxItems: 256,
     },
-  }),
-  McpGatewayRevealResult: object({
-    token: str(
-      "仅本机显式读取的私密 token；专有 Agent 凭据只在登记/轮换响应显示一次"
-    ),
   }),
 }
 
@@ -86,7 +95,7 @@ const op = (title, method, args, request, response, effect, example = {}) => ({
   title,
   input: Object.keys(request.properties || {}),
   result: response.$ref || "object",
-  condition: "仅本机设置页可管理；token 与普通配置分开保存。",
+  condition: "仅本机设置页可管理；有效 Token 明文保存在独立的凭据登记表中。",
   errors: "端口占用、配置版本冲突、存储故障或已停止；不会静默改用随机端口。",
   effect,
   example,
@@ -128,16 +137,19 @@ export const mcpGatewayOperations = {
       },
     }),
     ref("McpGatewayStatus"),
-    "保存授权；移除立即拒绝缓存调用并取消在途执行。端口变更先确认新监听可用。",
+    "保存授权；移除立即拒绝缓存调用并仅取消对应工具的在途执行，已执行的写入不会回滚。端口变更先确认新监听可用。",
     { revision: 0, port: 19826, selected: [] }
   ),
   mcpGatewayReveal: op(
-    "显示旧共享凭据 token",
+    "查看指定 Agent 的有效凭据",
     "mcpGateway.reveal",
-    ["$signal"],
-    object(),
-    ref("McpGatewayRevealResult"),
-    "读取旧共享凭据 token，页面按用户操作显示或复制，不写入普通配置和日志。"
+    ["$input", "$signal"],
+    object({
+      actorId: str("作者身份标识", { minLength: 1 }),
+      credentialId: str("当前凭据标识", { minLength: 1 }),
+    }),
+    ref("McpGatewayRegistrationResult"),
+    "仅本机显式读取匹配的有效 Token，不改变凭据。已轮换或已撤销时拒绝读取。"
   ),
   mcpGatewayRegister: op(
     "登记 Agent 专属凭据",
@@ -145,16 +157,19 @@ export const mcpGatewayOperations = {
     ["$input", "$signal"],
     object({ displayName: str("Agent 显示名", { maxLength: 64 }) }),
     ref("McpGatewayRegistrationResult"),
-    "新建稳定 actor 与初始凭据；token 仅本次响应可见。有效凭据达上限时明确拒绝。",
+    "新建稳定 actor 与初始凭据；本机可按凭据标识再次查看 Token。有效凭据达上限时明确拒绝。",
     { displayName: "审阅 Agent A" }
   ),
   mcpGatewayRotate: op(
     "轮换 Agent 凭据",
     "mcpGateway.rotate",
     ["$input", "$signal"],
-    object({ actorId: str("作者身份标识", { minLength: 1 }) }),
+    object({
+      actorId: str("作者身份标识", { minLength: 1 }),
+      credentialId: str("待轮换的有效凭据标识", { minLength: 1 }),
+    }),
     ref("McpGatewayRegistrationResult"),
-    "撤销该 actor 当前有效凭据并签发新凭据；actorId 不变，历史归属不改写，不迁移既有 session。"
+    "仅当该凭据仍属于该 actor 且有效时撤销并签发新凭据；actorId 不变，历史归属不改写，不迁移既有 session。"
   ),
   mcpGatewayRevoke: op(
     "撤销凭据",
@@ -171,14 +186,5 @@ export const mcpGatewayOperations = {
     object(),
     ref("McpGatewayCredentialsResult"),
     "列出 actor 与凭据（含已撤销），不返回 token。"
-  ),
-  mcpGatewayReset: op(
-    "轮换旧共享凭据",
-    "mcpGateway.reset",
-    ["$input", "$signal"],
-    object({ revision: int("读取时配置版本", 0) }),
-    ref("McpGatewayStatus"),
-    "使旧共享凭据 token 失效并签发新 token，关闭其协议连接与在途调用；不迁移既有 session。",
-    { revision: 0 }
   ),
 }

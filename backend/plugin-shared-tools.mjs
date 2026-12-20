@@ -66,6 +66,10 @@ export function createSharedToolGateway({ entries, logs, lease }) {
             plugin: entry.id,
             generation: entry.generation,
             description: tool.description,
+            commands: tool.commands ?? [],
+            available:
+              !tool.disabledWhenReadOnly ||
+              !JSON.parse(entry.configuration)?.readOnly,
             inputSchema: tool.inputSchema,
             annotations: tool.annotations || {},
           }))
@@ -91,6 +95,7 @@ export function createSharedToolGateway({ entries, logs, lease }) {
     input,
     {
       allowed,
+      credentialValid,
       generation,
       client = "未提供",
       actorId = "",
@@ -132,7 +137,7 @@ export function createSharedToolGateway({ entries, logs, lease }) {
     let inputSummary = ""
     try {
       check(
-        descriptor && definition?.shareable === true,
+        descriptor?.available && definition?.shareable === true,
         "共享工具已停用或未声明。"
       )
       check(allowed?.(name) === true, "共享工具未获用户授权。")
@@ -145,18 +150,29 @@ export function createSharedToolGateway({ entries, logs, lease }) {
       controller.signal.throwIfAborted()
       validatePluginValue(definition.inputSchema, input)
       inputSummary = safeSummary(definition, { phase: "input", input }, input)
+      const command = descriptor.commands.find(
+        (item) => item.name === input.operation
+      )
+      if (command)
+        inputSummary = ("operation=" + command.name + " " + inputSummary).slice(
+          0,
+          2048
+        )
       await logs.append({
         ...metadata,
         status: "started",
         input: inputSummary,
       })
-      admitted = true
       const result = await lease(entry, async () => {
         check(
-          entry.generation === descriptor.generation && allowed(name),
+          entry.generation === descriptor.generation &&
+            allowed(name) &&
+            credentialValid?.() === true &&
+            catalog().some((tool) => tool.name === name && tool.available),
           "共享工具授权或代次已变化。"
         )
         controller.signal.throwIfAborted()
+        admitted = true
         return definition.execute(
           input,
           {
@@ -235,7 +251,9 @@ export function createSharedToolGateway({ entries, logs, lease }) {
       // carry absolute paths; the separate persisted log keeps the category only.
       throw new Error(
         controller.signal.aborted
-          ? "共享工具调用已取消。"
+          ? admitted
+            ? "调用已中断，已执行的写入可能生效，请先核对实际结果。"
+            : "共享工具调用已取消。"
           : admitted
             ? String(
                 publicFailure(error).error ||

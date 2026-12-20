@@ -81,7 +81,7 @@ export const serviceRegistry = {
     ready: [],
     source: "backend/mcp-gateway.mjs",
     storage:
-      "plugins/mcp-service/settings.json 与 credentials.json（actor/凭据登记表，撤销记录归档 credentials-archive.json）",
+      "plugins/mcp-service/settings.json 与 credentials.json（身份及有效 Token 明文，撤销记录归档 credentials-archive.json）",
   },
   remoteAccess: {
     ready: [],

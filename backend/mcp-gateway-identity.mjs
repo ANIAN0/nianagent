@@ -8,8 +8,6 @@ import { replaceJson } from "./atomic-file.mjs"
 
 const REGISTRY_FILE = "credentials.json"
 const ARCHIVE_FILE = "credentials-archive.json"
-const legacyActorKind = "legacy"
-export const LEGACY_ACTOR_ID = legacyActorKind + "-shared"
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 export const MAX_VALID_CREDENTIALS = 32
@@ -38,7 +36,7 @@ const assertRegistry = (value) => {
       !ID_PATTERN.test(actor.actorId) ||
       typeof actor.displayName !== "string" ||
       !NAME_PATTERN.test(actor.displayName) ||
-      !["agent", legacyActorKind].includes(actor.kind) ||
+      actor.kind !== "agent" ||
       typeof actor.createdAt !== "string"
     )
       throw new Error("MCP 凭据登记表 actor 字段无效，原文件已保留。")
@@ -50,15 +48,29 @@ const assertRegistry = (value) => {
       !ID_PATTERN.test(credential.credentialId) ||
       typeof credential.actorId !== "string" ||
       !ID_PATTERN.test(credential.actorId) ||
-      typeof credential.token !== "string" ||
-      !TOKEN_PATTERN.test(credential.token) ||
+      (credential.revokedAt === null &&
+        (typeof credential.token !== "string" ||
+          !TOKEN_PATTERN.test(credential.token))) ||
       typeof credential.createdAt !== "string" ||
       (credential.revokedAt !== null &&
-        typeof credential.revokedAt !== "string")
+        (typeof credential.revokedAt !== "string" || !credential.revokedAt))
     )
       throw new Error("MCP 凭据登记表 credential 字段无效，原文件已保留。")
   }
   const actorIds = new Set(value.actors.map((actor) => actor.actorId))
+  const credentialIds = new Set(
+    value.credentials.map((item) => item.credentialId)
+  )
+  const active = value.credentials.filter((item) => !item.revokedAt)
+  if (
+    actorIds.size !== value.actors.length ||
+    credentialIds.size !== value.credentials.length ||
+    active.length !== new Set(active.map((item) => item.actorId)).size ||
+    active.length > MAX_VALID_CREDENTIALS
+  )
+    throw new Error(
+      "MCP 凭据登记表存在重复身份、重复凭据或数量超限，原文件已保留。"
+    )
   if (value.credentials.some((credential) => !actorIds.has(credential.actorId)))
     throw new Error("MCP 凭据登记表存在无归属凭据，原文件已保留。")
 }
@@ -84,35 +96,24 @@ export async function loadRegistry(directory) {
         cause: error,
       })
     }
+    // 原登记表可能同时包含专属 Agent 和已废弃的共享身份，后者一律不参与认证。
+    if (Array.isArray(parsed?.actors) && Array.isArray(parsed?.credentials)) {
+      const removed = new Set(
+        parsed.actors
+          .filter((actor) => actor?.kind === "legacy")
+          .map((actor) => actor.actorId)
+      )
+      parsed.actors = parsed.actors.filter((actor) => actor?.kind !== "legacy")
+      parsed.credentials = parsed.credentials.filter(
+        (item) => !removed.has(item?.actorId)
+      )
+    }
     assertRegistry(parsed)
+    for (const item of parsed.credentials) if (item.revokedAt) delete item.token
     await assertArchiveFile(directory)
     return parsed
   }
   const registry = { revision: 0, actors: [], credentials: [] }
-  try {
-    const legacy = JSON.parse(
-      await readFile(join(directory, "token.json"), "utf8")
-    )
-    if (isRecord(legacy) && typeof legacy.token === "string") {
-      if (!TOKEN_PATTERN.test(legacy.token))
-        throw new Error("旧 MCP token 文件无效，请保留原文件并修复。")
-      registry.actors.push({
-        actorId: LEGACY_ACTOR_ID,
-        displayName: "旧共享凭据",
-        kind: legacyActorKind,
-        createdAt: now(),
-      })
-      registry.credentials.push({
-        credentialId: randomUUID(),
-        actorId: LEGACY_ACTOR_ID,
-        token: legacy.token,
-        createdAt: now(),
-        revokedAt: null,
-      })
-    }
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error
-  }
   await replaceJson(file, registry)
   return registry
 }
@@ -210,11 +211,11 @@ const assertCanRegister = (registry) => {
   )
   if (valid.length >= MAX_VALID_CREDENTIALS)
     throw new Error(
-      `有效凭据已达 ${MAX_VALID_CREDENTIALS} 条上限，请先撤销或轮换后再登记。`
+      `有效凭据已达 ${MAX_VALID_CREDENTIALS} 条上限，请先撤销不再使用的凭据后再登记。`
     )
 }
 
-/** 登记新 Agent：生成稳定 actor 与初始凭据；token 只在本次响应返回。 */
+/** 登记新 Agent：生成稳定 actor 与初始凭据；有效 Token 可在本机再次读取。 */
 export async function registerAgent(directory, registry, displayName) {
   if (typeof displayName !== "string" || !NAME_PATTERN.test(displayName))
     throw new Error("显示名需为 1–64 位可见字符。")
@@ -225,10 +226,11 @@ export async function registerAgent(directory, registry, displayName) {
     kind: "agent",
     createdAt: now(),
   }
+  const token = newToken()
   const credential = {
     credentialId: randomUUID(),
     actorId: actor.actorId,
-    token: newToken(),
+    token,
     createdAt: now(),
     revokedAt: null,
   }
@@ -237,34 +239,45 @@ export async function registerAgent(directory, registry, displayName) {
     next.actors.push(actor)
     next.credentials.push(credential)
     next.revision += 1
-    issued = { actor, credential, token: credential.token }
+    issued = { actor, credential, token }
   })
   return issued
 }
 
-/**
- * 轮换：撤销指定 actor 的当前有效凭据并签发新凭据；actorId 不变，不迁移 session。
- * 替换有效凭据不增加净数量；已撤销 actor 重新签发则必须占用可用配额。
- */
-export async function rotateActor(directory, registry, actorId) {
+export function activeCredential(registry, actorId, credentialId) {
   const actor = registry.actors.find((item) => item.actorId === actorId)
-  if (!actor) throw new Error("actor 不存在。")
+  const credential = registry.credentials.find(
+    (item) =>
+      item.actorId === actorId &&
+      item.credentialId === credentialId &&
+      !item.revokedAt
+  )
+  if (!actor || !credential)
+    throw new Error("凭据已变化或已撤销，请刷新后重试。")
+  return { actor, credential, token: credential.token }
+}
+
+/** 只允许替换仍有效的原凭据，过期窗口不能恢复已撤销身份。 */
+export async function rotateActor(directory, registry, actorId, credentialId) {
+  const { actor } = activeCredential(registry, actorId, credentialId)
+  const token = newToken()
   const credential = {
     credentialId: randomUUID(),
     actorId,
-    token: newToken(),
+    token,
     createdAt: now(),
     revokedAt: null,
   }
   let issued
   await commitRegistry(directory, registry, (next) => {
-    for (const item of next.credentials) {
-      if (item.actorId === actorId && !item.revokedAt) item.revokedAt = now()
-    }
-    assertCanRegister(next)
+    const previous = next.credentials.find(
+      (item) => item.credentialId === credentialId
+    )
+    previous.revokedAt = now()
+    delete previous.token
     next.credentials.push(credential)
     next.revision += 1
-    issued = { actor, credential, token: credential.token }
+    issued = { actor, credential, token }
   })
   return issued
 }
@@ -283,6 +296,7 @@ export async function revokeCredential(directory, registry, credentialId) {
     )
     if (target && !target.revokedAt) {
       target.revokedAt = now()
+      delete target.token
       next.revision += 1
     }
   })
@@ -302,7 +316,10 @@ const sameToken = (supplied, expected) => {
 /** 恒时校验并解析身份；未命中返回 null。仅匹配未撤销凭据。 */
 export const authenticate = (registry, header) => {
   const token =
-    typeof header === "string" ? header.replace(/^Bearer\s+/i, "") : ""
+    typeof header === "string" && /^Bearer\s+/i.test(header)
+      ? header.replace(/^Bearer\s+/i, "")
+      : ""
+  if (!TOKEN_PATTERN.test(token)) return null
   let hit = null
   for (const credential of registry.credentials) {
     if (credential.revokedAt) continue

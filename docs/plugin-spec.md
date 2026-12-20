@@ -285,6 +285,7 @@ export const agentTools = createCommandTools(toolContract, {
 ```
 
 - 在 `build-app.mjs` 合并 `agentTools.operations`，导出 `agentTools.piTools`，同步清单的 `operations`、`piTools` 和 `contributions.piTools`。在 `app-entry.mjs` 对已通过 `exposeApplicationTools` 绑定执行函数的应用调用 `agentTools.bind(application)`。交付卡片等单操作包装在绑定前完成。
+- 聚合入口的 commands 由命令路由生成，含名称、描述、读写影响及输入 Schema，供本机设置页检索和展示。它不进入 MCP 工具列表，也不增加授权层级。使用 readOnly 配置的插件可声明 respectReadOnly，生成的写工具带 disabledWhenReadOnly 标记。只读期间暂停共享并保留选择，插件仍须在执行时拒绝写入。
 - 默认生成 `help` 与 `run`。`splitRead` 把只读操作拆到 `read`。`standalone` 中的工具独立保留原生 Schema 和权限，不再由聚合入口分发。同插件多组工具可使用不同的 `prefix`。内部专用组不得混入共享组。
 - `help({})` 返回工作流、入口、操作名与必填字段。`help({ operation })` 返回指定操作的描述、原始输入 Schema、效果和入口。帮助描述能力，不授予权限。调用方应以实际可用工具为准。熟悉操作时直接调用，无须先查帮助。
 - `read({ operation, args })` 或 `run({ operation, args })` 只接受本组操作，省略 `args` 等价于空对象。插件在分发前按原 Schema 校验，不做类型转换。错误入口、未知操作和参数不符返回 `isError: true` 及修正提示，不执行操作。业务结果、调用上下文、取消信号和交付信息沿用原实现。
@@ -300,7 +301,9 @@ MCP 服务是核心内置功能（在设置中的“对外 MCP 共享”启用�
 
 `OpenCLI` 通过 `opencli__help` 提供指南及固定的 list、browser、cli 查询，通过 `opencli__run` 执行命令，参数为 `arguments` 原生 argv 数组，按 OpenCLI 2.0 接口执行。外部浏览器调用使用 `browser <command> --session <name>` 和原生 `--tab`；Moon 要求已安装程序提供 `--session` 和 `--profile`，不提供旧版位置参数兼容。Moon 不注入或覆盖外部 session，不增加 context_id 或任务会话 API，不因 MCP 断连或插件停用关闭外部已有页面。Moon 内部 Pi 工具继续自动注入其原生 `--session`；只有这些 Moon 创建的 session 进入自身清理清单。两条入口共用执行与截图转换，仅从 `{ ok: true, data: "…" }` 读取截图 base64，保存路径回执仍作为文本返回，图片保留原有大小上限。profile 遵从插件配置，全局管理仍在详情。
 
-日志写入属于宿主共享调用和 MCP 接入边界，设置中的“日志”页提供诊断与工具活动查询。记录开始、成功、失败、拒绝、取消、耗时及服务事件；默认只记录字段名/类型/长度，插件可提供明确安全的有界摘要。截断不是通用脱敏保证；不得记录 token、密码、图片 base64、type 文本、eval 脚本、完整 URL、页面正文或原始 stderr。原始业务错误可返回授权调用者，但日志只保存安全类别说明。客户端名为自报、不是认证身份；缺少或格式不允许时显示“未提供”。日志在应用数据 `logs/` 保留14天，最多10000条和8MiB先到为准；落盘故障在服务及日志页明确显示，退出等待必要写入，不覆盖原工具错误。
+每个 Agent 使用独立凭据，共用全局工具授权。有效 Token 明文保存在独立的凭据登记表。列表不返回 Token，本机设置页可按身份及凭据标识查看、复制和生成客户端配置。轮换或撤销时移除失效 Token。轮换必须同时匹配当前有效的 actorId 和 credentialId。撤销后不接受新调用，已接受的操作不保证回滚。
+
+日志写入属于宿主共享调用和 MCP 接入边界，设置中的“日志”页提供诊断与工具活动查询。记录开始、成功、失败、拒绝、取消、耗时及服务事件；聚合入口可记录匹配声明的子操作名，其余参数默认只记录字段名/类型/长度，插件可提供明确安全的有界摘要。截断不是通用脱敏保证；不得记录 token、密码、图片 base64、type 文本、eval 脚本、完整 URL、页面正文或原始 stderr。原始业务错误可返回授权调用者，但日志只保存安全类别说明。客户端名为自报、不是认证身份；缺少或格式不允许时显示“未提供”。日志在应用数据 `logs/` 保留14天，最多10000条和8MiB先到为准；落盘故障在服务及日志页明确显示，退出等待必要写入，不覆盖原工具错误。
 
 MCP 服务、远程访问及日志页面属于核心设置，在应用设置中打开。
 

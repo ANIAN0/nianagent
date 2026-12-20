@@ -502,7 +502,6 @@ export const transportRecoveryByOperation = {
   mcpGatewayRotate: "check",
   mcpGatewayRevoke: "check",
   mcpGatewayCredentials: "reload",
-  mcpGatewayReset: "check",
   remoteAccessStatus: "reload",
   remoteAccessConfigure: "check",
   remoteAccessConnection: "reload",

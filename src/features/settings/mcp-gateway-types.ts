@@ -3,6 +3,13 @@ export type SharedToolDescriptor = {
   plugin: string
   generation: number
   description: string
+  available: boolean
+  commands: {
+    name: string
+    description: string
+    effect: string
+    inputSchema: Record<string, unknown>
+  }[]
   inputSchema: Record<string, unknown>
   annotations: Record<string, boolean>
 }
@@ -50,14 +57,16 @@ export type McpServiceClient = {
     input: { revision: number; port: number; selected: string[] },
     signal?: AbortSignal
   ): Promise<McpServiceStatus>
-  reveal(signal?: AbortSignal): Promise<{ token: string }>
-  reset(revision: number, signal?: AbortSignal): Promise<McpServiceStatus>
   register(
     input: { displayName: string },
     signal?: AbortSignal
   ): Promise<RegistrationResult>
+  reveal(
+    input: { actorId: string; credentialId: string },
+    signal?: AbortSignal
+  ): Promise<RegistrationResult>
   rotate(
-    input: { actorId: string },
+    input: { actorId: string; credentialId: string },
     signal?: AbortSignal
   ): Promise<RegistrationResult>
   revoke(

@@ -79,7 +79,12 @@ test("Q09 轮换持久化失败：旧凭据保持有效、新凭据不进入内�
   const { directory, registry, credential, token } = await setup(t)
   await blockPersistence(directory)
   await assert.rejects(() =>
-    rotateActor(directory, registry, credential.actorId)
+    rotateActor(
+      directory,
+      registry,
+      credential.actorId,
+      credential.credentialId
+    )
   )
   assert.ok(authenticate(registry, `Bearer ${token}`), "旧凭据在内存中仍须有效")
   const actorCredentials = registry.credentials.filter(
@@ -101,7 +106,12 @@ test("Q09 满额有效凭据下轮换不被配额阻塞（净数量不变）", a
     (error) => /上限/.test(error.message)
   )
   // 轮换不增加有效凭据数量，应成功
-  const rotated = await rotateActor(directory, registry, last.actor.actorId)
+  const rotated = await rotateActor(
+    directory,
+    registry,
+    last.actor.actorId,
+    last.credential.credentialId
+  )
   assert.ok(rotated.token)
   const valid = registry.credentials.filter((item) => !item.revokedAt).length
   assert.equal(valid, MAX_VALID_CREDENTIALS)
@@ -130,8 +140,14 @@ test("已撤销 actor 的轮换不得突破有效凭据配额", async (t) => {
   const before = await readFile(join(directory, "credentials.json"), "utf8")
   const revision = registry.revision
   await assert.rejects(
-    () => rotateActor(directory, registry, credential.actorId),
-    (error) => /上限/.test(error.message)
+    () =>
+      rotateActor(
+        directory,
+        registry,
+        credential.actorId,
+        credential.credentialId
+      ),
+    (error) => /已撤销/.test(error.message)
   )
   assert.equal(registry.revision, revision)
   assert.equal(
@@ -171,8 +187,29 @@ test("登记持久化失败不会在内存留下已签发凭据", async (t) => {
 
 test("轮换后重新加载保持 actor，旧凭据失效且新凭据可认证", async (t) => {
   const { directory, registry, credential, token } = await setup(t)
-  const rotated = await rotateActor(directory, registry, credential.actorId)
+  const rotated = await rotateActor(
+    directory,
+    registry,
+    credential.actorId,
+    credential.credentialId
+  )
+  await assert.rejects(
+    rotateActor(
+      directory,
+      registry,
+      credential.actorId,
+      credential.credentialId
+    ),
+    /已变化/
+  )
   const reopened = await loadRegistry(directory)
+  assert.equal(
+    reopened.credentials.find(
+      (item) => item.credentialId === rotated.credential.credentialId
+    )?.token,
+    rotated.token
+  )
+  assert.equal(JSON.stringify(reopened).includes(token), false)
   assert.equal(authenticate(reopened, `Bearer ${token}`), null)
   assert.deepEqual(authenticate(reopened, `Bearer ${rotated.token}`), {
     actorId: credential.actorId,

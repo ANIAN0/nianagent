@@ -26,6 +26,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
 import { Input } from "@/components/ui/input"
+import { FieldError } from "@/components/ui/field"
 import {
   InputGroup,
   InputGroupAddon,
@@ -82,8 +83,7 @@ const service: McpServiceClient = {
   read: (signal) => rpcCall("mcpGatewayStatus", {}, signal),
   setEnabled: (input, signal) => rpcCall("mcpGatewaySetEnabled", input, signal),
   save: (input, signal) => rpcCall("mcpGatewaySave", input, signal),
-  reveal: (signal) => rpcCall("mcpGatewayReveal", {}, signal),
-  reset: (revision, signal) => rpcCall("mcpGatewayReset", { revision }, signal),
+  reveal: (input, signal) => rpcCall("mcpGatewayReveal", input, signal),
   register: (input, signal) => rpcCall("mcpGatewayRegister", input, signal),
   rotate: (input, signal) => rpcCall("mcpGatewayRotate", input, signal),
   revoke: (input, signal) => rpcCall("mcpGatewayRevoke", input, signal),
@@ -98,7 +98,21 @@ export const clientConfiguration = (
     token === "${MOON_MCP_TOKEN}"
       ? 'bearer_token_env_var = "MOON_MCP_TOKEN"'
       : `http_headers = { Authorization = "Bearer ${token}" }`
-  }`,
+  }\n# 如客户端不支持工具搜索，请移除下一行\nomit_tools_from = ["direct"]`,
+  antigravity: JSON.stringify(
+    {
+      mcpServers: {
+        moon: {
+          serverUrl: url,
+          headers: {
+            Authorization: `Bearer ${token === "${MOON_MCP_TOKEN}" ? "YOUR_API_TOKEN" : token}`,
+          },
+        },
+      },
+    },
+    null,
+    2
+  ),
   claudeCode: JSON.stringify(
     {
       mcpServers: {
@@ -131,14 +145,51 @@ export const clientConfiguration = (
   dsh: `- id: mcp-moon\n  name: '@deepseek-ai/dsh-mcp-client'\n  config:\n    serverName: moon\n    transport: streamable-http\n    url: ${url}\n    headers:\n      Authorization: !!js '\`Bearer \${process.env.MOON_MCP_TOKEN}\`'`,
 })
 
-type ClientPresetKey = "codex" | "claudeCode" | "cursor" | "dsh"
+type ClientPresetKey = keyof ReturnType<typeof clientConfiguration>
 
 const CLIENT_PRESETS: Array<{ key: ClientPresetKey; label: string }> = [
   { key: "codex", label: "Codex (config.toml)" },
+  { key: "antigravity", label: "Antigravity (mcp_config.json)" },
   { key: "claudeCode", label: "Claude Code (.mcp.json)" },
   { key: "cursor", label: "Cursor (mcp.json)" },
   { key: "dsh", label: "DSH (cordis.yml)" },
 ]
+
+function ClientPresetSelect({
+  value,
+  onChange,
+}: {
+  value: ClientPresetKey
+  onChange: (value: ClientPresetKey) => void
+}) {
+  return (
+    <Select
+      value={value}
+      onValueChange={(next) => {
+        const preset = CLIENT_PRESETS.find(({ key }) => key === next)
+        if (preset) onChange(preset.key)
+      }}
+    >
+      <SelectTrigger
+        aria-label="客户端配置格式"
+        className="min-w-0 flex-1 text-xs"
+      >
+        <SelectValue>
+          {CLIENT_PRESETS.find(({ key }) => key === value)?.label}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        <SelectGroup>
+          {CLIENT_PRESETS.map(({ key, label }) => (
+            <SelectItem key={key} value={key} className="text-xs">
+              {label}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  )
+}
 
 const shortToolName = (tool: SharedToolDescriptor) => {
   const prefix = `${tool.plugin}__`
@@ -221,13 +272,14 @@ export function Page({
   service?: McpServiceClient
 }) {
   const [value, setValue] = useState<McpServiceStatus>()
-  const [port, setPort] = useState("")
+  const [portDraft, setPortDraft] = useState<string | null>(null)
+  const port = portDraft ?? String(value?.port ?? "")
   const [selected, setSelected] = useState<string[]>([])
-  const [token, setToken] = useState("")
   const [credentialsList, setCredentialsList] = useState<
     RegisteredCredential[]
   >([])
   const [newAgentName, setNewAgentName] = useState("")
+  const [registrationError, setRegistrationError] = useState("")
   const [issued, setIssued] = useState<RegistrationResult | null>(null)
   const [issuedPreset, setIssuedPreset] = useState<ClientPresetKey>("codex")
   const [clientPreset, setClientPreset] = useState<ClientPresetKey>("codex")
@@ -257,14 +309,22 @@ export function Page({
 
   const loadCredentials = async (signal: AbortSignal) => {
     const result = await source.credentials(signal)
-    if (!signal.aborted) setCredentialsList(result.credentials)
+    if (signal.aborted) return
+    setCredentialsList(result.credentials)
+    setIssued((current) =>
+      current &&
+      result.credentials.some(
+        (item) => item.credentialId === current.credentialId && item.valid
+      )
+        ? current
+        : null
+    )
+    return result.credentials
   }
 
   const apply = (next: McpServiceStatus) => {
     setValue(next)
-    setPort(String(next.port))
     setSelected(next.selected)
-    setToken("")
   }
 
   useEffect(() => {
@@ -318,6 +378,47 @@ export function Page({
     }
   }
 
+  const registerAgent = () => {
+    const displayName = newAgentName.trim()
+    if (!displayName || pending) return
+    void run(async (signal) => {
+      setRegistrationError("")
+      let result: RegistrationResult
+      try {
+        result = await source.register({ displayName }, signal)
+      } catch (err) {
+        if (!signal.aborted) setRegistrationError(message(err))
+        return
+      }
+      if (signal.aborted) return
+      setIssued(result)
+      setNewAgentName("")
+      await loadCredentials(signal)
+    })
+  }
+
+  const revokeAgentCredential = ({
+    actorId,
+    credentialId,
+  }: RegisteredCredential) =>
+    void run(async (signal) => {
+      const next = await source.revoke({ credentialId }, signal)
+      if (signal.aborted) return
+      apply(next)
+      setIssued((current) =>
+        current?.credentialId === credentialId ? null : current
+      )
+      const credentials = await loadCredentials(signal)
+      if (!credentials) return
+      if (credentials.some((item) => item.actorId === actorId && item.valid)) {
+        notifyToast("该 Agent 仍有有效凭据，请核对最新列表", {
+          tone: "warning",
+        })
+      } else {
+        flashNotice("凭据已撤销，对应连接已关闭")
+      }
+    })
+
   const refreshStatus = () =>
     void run(async (signal) => {
       const next = await source.read(signal)
@@ -337,6 +438,41 @@ export function Page({
       }, 1600)
     }
   }
+
+  const accessCredential = (
+    {
+      actorId,
+      credentialId,
+    }: Pick<RegisteredCredential, "actorId" | "credentialId">,
+    action: "view" | "token" | "config"
+  ) =>
+    void run(async (signal) => {
+      let current: RegistrationResult
+      try {
+        current = await source.reveal({ actorId, credentialId }, signal)
+      } catch (err) {
+        if (!signal.aborted) {
+          setIssued(null)
+          await loadCredentials(signal).catch(() => {})
+        }
+        throw err
+      }
+      if (signal.aborted || !value) return
+      if (action === "view") {
+        setCopiedKey("")
+        setIssued(current)
+        return
+      }
+      if (action === "config") {
+        await copy(
+          clientConfiguration(value.url, current.token)[issuedPreset],
+          "config-" + credentialId + "-" + issuedPreset,
+          signal
+        )
+      } else {
+        await copy(current.token, "token-" + credentialId, signal)
+      }
+    })
 
   const saveSelection = (nextSelected: string[], feedback: string) => {
     if (!value || busy.current) return
@@ -372,7 +508,7 @@ export function Page({
 
   const invalidPort =
     !/^\d+$/.test(port) || Number(port) < 1024 || Number(port) > 65535
-  const portDirty = Boolean(value && Number(port) !== value.port)
+  const portDirty = Boolean(value && port !== String(value.port))
   const configurations = value && clientConfiguration(value.url)
   const issuedConfigurations =
     value && issued ? clientConfiguration(value.url, issued.token) : null
@@ -385,10 +521,6 @@ export function Page({
     () =>
       credentialsList.filter((item) => item.kind === "agent" && !item.valid),
     [credentialsList]
-  )
-  const hasLegacy = credentialsList.some(({ kind }) => kind === "legacy")
-  const hasActiveLegacy = credentialsList.some(
-    ({ kind, valid }) => kind === "legacy" && valid
   )
   const selectedSet = useMemo(() => new Set(selected), [selected])
 
@@ -428,6 +560,11 @@ export function Page({
         tool.name.toLowerCase().includes(keyword) ||
         shortToolName(tool).toLowerCase().includes(keyword) ||
         tool.description.toLowerCase().includes(keyword) ||
+        tool.commands.some(
+          (command) =>
+            command.name.toLowerCase().includes(keyword) ||
+            command.description.toLowerCase().includes(keyword)
+        ) ||
         pluginLabel(tool.plugin).toLowerCase().includes(keyword) ||
         params.some((param) => param.name.toLowerCase().includes(keyword))
       )
@@ -442,21 +579,26 @@ export function Page({
     pluginLabel,
   ])
 
-  const allFilteredEnabled =
-    filteredTools.length > 0 &&
-    filteredTools.every((tool) => selectedSet.has(tool.name))
-
+  const toEnable = filteredTools.filter(
+    (tool) => tool.available && !selectedSet.has(tool.name)
+  )
+  const toDisable = filteredTools.filter((tool) => selectedSet.has(tool.name))
+  const writeCount = toEnable.filter(
+    (tool) => !tool.annotations.readOnlyHint
+  ).length
   const toggleAllFiltered = (enable: boolean) => {
-    if (!filteredTools.length) return
-    const targetNames = new Set(filteredTools.map((t) => t.name))
+    const targetNames = new Set(
+      (enable ? toEnable : toDisable).map((tool) => tool.name)
+    )
+    if (!targetNames.size) return
     const nextSelected = enable
       ? [...new Set([...selected, ...targetNames])]
       : selected.filter((name) => !targetNames.has(name))
     saveSelection(
       nextSelected,
       enable
-        ? `已批量启用 ${filteredTools.length} 个工具`
-        : `已批量停用 ${filteredTools.length} 个工具`
+        ? `已批量启用 ${targetNames.size} 个工具`
+        : `已批量停用 ${targetNames.size} 个工具`
     )
   }
 
@@ -536,7 +678,7 @@ export function Page({
         <>
           {/* 1. 本机接入与开关 */}
           <Card aria-label="本机接入">
-            <CardContent className="flex flex-col gap-4">
+            <CardContent className="@container flex flex-col gap-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <CardTitle className="text-sm font-semibold">
@@ -561,38 +703,26 @@ export function Page({
                           </Button>
                         }
                       />
-                      <DialogContent className="sm:max-w-xl">
+                      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
                         <DialogHeader>
                           <DialogTitle>客户端接入配置</DialogTitle>
                           <DialogDescription>
-                            在外部客户端中将环境变量 MOON_MCP_TOKEN
-                            设为已登记的凭据，或直接填入签发的 Token。
+                            {clientPreset === "dsh"
+                              ? "将已签发的 Token 设为 DSH 进程的 MOON_MCP_TOKEN 环境变量，再启动 DSH。"
+                              : clientPreset === "antigravity"
+                                ? "将 YOUR_API_TOKEN 替换为已登记的 Token。工具默认按需加载。"
+                                : "在客户端设置 MOON_MCP_TOKEN 环境变量，或填入已签发的 Token。"}
                           </DialogDescription>
                         </DialogHeader>
-                        <div className="flex flex-col gap-3">
-                          <Tabs
-                            value={clientPreset}
-                            onValueChange={(next) =>
-                              setClientPreset(next as ClientPresetKey)
-                            }
-                          >
-                            <TabsList className="flex-wrap">
-                              {CLIENT_PRESETS.map((preset) => (
-                                <TabsTrigger
-                                  key={preset.key}
-                                  value={preset.key}
-                                  className="text-xs"
-                                >
-                                  {preset.label}
-                                </TabsTrigger>
-                              ))}
-                            </TabsList>
-                          </Tabs>
-                          <div className="relative">
+                        <div className="flex min-w-0 flex-col gap-3">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <ClientPresetSelect
+                              value={clientPreset}
+                              onChange={setClientPreset}
+                            />
                             <Button
                               size="sm"
                               variant="outline"
-                              className="absolute top-2 right-2"
                               disabled={pending}
                               onClick={() =>
                                 void run((signal) =>
@@ -613,10 +743,10 @@ export function Page({
                                 ? "已复制"
                                 : "复制"}
                             </Button>
-                            <pre className="max-h-72 overflow-auto rounded-lg border bg-muted/40 p-3 pr-20 font-mono text-xs leading-5">
-                              {configurations[clientPreset]}
-                            </pre>
                           </div>
+                          <pre className="max-h-72 overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-5">
+                            {configurations[clientPreset]}
+                          </pre>
                         </div>
                       </DialogContent>
                     </Dialog>
@@ -658,7 +788,7 @@ export function Page({
                 </div>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center">
+              <div className="grid gap-3 @2xl:grid-cols-[auto_minmax(0,1fr)] @2xl:items-center">
                 <div className="flex items-center gap-2">
                   <label
                     htmlFor="moon-mcp-port"
@@ -675,7 +805,17 @@ export function Page({
                     value={port}
                     aria-label="固定端口"
                     aria-invalid={invalidPort}
-                    onChange={(event) => setPort(event.target.value)}
+                    aria-describedby={
+                      invalidPort ? "moon-mcp-port-error" : undefined
+                    }
+                    disabled={pending}
+                    onChange={(event) =>
+                      setPortDraft(
+                        event.target.value === String(value.port)
+                          ? null
+                          : event.target.value
+                      )
+                    }
                   />
                   {portDirty && (
                     <Button
@@ -693,6 +833,7 @@ export function Page({
                           )
                           if (!signal.aborted) {
                             apply(next)
+                            setPortDraft(null)
                             flashNotice("端口已保存")
                           }
                         })
@@ -704,18 +845,18 @@ export function Page({
                 </div>
 
                 <div className="flex min-w-0 items-center gap-2">
-                  <span className="shrink-0 text-xs font-medium text-muted-foreground">
+                  <span className="shrink-0 text-xs font-medium text-muted-foreground @max-sm:sr-only">
                     接入地址
                   </span>
                   <div
                     aria-label="本机接入地址"
-                    className="flex h-8 min-w-0 flex-1 items-center rounded-lg bg-muted/60 px-3 font-mono text-xs text-foreground"
+                    className="min-w-0 flex-1 rounded-lg bg-muted/60 px-3 py-2 font-mono text-xs break-all text-foreground select-all @max-sm:px-2"
                   >
-                    <span className="truncate select-all">{value.url}</span>
+                    {value.url}
                   </div>
                   <Button
                     variant="outline"
-                    className="shrink-0"
+                    className="shrink-0 @max-sm:size-8 @max-sm:px-0"
                     disabled={pending}
                     onClick={() =>
                       void run((signal) => copy(value.url, "url", signal))
@@ -726,13 +867,19 @@ export function Page({
                     ) : (
                       <Copy data-icon="inline-start" />
                     )}
-                    {copiedKey === "url" ? "已复制" : "复制地址"}
+                    <span className="@max-sm:sr-only">
+                      {copiedKey === "url" ? "已复制" : "复制地址"}
+                    </span>
                   </Button>
                 </div>
               </div>
 
               {invalidPort && (
-                <p className="text-xs text-destructive">
+                <p
+                  id="moon-mcp-port-error"
+                  role="alert"
+                  className="text-xs text-destructive"
+                >
                   请输入 1024–65535 之间的端口
                 </p>
               )}
@@ -747,7 +894,8 @@ export function Page({
                   Agent 访问凭据
                 </CardTitle>
                 <CardDescription className="text-xs">
-                  为每个外部 Agent 登记独立 Bearer Token；撤销后立即断开其会话。
+                  各 Agent 使用独立
+                  Token，共用工具授权。撤销后拒绝新调用，已执行的写入不会回滚。
                 </CardDescription>
               </div>
               {revokedCredentials.length > 0 && (
@@ -766,90 +914,85 @@ export function Page({
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
               {issued && (
-                <Alert className="border-primary/30 bg-primary/5">
-                  <AlertTitle className="flex items-center justify-between text-xs font-semibold">
-                    <span>
-                      已签发新凭据（仅本次显示 · actor {issued.actorId}）
-                    </span>
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      onClick={() => setIssued(null)}
-                    >
-                      关闭
-                    </Button>
-                  </AlertTitle>
-                  <AlertDescription className="mt-2 flex flex-col gap-2.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <code className="min-w-0 flex-1 rounded border bg-background px-2.5 py-1 font-mono text-xs break-all text-foreground">
-                        {issued.token}
-                      </code>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={pending}
-                        onClick={() =>
-                          void run((signal) =>
-                            copy(issued.token, "issued-token", signal)
-                          )
-                        }
-                      >
-                        {copiedKey === "issued-token" ? (
-                          <Check data-icon="inline-start" />
-                        ) : (
-                          <Copy data-icon="inline-start" />
-                        )}
-                        {copiedKey === "issued-token" ? "已复制" : "复制 Token"}
-                      </Button>
-                    </div>
-
-                    {issuedConfigurations && (
-                      <div className="flex flex-col gap-1.5 rounded-lg border bg-background/80 p-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <Tabs
-                            value={issuedPreset}
-                            onValueChange={(next) =>
-                              setIssuedPreset(next as ClientPresetKey)
-                            }
-                          >
-                            <TabsList className="h-7 flex-wrap">
-                              {CLIENT_PRESETS.map((preset) => (
-                                <TabsTrigger
-                                  key={preset.key}
-                                  value={preset.key}
-                                  className="px-2 text-[11px]"
-                                >
-                                  {preset.label}
-                                </TabsTrigger>
-                              ))}
-                            </TabsList>
-                          </Tabs>
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="outline"
-                            onClick={() =>
-                              void run((signal) =>
-                                copy(
-                                  issuedConfigurations[issuedPreset],
-                                  "issued-cfg",
-                                  signal
-                                )
-                              )
-                            }
-                          >
-                            {copiedKey === "issued-cfg"
-                              ? "已复制配置"
-                              : "一键复制完整配置"}
-                          </Button>
-                        </div>
-                        <pre className="max-h-36 overflow-auto rounded bg-muted/40 p-2 font-mono text-[11px] leading-4 text-foreground">
-                          {issuedConfigurations[issuedPreset]}
-                        </pre>
-                      </div>
+                <Dialog
+                  open
+                  onOpenChange={(open) => {
+                    if (!open) setIssued(null)
+                  }}
+                >
+                  <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+                    <DialogHeader>
+                      <DialogTitle className="wrap-anywhere">
+                        {issued.displayName} · Token 与客户端配置
+                      </DialogTitle>
+                      <DialogDescription className="break-all">
+                        凭据 {issued.credentialId}
+                      </DialogDescription>
+                    </DialogHeader>
+                    {error && (
+                      <FieldError className="wrap-anywhere">{error}</FieldError>
                     )}
-                  </AlertDescription>
-                </Alert>
+                    <div className="flex min-w-0 flex-col gap-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <code className="min-w-0 flex-1 rounded border bg-background px-2.5 py-1 font-mono text-xs break-all text-foreground">
+                          {issued.token}
+                        </code>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={pending}
+                          onClick={() => accessCredential(issued, "token")}
+                        >
+                          {copiedKey === "token-" + issued.credentialId ? (
+                            <Check data-icon="inline-start" />
+                          ) : (
+                            <Copy data-icon="inline-start" />
+                          )}
+                          {copiedKey === "token-" + issued.credentialId
+                            ? "已复制"
+                            : "复制 Token"}
+                        </Button>
+                      </div>
+
+                      {issuedConfigurations && (
+                        <div className="flex flex-col gap-1.5 rounded-lg border bg-background/80 p-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <ClientPresetSelect
+                              value={issuedPreset}
+                              onChange={setIssuedPreset}
+                            />
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              disabled={pending}
+                              onClick={() => accessCredential(issued, "config")}
+                            >
+                              {copiedKey ===
+                              "config-" +
+                                issued.credentialId +
+                                "-" +
+                                issuedPreset
+                                ? "已复制配置"
+                                : issuedPreset === "dsh"
+                                  ? "复制环境变量模板"
+                                  : "一键复制完整配置"}
+                            </Button>
+                          </div>
+                          {issuedPreset === "dsh" && (
+                            <p className="text-xs wrap-anywhere text-muted-foreground">
+                              模板不含 Token。请复制上方 Token，设置 DSH
+                              进程的环境变量 MOON_MCP_TOKEN 后重新启动 DSH。
+                            </p>
+                          )}
+                          <pre className="max-h-36 overflow-auto rounded bg-muted/40 p-2 font-mono text-[11px] leading-4 text-foreground">
+                            {issuedConfigurations[issuedPreset]}
+                          </pre>
+                        </div>
+                      )}
+                    </div>
+                  </DialogContent>
+                </Dialog>
               )}
 
               <div className="flex flex-wrap items-center gap-2">
@@ -857,47 +1000,39 @@ export function Page({
                   id="moon-mcp-agent-name"
                   className="h-8 max-w-xs flex-1 text-xs"
                   value={newAgentName}
-                  placeholder="输入客户端或 Agent 名称，如：Claude Code"
+                  placeholder="客户端或 Agent 名称"
                   aria-label="登记新 Agent"
-                  onChange={(event) => setNewAgentName(event.target.value)}
+                  aria-describedby={
+                    registrationError
+                      ? "moon-mcp-registration-error"
+                      : undefined
+                  }
+                  onChange={(event) => {
+                    setNewAgentName(event.target.value)
+                    setRegistrationError("")
+                  }}
                   onKeyDown={(event) => {
-                    if (
-                      event.key === "Enter" &&
-                      newAgentName.trim() &&
-                      !pending
-                    ) {
-                      void run(async (signal) => {
-                        const result = await source.register(
-                          { displayName: newAgentName.trim() },
-                          signal
-                        )
-                        if (!signal.aborted) {
-                          setIssued(result)
-                          setNewAgentName("")
-                          await loadCredentials(signal)
-                        }
-                      })
-                    }
+                    if (event.key === "Enter") registerAgent()
                   }}
                 />
                 <Button
                   disabled={pending || !newAgentName.trim()}
-                  onClick={() =>
-                    void run(async (signal) => {
-                      const result = await source.register(
-                        { displayName: newAgentName.trim() },
-                        signal
-                      )
-                      if (!signal.aborted) {
-                        setIssued(result)
-                        setNewAgentName("")
-                        await loadCredentials(signal)
-                      }
-                    })
-                  }
+                  onClick={registerAgent}
                 >
                   登记凭据
                 </Button>
+                {registrationError && (
+                  <FieldError
+                    id="moon-mcp-registration-error"
+                    className="w-full text-xs wrap-anywhere"
+                  >
+                    {registrationError}
+                    <span className="block text-muted-foreground">
+                      最多 64
+                      个字符，可用中文、字母、数字、空格、点、下划线和连字符。
+                    </span>
+                  </FieldError>
+                )}
               </div>
 
               {activeCredentials.length > 0 ? (
@@ -907,9 +1042,9 @@ export function Page({
                       key={item.credentialId}
                       className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5"
                     >
-                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[13px] font-medium text-foreground">
+                      <div className="flex min-w-0 grow basis-64 flex-col gap-0.5">
+                        <div className="flex items-start gap-2">
+                          <span className="min-w-0 text-[13px] font-medium wrap-anywhere text-foreground">
                             {item.displayName}
                           </span>
                           <Badge variant="secondary" className="text-[10px]">
@@ -920,17 +1055,46 @@ export function Page({
                           actor {item.actorId} · {item.credentialId}
                         </span>
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={pending}
+                          onClick={() => accessCredential(item, "view")}
+                        >
+                          查看 Token 与配置
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={pending}
+                          onClick={() => accessCredential(item, "token")}
+                        >
+                          {copiedKey === "token-" + item.credentialId
+                            ? "已复制"
+                            : "复制 Token"}
+                        </Button>
                         <Button
                           variant="outline"
                           size="sm"
                           disabled={pending}
                           onClick={() =>
                             void run(async (signal) => {
-                              const result = await source.rotate(
-                                { actorId: item.actorId },
-                                signal
-                              )
+                              const result = await source
+                                .rotate(
+                                  {
+                                    actorId: item.actorId,
+                                    credentialId: item.credentialId,
+                                  },
+                                  signal
+                                )
+                                .catch(async (err) => {
+                                  if (!signal.aborted)
+                                    await loadCredentials(signal).catch(
+                                      () => {}
+                                    )
+                                  throw err
+                                })
                               if (!signal.aborted) {
                                 setIssued(result)
                                 await loadCredentials(signal)
@@ -944,19 +1108,7 @@ export function Page({
                           variant="destructive"
                           size="sm"
                           disabled={pending}
-                          onClick={() =>
-                            void run(async (signal) => {
-                              const next = await source.revoke(
-                                { credentialId: item.credentialId },
-                                signal
-                              )
-                              if (!signal.aborted) {
-                                apply(next)
-                                await loadCredentials(signal)
-                                flashNotice("凭据已撤销，对应连接已关闭")
-                              }
-                            })
-                          }
+                          onClick={() => revokeAgentCredential(item)}
                         >
                           撤销
                         </Button>
@@ -984,77 +1136,15 @@ export function Page({
                       key={item.credentialId}
                       className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs text-muted-foreground"
                     >
-                      <span className="font-medium">{item.displayName}</span>
-                      <span className="font-mono text-[11px]">
+                      <span className="min-w-0 font-medium wrap-anywhere">
+                        {item.displayName}
+                      </span>
+                      <span className="min-w-0 font-mono text-[11px] wrap-anywhere">
                         actor {item.actorId} · 撤销于 {item.revokedAt || "—"}
                       </span>
                     </div>
                   ))}
                 </div>
-              )}
-
-              {hasLegacy && (
-                <Collapsible className="border-t pt-2.5 text-xs">
-                  <CollapsibleTrigger className="flex cursor-pointer items-center gap-1.5 font-medium text-muted-foreground select-none hover:text-foreground [&[data-panel-open]>svg]:rotate-90">
-                    <ChevronRight className="size-3.5 transition-transform" />
-                    兼容旧共享访问 Token（不推荐，无法访问笔记工作台工具）
-                  </CollapsibleTrigger>
-                  <CollapsibleContent className="mt-2.5 flex flex-wrap items-center gap-2">
-                    <Input
-                      id="moon-mcp-token"
-                      readOnly
-                      className="h-8 max-w-xs flex-1 font-mono text-xs"
-                      type={token ? "text" : "password"}
-                      value={token || "••••••••••••••••"}
-                    />
-                    <Button
-                      variant="outline"
-                      disabled={pending || !hasActiveLegacy}
-                      onClick={() =>
-                        token
-                          ? setToken("")
-                          : void run(async (signal) => {
-                              const result = await source.reveal(signal)
-                              if (!signal.aborted) setToken(result.token)
-                            })
-                      }
-                    >
-                      {token ? "隐藏" : "显示"}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      disabled={pending || !hasActiveLegacy}
-                      onClick={() =>
-                        void run(async (signal) => {
-                          const result = await source.reveal(signal)
-                          if (!signal.aborted)
-                            await copy(result.token, "shared-token", signal)
-                        })
-                      }
-                    >
-                      复制
-                    </Button>
-                    <Button
-                      variant="destructive"
-                      disabled={pending}
-                      onClick={() =>
-                        void run(async (signal) => {
-                          const next = await source.reset(
-                            value.revision,
-                            signal
-                          )
-                          if (!signal.aborted) {
-                            apply(next)
-                            await loadCredentials(signal)
-                            flashNotice("旧共享 Token 已重置")
-                          }
-                        })
-                      }
-                    >
-                      重置
-                    </Button>
-                  </CollapsibleContent>
-                </Collapsible>
               )}
             </CardContent>
           </Card>
@@ -1068,52 +1158,69 @@ export function Page({
                     共享工具
                   </CardTitle>
                   <Badge variant="outline" className="text-[11px] tabular-nums">
-                    已启用 {selected.length} / {value.tools.length}
+                    已授权 {selected.length - orphanSelected.length} /{" "}
+                    {value.tools.length}
                   </Badge>
                 </div>
                 {filteredTools.length > 0 && (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      disabled={pending || allFilteredEnabled}
+                      disabled={pending || !toEnable.length}
                       onClick={() => toggleAllFiltered(true)}
                     >
-                      全部启用
+                      启用 {toEnable.length} 项（含 {writeCount} 项写入）
                     </Button>
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      disabled={
-                        pending ||
-                        filteredTools.every((t) => !selectedSet.has(t.name))
-                      }
+                      disabled={pending || !toDisable.length}
                       onClick={() => toggleAllFiltered(false)}
                     >
-                      全部停用
+                      停用 {toDisable.length} 项
                     </Button>
                   </div>
                 )}
               </div>
 
+              <p className="text-xs text-muted-foreground">
+                批量操作覆盖筛选结果的所有分页。所有 Agent
+                共用授权，启用聚合工具会开放其中全部操作。点按工具查看范围。
+              </p>
               {orphanSelected.length > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
-                  <span>
-                    有 {orphanSelected.length} 个已勾选工具所属的插件当前已停用
-                  </span>
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size="sm"
-                    disabled={pending}
-                    onClick={clearOrphanTools}
-                  >
-                    <Trash2 data-icon="inline-start" />
-                    一键清理
-                  </Button>
-                </div>
+                <Collapsible className="min-w-0 rounded-lg border border-dashed bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <CollapsibleTrigger className="flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md font-medium outline-none select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&[data-open]>svg]:rotate-90">
+                      <ChevronRight className="size-3.5 transition-transform" />
+                      不可用工具（{orphanSelected.length}）
+                    </CollapsibleTrigger>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      disabled={pending}
+                      onClick={clearOrphanTools}
+                    >
+                      <Trash2 data-icon="inline-start" />
+                      清除这 {orphanSelected.length} 项授权
+                    </Button>
+                  </div>
+                  <p className="mt-1.5">
+                    保留授权时，同名工具恢复后会重新共享。清除后需重新授权。新名称不会继承旧授权。
+                  </p>
+                  <CollapsibleContent>
+                    <ul className="mt-2 max-h-48 divide-y overflow-y-auto border-t font-mono text-foreground">
+                      {orphanSelected.map((name) => (
+                        <li key={name} className="py-1.5 wrap-anywhere">
+                          {name}
+                        </li>
+                      ))}
+                    </ul>
+                  </CollapsibleContent>
+                </Collapsible>
               )}
 
               {value.tools.length > 0 && (
@@ -1125,7 +1232,7 @@ export function Page({
                     <InputGroupInput
                       aria-label="搜索工具"
                       className="text-xs"
-                      placeholder="搜索工具名、描述或参数…"
+                      placeholder="搜索工具、子操作、描述或参数…"
                       value={query}
                       onChange={(event) => {
                         setQuery(event.target.value)
@@ -1240,17 +1347,17 @@ export function Page({
                 </Empty>
               ) : (
                 <>
-                  <div className="overflow-hidden rounded-lg border">
-                    <Table className="min-w-[540px] table-fixed">
+                  <div className="@container overflow-hidden rounded-lg border">
+                    <Table className="table-fixed">
                       <TableHeader className="bg-muted/50">
                         <TableRow className="hover:bg-transparent">
-                          <TableHead className="h-9 w-[116px] px-3 pl-4 text-left text-xs font-semibold text-muted-foreground">
+                          <TableHead className="h-9 w-[30%] px-3 pl-4 text-left text-xs font-semibold text-muted-foreground @min-[540px]:w-[116px]">
                             分组
                           </TableHead>
-                          <TableHead className="h-9 w-[196px] px-3 text-left text-xs font-semibold text-muted-foreground">
+                          <TableHead className="h-9 px-3 text-left text-xs font-semibold text-muted-foreground @min-[540px]:w-[196px]">
                             工具名称
                           </TableHead>
-                          <TableHead className="h-9 px-3 text-left text-xs font-semibold text-muted-foreground">
+                          <TableHead className="hidden h-9 px-3 text-left text-xs font-semibold text-muted-foreground @min-[540px]:table-cell">
                             描述
                           </TableHead>
                           <TableHead className="h-9 w-[72px] px-3 pr-4 text-right text-xs font-semibold text-muted-foreground">
@@ -1277,14 +1384,25 @@ export function Page({
                                 </span>
                               </TableCell>
                               <TableCell className="px-3 py-2.5 text-left">
-                                <span
+                                <button
+                                  type="button"
+                                  aria-label={`查看 ${tool.name} 详情`}
                                   title={tool.name}
-                                  className="block truncate font-mono text-xs font-medium text-foreground"
+                                  className="block max-w-full truncate font-mono text-xs font-medium text-foreground hover:underline"
                                 >
                                   {shortName}
+                                </button>
+                                <span className="text-xs text-muted-foreground">
+                                  {!tool.available
+                                    ? "只读模式暂停"
+                                    : tool.annotations.readOnlyHint
+                                      ? "只读"
+                                      : tool.annotations.destructiveHint
+                                        ? "破坏性写入"
+                                        : "可写入"}
                                 </span>
                               </TableCell>
-                              <TableCell className="px-3 py-2.5 text-left text-xs text-muted-foreground">
+                              <TableCell className="hidden px-3 py-2.5 text-left text-xs text-muted-foreground @min-[540px]:table-cell">
                                 <span
                                   title={tool.description}
                                   className="block truncate"
@@ -1299,9 +1417,11 @@ export function Page({
                                 <div className="flex items-center justify-end">
                                   <Switch
                                     size="sm"
-                                    aria-label={`启用 ${shortName}`}
+                                    aria-label={`启用 ${tool.name}`}
                                     checked={enabled}
-                                    disabled={pending}
+                                    disabled={
+                                      pending || (!tool.available && !enabled)
+                                    }
                                     onCheckedChange={(next) =>
                                       toggleTool(tool.name, next)
                                     }
@@ -1413,7 +1533,7 @@ export function Page({
           if (!open) setInspectTool(null)
         }}
       >
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
           {inspectTool && (
             <>
               <DialogHeader>
@@ -1426,7 +1546,7 @@ export function Page({
                   </Badge>
                 </div>
                 <DialogDescription className="flex items-center gap-2 font-mono text-xs">
-                  <span>{inspectTool.name}</span>
+                  <span className="min-w-0 break-all">{inspectTool.name}</span>
                   <Button
                     type="button"
                     size="xs"
@@ -1454,9 +1574,39 @@ export function Page({
                   <span className="text-xs font-medium text-muted-foreground">
                     工具描述
                   </span>
-                  <p className="rounded-lg border bg-muted/30 p-3 text-xs leading-5 text-foreground">
+                  <p className="rounded-lg border bg-muted/30 p-3 text-xs leading-5 wrap-anywhere text-foreground">
                     {inspectTool.description || "未提供描述"}
                   </p>
+                  {!inspectTool.available && (
+                    <p className="text-xs">
+                      插件处于只读模式，写入工具暂停共享。退出只读模式后会恢复保留的授权。
+                    </p>
+                  )}
+                  {inspectTool.commands.length > 0 && (
+                    <div className="mt-2 min-w-0 space-y-2 text-xs">
+                      <p className="text-muted-foreground">
+                        授权包含以下 {inspectTool.commands.length}{" "}
+                        个操作，展开查看参数
+                      </p>
+                      {inspectTool.commands.map((command) => (
+                        <details
+                          key={command.name}
+                          className="rounded-md border p-2 wrap-anywhere"
+                        >
+                          <summary className="cursor-pointer leading-5">
+                            <code>{command.name}</code> ·{" "}
+                            {command.effect === "read" ? "只读" : "写入"}
+                            <span className="block text-muted-foreground">
+                              {command.description}
+                            </span>
+                          </summary>
+                          <pre className="mt-2 max-h-56 overflow-auto rounded bg-muted p-2 text-[11px]">
+                            {JSON.stringify(command.inputSchema, null, 2)}
+                          </pre>
+                        </details>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-col gap-1.5">
@@ -1522,7 +1672,7 @@ export function Page({
                 </div>
 
                 <Collapsible className="border-t pt-3">
-                  <CollapsibleTrigger className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground select-none hover:text-foreground [&[data-panel-open]>svg]:rotate-90">
+                  <CollapsibleTrigger className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground select-none hover:text-foreground [&[data-open]>svg]:rotate-90">
                     <ChevronRight className="size-3.5 transition-transform" />
                     原始 JSON Schema
                   </CollapsibleTrigger>

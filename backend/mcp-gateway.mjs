@@ -17,19 +17,16 @@ import {
 import { join } from "node:path"
 import { mkdir } from "node:fs/promises"
 import { redactSensitive } from "./redact.mjs"
-import {
-  createPluginStorage,
-  readLegacyPluginEntry,
-} from "./plugin-storage.mjs"
+import { createPluginStorage } from "./plugin-storage.mjs"
 import { createPluginScope } from "./plugin-scope.mjs"
 import {
+  activeCredential,
   authenticate,
   loadRegistry,
   registerAgent,
   revokeCredential,
   rotateActor,
   summarize,
-  LEGACY_ACTOR_ID,
 } from "./mcp-gateway-identity.mjs"
 
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024
@@ -62,13 +59,7 @@ export async function activate(host, { startListening = true } = {}) {
     settings.selected.some((item) => typeof item !== "string")
   )
     throw new Error("MCP 服务配置无效，原文件保留。")
-  settings = {
-    ...settings,
-    enabled:
-      settings.enabled === undefined
-        ? (await host.legacyEnabled?.()) === true
-        : settings.enabled === true,
-  }
+  settings = { ...settings, enabled: settings.enabled === true }
   const registry = await loadRegistry(host.directory)
   const principalContext = new AsyncLocalStorage()
   let listener,
@@ -80,8 +71,7 @@ export async function activate(host, { startListening = true } = {}) {
     closing
   const lifecycle = new AbortController()
   const sessions = new Map(),
-    pending = new Set(),
-    controllers = new Set(),
+    pending = new Map(),
     sockets = new Set()
   const event = (status, error = "", extra = {}) =>
     host.logs.append({
@@ -94,13 +84,23 @@ export async function activate(host, { startListening = true } = {}) {
   const allowed = (name) =>
     !closed &&
     !frozen &&
-    !changing &&
+    settings.enabled &&
     host.isActive() &&
     settings.selected.includes(name)
   const catalog = () =>
     host.sharedTools
       .list()
-      .filter((tool) => settings.selected.includes(tool.name))
+      .filter(
+        (tool) =>
+          tool.available !== false && settings.selected.includes(tool.name)
+      )
+  const validPrincipal = (principal) =>
+    registry.credentials.some(
+      (item) =>
+        item.credentialId === principal.credentialId &&
+        item.actorId === principal.actorId &&
+        !item.revokedAt
+    )
   const execute = async (request, ctx, server) => {
     const principal = principalContext.getStore()
     const descriptor = catalog().find(
@@ -117,10 +117,7 @@ export async function activate(host, { startListening = true } = {}) {
     }
     // 撤销接受边界（Q10）：执行前以登记表现值复核凭据有效性；
     // 撤销已持久化后不再有新的领域接受；已在途调用按原生命周期收尾，不伪造回滚。
-    const current = registry.credentials.find(
-      (item) => item.credentialId === principal.credentialId
-    )
-    if (!current || current.revokedAt) {
+    if (!validPrincipal(principal)) {
       void event("rejected", "凭据已撤销，拒绝接受新工具调用。", {
         credentialId: principal.credentialId,
       })
@@ -134,34 +131,16 @@ export async function activate(host, { startListening = true } = {}) {
         ],
       }
     }
-    if (
-      principal.actorId === LEGACY_ACTOR_ID &&
-      (descriptor?.plugin === "notes-workbench" ||
-        descriptor?.plugin === "session-workbench")
-    ) {
-      void event("rejected", "旧共享凭据不能调用受保护的工作台工具。", {
-        credentialId: principal.credentialId,
-      })
-      return {
-        isError: true,
-        content: [
-          {
-            type: "text",
-            text: "旧共享凭据不能调用此工作台工具（identity_denied）；请为该 Agent 登记专属凭据。",
-          },
-        ],
-      }
-    }
     const controller = new AbortController()
     const abort = () => controller.abort()
     ctx.mcpReq.signal.addEventListener("abort", abort, { once: true })
     if (ctx.mcpReq.signal.aborted) abort()
-    controllers.add(controller)
     const task = host.sharedTools.call(
       request.params.name,
       request.params.arguments || {},
       {
         allowed,
+        credentialValid: () => validPrincipal(principal),
         generation: descriptor?.generation,
         client: clientName(
           server.getClientVersion()?.name ||
@@ -172,7 +151,7 @@ export async function activate(host, { startListening = true } = {}) {
         signal: controller.signal,
       }
     )
-    pending.add(task)
+    pending.set(task, { controller, name: request.params.name })
     try {
       return await task
     } catch (error) {
@@ -183,7 +162,6 @@ export async function activate(host, { startListening = true } = {}) {
       }
     } finally {
       pending.delete(task)
-      controllers.delete(controller)
       ctx.mcpReq.signal.removeEventListener("abort", abort)
     }
   }
@@ -193,7 +171,7 @@ export async function activate(host, { startListening = true } = {}) {
       {
         capabilities: { tools: { listChanged: true } },
         instructions:
-          "Moon 共享插件工具。工具可能写入网站或文件；审批由客户端负责。OpenCLI 使用原生 argv/session/--tab，Moon 不创建业务上下文。",
+          "Moon 提供本机应用能力，按工具授权。同一插件的工具共享名称前缀。已知用法可直接调用。遇到陌生操作，优先查同插件的 help 获取流程和参数，按返回的入口调用。独立工具按自身 Schema 使用。帮助列出的是插件能力，实际权限以当前工具列表为准。写入前核对目标，结果不明时先查状态。",
       }
     )
     server.setRequestHandler("tools/list", async () => ({
@@ -236,9 +214,14 @@ export async function activate(host, { startListening = true } = {}) {
     for (const item of sessions.values())
       if (revokedIds.has(item.credentialId)) void item.server.close()
   }
-  const cancelCalls = async () => {
-    for (const controller of controllers) controller.abort()
-    await Promise.allSettled(pending)
+  const cancelCalls = async (matches = (_name) => true) => {
+    const cancelled = []
+    for (const [task, { controller, name }] of pending) {
+      if (!matches(name)) continue
+      controller.abort()
+      cancelled.push(task)
+    }
+    await Promise.allSettled(cancelled)
   }
   const closeProtocols = () => {
     if (protocolClosing) return protocolClosing
@@ -286,7 +269,14 @@ export async function activate(host, { startListening = true } = {}) {
       })
       req.on("close", () => finish(null))
     })
-  const route = async (req, res) => {
+  const accepting = (server) =>
+    server === listener &&
+    settings.enabled &&
+    !protocolClosing &&
+    !closed &&
+    !frozen &&
+    host.isActive()
+  const route = async (req, res, server) => {
     if (!validateHost(req, res) || !validateOrigin(req, res)) {
       void event("rejected", "Host 或 Origin 不允许。")
       return
@@ -301,7 +291,7 @@ export async function activate(host, { startListening = true } = {}) {
       res.writeHead(401, { "WWW-Authenticate": "Bearer realm=Moon" }).end()
       return
     }
-    if (closed || frozen || changing || !host.isActive()) {
+    if (!accepting(server)) {
       res.writeHead(503).end()
       return
     }
@@ -356,6 +346,8 @@ export async function activate(host, { startListening = true } = {}) {
             return
           }
         }
+        if (!accepting(server)) return res.writeHead(503).end()
+        if (!validPrincipal(principal)) return res.writeHead(401).end()
         const web = new Request(
           `http://${req.headers.host || "127.0.0.1"}${req.url}`,
           {
@@ -367,7 +359,10 @@ export async function activate(host, { startListening = true } = {}) {
           }
         )
         // The SDK owns era classification, framing, initialization and cancellation.
-        if (!(await isLegacyRequest(web.clone()))) {
+        const legacyTransport = await isLegacyRequest(web.clone())
+        if (!accepting(server)) return res.writeHead(503).end()
+        if (!validPrincipal(principal)) return res.writeHead(401).end()
+        if (!legacyTransport) {
           await toNodeHandler({ fetch: () => modern.fetch(web) })(req, res, {})
           return
         }
@@ -405,7 +400,13 @@ export async function activate(host, { startListening = true } = {}) {
           const server = build()
           const transport = new NodeStreamableHTTPServerTransport({
             sessionIdGenerator: () => randomUUID(),
-            onsessioninitialized: (sessionId) => sessions.set(sessionId, item),
+            onsessioninitialized: (sessionId) => {
+              if (!validPrincipal(principal)) {
+                void item.server.close()
+                return
+              }
+              sessions.set(sessionId, item)
+            },
           })
           item = {
             server,
@@ -442,7 +443,7 @@ export async function activate(host, { startListening = true } = {}) {
   }
   const open = async (port) => {
     const server = createServer((req, res) => {
-      void route(req, res)
+      void route(req, res, server)
     })
     server.on("connection", (socket) => {
       sockets.add(socket)
@@ -519,6 +520,13 @@ export async function activate(host, { startListening = true } = {}) {
       })
     return changing
   }
+  const credentialResult = ({ actor, credential, token }) => ({
+    actorId: actor.actorId,
+    displayName: actor.displayName,
+    credentialId: credential.credentialId,
+    token,
+    revision: registry.revision,
+  })
   const operation = (_name, action) => ({
     execute: async (input, _context, signal) => ({
       value: await action(input, signal),
@@ -574,44 +582,28 @@ export async function activate(host, { startListening = true } = {}) {
           return status()
         })
       ),
-      reveal: operation("reveal", () => {
-        const legacy = registry.credentials.find(
-          (credential) =>
-            credential.actorId === LEGACY_ACTOR_ID && !credential.revokedAt
+      reveal: operation("reveal", (input) =>
+        credentialResult(
+          activeCredential(registry, input.actorId, input.credentialId)
         )
-        return { token: legacy?.token || "" }
-      }),
+      ),
       register: operation("register", (input) =>
-        change(async () => {
-          const { actor, credential, token } = await registerAgent(
-            host.directory,
-            registry,
-            input.displayName
+        change(async () =>
+          credentialResult(
+            await registerAgent(host.directory, registry, input.displayName)
           )
-          return {
-            actorId: actor.actorId,
-            displayName: actor.displayName,
-            credentialId: credential.credentialId,
-            token,
-            revision: registry.revision,
-          }
-        })
+        )
       ),
       rotate: operation("rotate", (input) =>
         change(async () => {
-          const { actor, credential, token } = await rotateActor(
+          const issued = await rotateActor(
             host.directory,
             registry,
-            input.actorId
+            input.actorId,
+            input.credentialId
           )
           closeRevokedSessions()
-          return {
-            actorId: actor.actorId,
-            displayName: actor.displayName,
-            credentialId: credential.credentialId,
-            token,
-            revision: registry.revision,
-          }
+          return credentialResult(issued)
         })
       ),
       revoke: operation("revoke", (input) =>
@@ -637,25 +629,6 @@ export async function activate(host, { startListening = true } = {}) {
           }
         }),
       })),
-      reset: operation("reset", (input, signal) =>
-        change(async () => {
-          signal = AbortSignal.any([
-            lifecycle.signal,
-            ...(signal ? [signal] : []),
-          ])
-          if (input.revision !== settings.revision)
-            throw new Error("MCP 配置已变化，请重新读取。")
-          signal?.throwIfAborted()
-          if (
-            !registry.actors.some((actor) => actor.actorId === LEGACY_ACTOR_ID)
-          )
-            throw new Error("旧共享凭据不存在。")
-          await rotateActor(host.directory, registry, LEGACY_ACTOR_ID)
-          closeRevokedSessions()
-          await event("token-reset")
-          return status()
-        })
-      ),
       save: operation("save", (input, signal) =>
         change(async () => {
           signal = AbortSignal.any([
@@ -664,7 +637,10 @@ export async function activate(host, { startListening = true } = {}) {
           ])
           if (input.revision !== settings.revision)
             throw new Error("MCP 配置已变化，请重新读取。")
-          const names = host.sharedTools.list().map((tool) => tool.name)
+          const names = host.sharedTools
+            .list()
+            .filter((tool) => tool.available !== false)
+            .map((tool) => tool.name)
           if (
             input.selected.some(
               (name) =>
@@ -699,10 +675,11 @@ export async function activate(host, { startListening = true } = {}) {
             throw error
           }
           settings = next
-          await cancelCalls()
+          if (!replacement)
+            await cancelCalls((name) => !next.selected.includes(name))
           if (replacement) {
             const previous = listener
-            listener = replacement
+            listener = undefined
             try {
               await stopListener(previous)
               issue = ""
@@ -711,6 +688,8 @@ export async function activate(host, { startListening = true } = {}) {
               issue = `原端口监听释放未确认：${
                 error instanceof Error ? error.message : "未知原因"
               }`
+            } finally {
+              listener = replacement
             }
           } else issue = ""
           notify()
@@ -769,8 +748,6 @@ export function createMcpGatewayService(dataDir, { sharedTools, logs }) {
       const created = await activate({
         directory,
         storage,
-        legacyEnabled: async () =>
-          (await readLegacyPluginEntry(dataDir, "mcp-service"))?.enabled,
         sharedTools,
         logs,
         isActive: () => !closed && !paused,
@@ -806,12 +783,11 @@ export function createMcpGatewayService(dataDir, { sharedTools, logs }) {
     setEnabled: (enabled, revision, signal) =>
       run("setEnabled", { enabled, revision }, signal),
     save: (input, signal) => run("save", input, signal),
-    reveal: (signal) => run("reveal", {}, signal),
+    reveal: (input, signal) => run("reveal", input, signal),
     register: (input, signal) => run("register", input, signal),
     rotate: (input, signal) => run("rotate", input, signal),
     revoke: (input, signal) => run("revoke", input, signal),
     credentials: (signal) => run("credentials", {}, signal),
-    reset: (input, signal) => run("reset", input, signal),
     async quiesce() {
       paused = true
       await starting?.catch(() => {})

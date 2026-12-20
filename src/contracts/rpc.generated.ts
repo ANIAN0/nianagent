@@ -112,7 +112,6 @@ export const transportRecoveryByOperation = {
   mcpGatewayRotate: "check",
   mcpGatewayRevoke: "check",
   mcpGatewayCredentials: "reload",
-  mcpGatewayReset: "check",
   remoteAccessStatus: "reload",
   remoteAccessConfigure: "check",
   remoteAccessConnection: "reload",
@@ -297,6 +296,19 @@ export type SharedToolDescriptor = {
   /** 工具说明及外部影响 */
   description: string
   /**  */
+  available: boolean
+  /**  */
+  commands: {
+    /** 操作名 */
+    name: string
+    /** 操作说明 */
+    description: string
+    /** 读写范围 */
+    effect: string
+    /**  */
+    inputSchema: Record<string, unknown>
+  }[]
+  /**  */
   inputSchema: Record<string, unknown>
   /**  */
   annotations: Record<string, never>
@@ -337,7 +349,7 @@ export type RegisteredCredential = {
   actorId: string
   /** 登记时显示名 */
   displayName: string
-  /** agent 为专属 Agent 凭据，legacy 为旧共享凭据 */
+  /** agent 为专属 Agent 凭据 */
   kind: string
   /** 本次接入凭据标识；轮换后变化 */
   credentialId: string
@@ -355,7 +367,7 @@ export type McpGatewayRegistrationResult = {
   displayName: string
   /** 凭据标识 */
   credentialId: string
-  /** 仅本次响应显示的接入 token */
+  /** 当前有效的 Agent 接入 Token */
   token: string
   /** 登记表版本 */
   revision: number
@@ -363,10 +375,6 @@ export type McpGatewayRegistrationResult = {
 export type McpGatewayCredentialsResult = {
   /**  */
   credentials: RegisteredCredential[]
-}
-export type McpGatewayRevealResult = {
-  /** 仅本机显式读取的私密 token；专有 Agent 凭据只在登记/轮换响应显示一次 */
-  token: string
 }
 export type RemoteAccessConnection = {
   /** 与 evework 控制通道在线 */
@@ -2991,7 +2999,12 @@ export type RpcRequests = {
     /**  */
     selected: string[]
   }
-  mcpGatewayReveal: Record<string, never>
+  mcpGatewayReveal: {
+    /** 作者身份标识 */
+    actorId: string
+    /** 当前凭据标识 */
+    credentialId: string
+  }
   mcpGatewayRegister: {
     /** Agent 显示名 */
     displayName: string
@@ -2999,16 +3012,14 @@ export type RpcRequests = {
   mcpGatewayRotate: {
     /** 作者身份标识 */
     actorId: string
+    /** 待轮换的有效凭据标识 */
+    credentialId: string
   }
   mcpGatewayRevoke: {
     /** 凭据标识 */
     credentialId: string
   }
   mcpGatewayCredentials: Record<string, never>
-  mcpGatewayReset: {
-    /** 读取时配置版本 */
-    revision: number
-  }
   remoteAccessStatus: Record<string, never>
   remoteAccessConfigure: {
     /** 配置版本 */
@@ -3374,12 +3385,11 @@ export type RpcResults = {
   mcpGatewayStatus: McpGatewayStatus
   mcpGatewaySetEnabled: McpGatewayStatus
   mcpGatewaySave: McpGatewayStatus
-  mcpGatewayReveal: McpGatewayRevealResult
+  mcpGatewayReveal: McpGatewayRegistrationResult
   mcpGatewayRegister: McpGatewayRegistrationResult
   mcpGatewayRotate: McpGatewayRegistrationResult
   mcpGatewayRevoke: McpGatewayStatus
   mcpGatewayCredentials: McpGatewayCredentialsResult
-  mcpGatewayReset: McpGatewayStatus
   remoteAccessStatus: RemoteAccessStatus
   remoteAccessConfigure: RemoteAccessStatus
   remoteAccessConnection: RemoteAccessConnection

@@ -737,6 +737,8 @@ export function createProcessApplication(build, runtime, options) {
       .filter((tool) => tool.shareable === true)
       .map((tool) => ({
         name: tool.sharedName || tool.name,
+        commands: tool.commands ?? [],
+        disabledWhenReadOnly: tool.disabledWhenReadOnly === true,
         description: tool.description,
         inputSchema: operations[tool.operation].input,
         shareable: true,
