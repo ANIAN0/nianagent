@@ -115,7 +115,7 @@ async function inspect(item, args, plugins, signal, trigger) {
     const response = await plugins.call(
       entry.id,
       descriptor.ref.operation,
-      JSON.stringify(args),
+      JSON.stringify(meta.preflight === "environment" ? {} : args),
       undefined,
       generation,
       webGeneration,
@@ -196,7 +196,7 @@ export class TaskActions {
             effect: meta.effect,
             unattended: meta.unattended,
             input:
-              meta.preflight || meta.pinnedFile
+              meta.preflight === true || meta.pinnedFile
                 ? {
                     ...spec.input,
                     properties: Object.fromEntries(
@@ -274,7 +274,7 @@ export class TaskActions {
           (d.ref.provider.kind === "host" &&
             !(d.ref.provider.id === "agent" && name === "prompt")) ||
           item.meta?.pinnedFile ||
-          item.meta?.preflight ||
+          item.meta?.preflight === true ||
           dest.fixed === true
         )
           throw problem("目标与执行权限必须在保存时固定。")

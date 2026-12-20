@@ -303,7 +303,8 @@ async function packageMetadata(directory, allowIncompatible = false) {
             operation.input.properties &&
             operation.output.properties &&
             (meta.preflight === undefined ||
-              typeof meta.preflight === "boolean") &&
+              typeof meta.preflight === "boolean" ||
+              (meta.preflight === "environment" && !meta.pinnedFile)) &&
             (!meta.pinnedFile ||
               Object.hasOwn(operation.input.properties, meta.pinnedFile)) &&
             !operation.toolOnly &&

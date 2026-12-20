@@ -3953,7 +3953,10 @@ export class PluginHost {
     )
     const { validatePluginValue } = await import("./plugin-helpers.mjs")
     signal?.throwIfAborted()
-    const input = validatePluginValue(definition.input, JSON.parse(payload))
+    const input =
+      task?.preflight && definition.action?.preflight === "environment"
+        ? {}
+        : validatePluginValue(definition.input, JSON.parse(payload))
     const currentApplication = () =>
       this.entries.get(id) === entry &&
       entry.state === "active" &&

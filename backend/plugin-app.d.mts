@@ -41,7 +41,7 @@ export type TaskActionMeta = {
   unattended: boolean
   resource?: "browser" | "desktop" | "process" | "agent"
   pinnedFile?: string
-  preflight?: boolean
+  preflight?: boolean | "environment"
 }
 export type PluginOperation = {
   action?: TaskActionMeta

@@ -257,7 +257,7 @@ app 入口可以在本机回环地址托管独立工作台页面（mcp-service �
 ```
 
 - 使用同一份操作清单构建并注册 `operations[name].execute(input, context, signal)`。返回符合 output 的对象。后台入口收到宿主注入的 `context.task`，包含 runId、taskId、taskRevision、stepId、attemptId、trigger。任务不会提供虚构的聊天会话。操作应响应取消并自行检查业务权限。
-- 可选 `action.preflight: true` 要求按需后台同时实现 `operations[name].preflight(input, context, signal)`。仅由任务中心在核对及运行前调用，限时 15 秒。输入为已通过 schema 检查的固定参数，需在保存时完成检查的动作不接受动态绑定。检查只读，不启动目标、不改变业务数据，返回 `{ fingerprint, summary? }`，分别为依赖状态的 SHA-256 小写十六进制摘要和可选的用户核对文本（不得包含凭据，不写入任务记录），失败使用可安全展示的操作错误。正式执行时 `context.task.fingerprint` 为已核对的摘要。声明 `pinnedFile` 时 `context.task.filePin` 提供规范路径 `path` 与 `sha256`，Windows 受管执行可传给 `host.processes.exec` 的 `filePin` 以锁定原文件。检查方法不作为普通插件操作、Pi 或 MCP 工具发布。
+- 可选 `action.preflight: true` 要求按需后台同时实现 `operations[name].preflight(input, context, signal)`。仅由任务中心在核对及运行前调用，限时 15 秒。默认检查完整的固定输入，禁止动态绑定。仅依赖账号、实例等外部环境的动作可声明 `action.preflight: "environment"`，此时检查始终接收空对象，不能与 pinnedFile 组合。正式执行仍校验完整输入，允许绑定前序输出，插件在写入前须重新比对目标摘要。检查只读，不启动目标、不改变业务数据，返回 `{ fingerprint, summary? }`，分别为依赖状态的 SHA-256 小写十六进制摘要和可选的用户核对文本（不得包含凭据，不写入任务记录），失败使用可安全展示的操作错误。正式执行时 `context.task.fingerprint` 为已核对的摘要。声明 `pinnedFile` 时 `context.task.filePin` 提供规范路径 `path` 与 `sha256`，Windows 受管执行可传给 `host.processes.exec` 的 `filePin` 以锁定原文件。检查方法不作为普通插件操作、Pi 或 MCP 工具发布。
 - `effect` 可取 read、write、launch、execute。仅明确允许 unattended 的动作可以保存排期。可选 resource 为 browser、desktop、process、agent，前两者在同一宿主内按运行互斥。用 pinnedFile 指向要校验内容的固定脚本字段。修改清单、插件构建、配置或已确认脚本后，任务可能需要重新核对并保存。
 - `actionOnly: true` 禁止从普通 pluginCall 调用该操作。不可同时声明为 Pi 工具或 MCP 入口。未声明 action 的操作、toolOnly 操作和会话专属操作不出现在动作目录。旧宿主可能忽略新元数据，专属操作的实现还需检查 context.task。
 - 编辑器读取字段 title、enum 与 picker（file 或 folder）。使用 fixed 禁止绑定动态目标。使用 fromOperation 要求引用同一插件指定操作的返回值，业务方仍需核对运行归属。首版支持顶层字段引用和字符串参数数组，输出只在本轮内传递。密码与令牌使用插件自身的凭据服务，禁止填入明文任务参数。
@@ -282,8 +282,8 @@ export const agentTools = createCommandTools(toolContract, {
   summary: "备忘录、评论和附件",
   guide: "按关键词用 search_memos，更新前用 get_memo 核对原文。",
   splitRead: true,
-  scopes: { read: "检索备忘录与评论", run: "创建与编辑备忘录、评论和传输附件" },
-  standalone: ["delete_memo", "delete_attachment"],
+  scopes: { read: "检索备忘录与评论", run: "创建与编辑备忘录、评论" },
+  standalone: ["upload_attachment", "download_attachment", "delete_memo", "delete_attachment"],
 })
 ```
 
