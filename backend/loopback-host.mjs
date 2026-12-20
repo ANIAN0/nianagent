@@ -3,14 +3,12 @@
 // Host/Origin 校验由各插件执行（MCP 使用官方 SDK 校验器），此处只沉淀双方重复的实现。
 import { homedir } from "node:os"
 import { spawn } from "node:child_process"
-import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto"
+import { createHash, createHmac, randomBytes } from "node:crypto"
 import { access, mkdir, readFile, unlink, writeFile } from "node:fs/promises"
 import {
-  createPluginProcesses,
   portIsFree,
   killProcessTree as killTree,
 } from "./plugin-processes.mjs"
-import { createPluginScope } from "./plugin-scope.mjs"
 import {
   acceptsWorkbenchData,
   createWorkbenchUpgradeStore,
@@ -52,7 +50,7 @@ const pause = (ms) =>
   new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
 
 export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
-  const { dataDirs, migrationEnvironment } = existingWorkbenchData(plugins)
+  const { dataDirs } = existingWorkbenchData(plugins)
   const settingsFile = workbenchSettingsFile(plugins)
   const invitations = join(plugins, "workbench-invitations")
   const label = "共享工作台"
@@ -63,11 +61,6 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
   let recovery = null
   let unverifiedData = false
   const upgrade = createWorkbenchUpgradeStore(plugins, dataDirs)
-  const migrationScope = createPluginScope()
-  const migrationProcesses = createPluginProcesses(
-    "moon-workbench-migration",
-    migrationScope.scope
-  )
   const installedRelease = async () => {
     if (pluginRelease) return pluginRelease
     if (packaged) {
@@ -130,26 +123,6 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
     category = "config_error"
   }
 
-  async function runMigration(release, intent) {
-    const result = await migrationProcesses.processes.exec({
-      binary: process.execPath,
-      args: [release.migration],
-      cwd: dirname(release.entry),
-      managed: true,
-      timeoutMs: 300000,
-      maxStdoutBytes: 1024 * 1024,
-      env: {
-        ...migrationEnvironment,
-        MOON_WORKBENCH_MIGRATION_FROM: String(intent.beforeVersion),
-        MOON_WORKBENCH_MIGRATION_TO: String(intent.targetVersion),
-      },
-    })
-    check(result.code === 0, "工作台迁移程序未成功退出。")
-    check(
-      (await upgrade.version()) === intent.targetVersion,
-      "工作台实际版本与迁移目标不一致。"
-    )
-  }
   let settings
   let loading
   const loadSettings = async () => {
@@ -704,6 +677,7 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
   }
 
   return {
+    checkCompatibleData,
     stopManaged(instance) {
       return change(async () => {
         if (external && !development && !child && instance === `external:${startedAt}`) {
@@ -830,51 +804,14 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
           !development && !(external && running),
           "请先断开自启工作台再切换共享构建。"
         )
-        const actual = await upgrade.version()
-        const migrate =
-          release &&
-          actual !== null &&
-          actual !== release.dataSchemaVersion &&
-          !!release.migration
-        check(
-          migrate ? journal : acceptsWorkbenchData(release, actual),
-          "目标构建不可安全写入现有数据，需要迁移程序。"
-        )
+        await checkCompatibleData(release)
         const previous = pluginRelease
         const previousToken = linkToken
         const restart = !!child
-        let intent
-        let wroteData = false
-        const advance = async (phase) => {
-          intent = { ...intent, phase }
-          await journal.set(intent, intent.id)
-        }
         try {
-          if (migrate) {
-            intent = {
-              id: randomUUID(),
-              buildId: release.buildId,
-              beforeVersion: actual,
-              targetVersion: release.dataSchemaVersion,
-              phase: "backing-up",
-            }
-            await journal.set(intent)
-          }
           if (restart) await stopChild()
-          if (intent) {
-            check(
-              await portIsFree(settings.port),
-              "共享工作台端口仍在使用，暂缓数据库迁移。"
-            )
-            await upgrade.backup(intent)
-            await advance("ready")
-            await advance("migrating")
-            wroteData = true
-            await runMigration(release, intent)
-            await advance("validating")
-          }
           pickRelease(release)
-          if (group || intent || (release && restart && activeModules.size)) {
+          if (group || (release && restart && activeModules.size)) {
             adopt(await connect(settings.port))
             attempted = true
           }
@@ -903,22 +840,13 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
           await stopChild()
           pickRelease(previous)
           linkToken = previousToken
-          if (wroteData) {
-            await holdRecovery(
-              intent,
-              release,
-              "迁移或候选探活未完成。请恢复备份，或核对后继续激活候选构建。"
-            )
-          } else {
-            if (intent) await journal.set(undefined, intent.id).catch(() => {})
-            if (restart) {
-              try {
-                await checkCompatibleData(previous)
-                adopt(await connect(settings.port))
-                attempted = true
-              } catch (failure) {
-                rememberIssue(failure)
-              }
+          if (restart) {
+            try {
+              await checkCompatibleData(previous)
+              adopt(await connect(settings.port))
+              attempted = true
+            } catch (failure) {
+              rememberIssue(failure)
             }
           }
           throw error
@@ -1084,9 +1012,7 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin) {
       if (closing) return closing
       closed = true
       lifecycle.abort()
-      migrationScope.transition("closing")
       closing = (async () => {
-        await migrationProcesses.stop(true)
         await changing?.catch(() => {})
         await connecting
         await releasing

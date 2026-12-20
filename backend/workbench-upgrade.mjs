@@ -11,21 +11,15 @@ const buildId = /^[A-Za-z0-9_-]{1,100}$/
 const phases = ["backing-up", "ready", "migrating", "validating", "restoring"]
 const folders = ["notes", "skills", "sessions"]
 
-// These paths belong to the pre-v2 on-disk stores and migration protocol.
+export const workbenchDataVersion = 4
+
 export function existingWorkbenchData(directory) {
   const dataDirs = {
     notes: resolve(directory, "notes-workbench"),
     skills: resolve(directory, "skill-workbench"),
     sessions: resolve(directory, "session-workbench"),
   }
-  return {
-    dataDirs,
-    migrationEnvironment: {
-      MOON_NOTES_DATA_DIR: dataDirs.notes,
-      MOON_SKILLS_DATA_DIR: dataDirs.skills,
-      MOON_SESSIONS_DATA_DIR: dataDirs.sessions,
-    },
-  }
+  return { dataDirs }
 }
 
 async function copyDirectory(source, target) {
@@ -65,12 +59,11 @@ export function validateUpgradeIntent(intent) {
 
 export function acceptsWorkbenchData(release, version, mode = "write") {
   if (version === null) return true
-  // Legacy bundled workbench uses the notes v3 schema.
   const range = release
     ? mode === "read"
       ? release.readableDataRange
       : release.writableDataRange
-    : [3, 3]
+    : [workbenchDataVersion, workbenchDataVersion]
   return !!range && version >= range[0] && version <= range[1]
 }
 
@@ -98,7 +91,7 @@ export function createWorkbenchUpgradeStore(directory, dataDirs) {
   }
 
   async function version() {
-    const file = join(dataDirs.notes, "v2", "workbench.db")
+    const file = join(dataDirs.notes, `v${workbenchDataVersion}`, "workbench.db")
     const info = await lstat(file).catch(absent)
     if (!info) return null
     check(
@@ -121,25 +114,7 @@ export function createWorkbenchUpgradeStore(directory, dataDirs) {
     }
   }
 
-  async function backup(intent) {
-    const root = await location(intent.id)
-    await mkdir(root)
-    const snapshot = join(root, "snapshot")
-    await mkdir(snapshot)
-    const present = []
-    for (const name of folders)
-      if (await copyDirectory(dataDirs[name], join(snapshot, name)))
-        present.push(name)
-    check(
-      (await version()) === intent.beforeVersion,
-      "备份期间工作台数据版本发生变化。"
-    )
-    await replaceJson(join(root, "complete.json"), {
-      version: intent.beforeVersion,
-      present,
-    })
-  }
-
+  // Only pending transactions from an interrupted installation can need recovery.
   async function complete(intent) {
     const root = await location(intent.id)
     const done = await readFile(join(root, "complete.json"), "utf8").catch(
@@ -228,5 +203,5 @@ export function createWorkbenchUpgradeStore(directory, dataDirs) {
     )
   }
 
-  return { version, backup, complete, restore }
+  return { version, complete, restore }
 }

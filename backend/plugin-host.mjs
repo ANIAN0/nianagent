@@ -1225,6 +1225,8 @@ export class PluginHost {
       return build
     }
     const build = await load(previous, frontend)
+    if (build.standalone)
+      await this.workbench.checkCompatibleData(build.standalone)
     const web = pointer.paired
       ? await load(pointer.previousFrontendBuildId, true)
       : undefined
@@ -1243,7 +1245,9 @@ export class PluginHost {
       await this.readRollback(entry)
     } catch {
       if (target.published === this.rollbackTarget(entry).published)
-        entry.rollbackFailure = "上一版本的文件缺失或不兼容，无法回退。"
+        entry.rollbackFailure = target.published.standalone
+          ? "上一版本的工作台文件缺失或与当前数据版本不兼容，无法回退。"
+          : "上一版本的文件缺失或不兼容，无法回退。"
     }
   }
 

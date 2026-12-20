@@ -11,6 +11,7 @@ import {
   stat,
 } from "node:fs/promises"
 import { isAbsolute, join, relative, resolve, sep } from "node:path"
+import { workbenchDataVersion } from "./workbench-upgrade.mjs"
 import { replaceJson } from "./atomic-file.mjs"
 import { operationError } from "./operation-issue.mjs"
 import { check, identifier } from "./plugin-primitives.mjs"
@@ -511,23 +512,17 @@ export async function readPluginBuild(
       "Next standalone 构建标识与插件构建标识不一致。"
     )
     const dataSchemaVersion = moon.dataSchemaVersion
-    const writableDataRange = moon.writableDataRange
+    const { writableDataRange, readableDataRange } = moon
     check(
-      Number.isInteger(dataSchemaVersion) &&
-        Array.isArray(writableDataRange) &&
-        writableDataRange.length === 2 &&
-        writableDataRange.every(Number.isInteger) &&
-        writableDataRange[0] <= dataSchemaVersion &&
-        writableDataRange[1] >= dataSchemaVersion,
-      "共享工作台须声明目标数据版本和可写版本范围。"
-    )
-    const readableDataRange = moon.readableDataRange ?? writableDataRange
-    check(
-      Array.isArray(readableDataRange) &&
-        readableDataRange.length === 2 &&
-        readableDataRange.every(Number.isInteger) &&
-        readableDataRange[0] <= readableDataRange[1],
-      "共享工作台可读版本范围无效。"
+      dataSchemaVersion === workbenchDataVersion &&
+        [writableDataRange, readableDataRange].every(
+          (range) =>
+            Array.isArray(range) &&
+            range.length === 2 &&
+            range.every((value) => value === workbenchDataVersion)
+        ) &&
+        service.migration === undefined,
+      `工作台仅支持数据版本 ${workbenchDataVersion}，请使用当前版本的工作台包。`
     )
     standalone = {
       entry,
@@ -536,9 +531,6 @@ export async function readPluginBuild(
       dataSchemaVersion,
       writableDataRange,
       readableDataRange,
-      migration: service.migration
-        ? await inside(root, service.migration)
-        : undefined,
     }
   }
   await Promise.all([
