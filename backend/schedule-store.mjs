@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename } from "node:fs/promises"
+import { mkdir, readFile, readdir, rename } from "node:fs/promises"
 import { join } from "node:path"
 import lockfile from "proper-lockfile"
 import { replaceJson, withAcquiredLock } from "./atomic-file.mjs"
@@ -160,10 +160,31 @@ function prune(data, now) {
   data.receipts = data.receipts.filter((item) => item.savedAt >= now - month)
 }
 
+function emptyLegacyStore(data) {
+  return (
+    data?.version === 1 &&
+    ["tasks", "runs", "receipts"].every(
+      (key) => Array.isArray(data[key]) && data[key].length === 0
+    ) &&
+    (!("quarantine" in data) ||
+      (Array.isArray(data.quarantine) && !data.quarantine.length))
+  )
+}
+
 export class ScheduleStore {
   constructor(directory) {
     this.directory = directory
     this.file = join(directory, "schedules.json")
+  }
+
+  async emptyLegacyBackup() {
+    // Early v2 markers did not record counts. Keep the warning if ambiguous.
+    const backups = (
+      await readdir(this.directory, { withFileTypes: true })
+    ).filter((file) => /^schedules\.unsupported-\d+\.json$/.test(file.name))
+    if (backups.length !== 1 || !backups[0].isFile()) return false
+    const file = join(this.directory, backups[0].name)
+    return emptyLegacyStore(JSON.parse(await readFile(file, "utf8")))
   }
 
   async read(locked = false) {
@@ -187,7 +208,9 @@ export class ScheduleStore {
           tasks: [],
           runs: [],
           receipts: [],
-          quarantine: [{ group: "unsupported", version: data.version }],
+          quarantine: emptyLegacyStore(data)
+            ? []
+            : [{ group: "unsupported", version: data.version }],
         }
       }
       if (data?.version !== 2)
@@ -197,6 +220,14 @@ export class ScheduleStore {
           "reload"
         )
       validateDocument(data, true)
+      const legacy = data.quarantine.filter(
+        (row) => row?.group === "unsupported" && row.version === 1
+      )
+      if (legacy.length === 1) {
+        this.emptyBackup ??= this.emptyLegacyBackup().catch(() => false)
+        if (await this.emptyBackup)
+          data.quarantine = data.quarantine.filter((row) => row !== legacy[0])
+      }
       return data
     } catch (error) {
       if (error.issue?.code === "schedule_version") throw error

@@ -7,15 +7,10 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog"
 import { Checkbox } from "@/components/ui/checkbox"
-import { useEffect, useEffectEvent, useRef, useState } from "react"
-import { AlertCircle, Check, ExternalLink, RefreshCw, X } from "lucide-react"
+import { useEffect, useState } from "react"
+import { AlertCircle, ExternalLink, RefreshCw, X } from "lucide-react"
 import { cn } from "cn"
-import {
-  Alert,
-  AlertAction,
-  AlertDescription,
-  AlertTitle,
-} from "@/components/ui/alert"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -96,7 +91,6 @@ export function PluginDistribution({
   const [selected, setSelected] = useState<string[]>([])
   const [batch, setBatch] = useState(false)
   const [showAll, setShowAll] = useState(false)
-  const [failure, setFailure] = useState("")
   const {
     marketCatalog: catalog,
     marketLoading: loading,
@@ -178,23 +172,8 @@ export function PluginDistribution({
   const labelFor = (id: string) =>
     byId.get(id)?.name ?? pluginsById[id]?.name ?? id
 
-  const prevInstallRef = useRef<typeof install>(null)
-  const notifyInstalled = useEffectEvent((ids: string[]) => {
-    notifyToast(`已完成：${ids.map(labelFor).join("、")}`, {
-      tone: "success",
-    })
-  })
-  useEffect(() => {
-    const prev = prevInstallRef.current
-    prevInstallRef.current = install
-    if (prev?.phase === "running" && install?.phase === "done") {
-      notifyInstalled(install.ids)
-    }
-  }, [install])
-
   const apply = async () => {
     if (!catalog || blocked || busyPlan || !plan.length) return
-    setFailure("")
     try {
       const selection = plan.map(({ id, state }) => ({ id, state }))
       setStarting(true)
@@ -205,7 +184,7 @@ export function PluginDistribution({
       setSelected([])
       setBatch(false)
     } catch (error) {
-      setFailure(feedbackFromError(error).message)
+      notifyToast(feedbackFromError(error).message, { tone: "error" })
       await refreshPluginMarket()
       void followPublishedInstall()
     } finally {
@@ -279,28 +258,37 @@ export function PluginDistribution({
         </div>
       )}
       {install?.phase === "failed" && (
-        <Button
-          className="w-fit"
-          size="sm"
-          variant="outline"
-          disabled={busyPlan}
-          onClick={() =>
-            setReview(
-              install.ids.filter(
-                (id) => !install.results.some((r) => r.id === id && r.ok)
+        <div className="flex items-center gap-1">
+          <Button
+            className="w-fit"
+            size="sm"
+            variant="outline"
+            disabled={busyPlan}
+            onClick={() =>
+              setReview(
+                install.ids.filter(
+                  (id) => !install.results.some((r) => r.id === id && r.ok)
+                )
               )
-            )
-          }
-        >
-          重试失败项
-        </Button>
+            }
+          >
+            重试失败项
+          </Button>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label="关闭重试入口"
+            onClick={dismissPublishedInstall}
+          >
+            <X />
+          </Button>
+        </div>
       )}
       <Dialog
         open={requested === "updates" || !!requested.length}
         onOpenChange={(open) => {
           if (!open) {
             setReview([])
-            setFailure("")
           }
         }}
       >
@@ -369,13 +357,11 @@ export function PluginDistribution({
               {blocked.name} 暂不可用，请检查兼容性、依赖和运行中的任务。
             </p>
           )}
-          {failure && <p role="alert">{failure}</p>}
           <DialogFooter>
             <Button
               variant="ghost"
               onClick={() => {
                 setReview([])
-                setFailure("")
               }}
             >
               {hasPlan ? "取消" : "完成"}
@@ -410,95 +396,67 @@ export function PluginDistribution({
           </AlertDescription>
         </Alert>
       )}
-      {install &&
-        (install.phase === "running" ? (
-          <Card size="sm">
-            <CardHeader>
-              <CardTitle>
-                {install.plugin ? labelFor(install.plugin) : "正在安装插件"}
-              </CardTitle>
-              <CardDescription
-                role="status"
-                className="flex items-center gap-1.5"
-              >
-                <Spinner />
-                <span>{install.stage}</span>
-              </CardDescription>
-              {install.stage !== "应用构建" && (
-                <CardAction className="self-center">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() =>
-                      void rpcCall("pluginPublishedInstallCancel", {
-                        taskId: install.taskId,
-                      }).catch((error) =>
-                        notifyToast(feedbackFromError(error).message, {
-                          tone: "error",
-                        })
-                      )
-                    }
-                  >
-                    取消任务
-                  </Button>
-                </CardAction>
-              )}
-            </CardHeader>
-            {install.total > 0 && (
-              <CardContent className="flex flex-col gap-2 pt-0">
-                <Progress
-                  className="h-1.5"
-                  aria-label="下载进度"
-                  value={Math.min(
+      {install?.phase === "running" && (
+        <Card size="sm">
+          <CardHeader>
+            <CardTitle>
+              {install.plugin ? labelFor(install.plugin) : "正在安装插件"}
+            </CardTitle>
+            <CardDescription
+              role="status"
+              className="flex items-center gap-1.5"
+            >
+              <Spinner />
+              <span>{install.stage}</span>
+            </CardDescription>
+            {install.stage !== "应用构建" && (
+              <CardAction className="self-center">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    void rpcCall("pluginPublishedInstallCancel", {
+                      taskId: install.taskId,
+                    }).catch((error) =>
+                      notifyToast(feedbackFromError(error).message, {
+                        tone: "error",
+                      })
+                    )
+                  }
+                >
+                  取消任务
+                </Button>
+              </CardAction>
+            )}
+          </CardHeader>
+          {install.total > 0 && (
+            <CardContent className="flex flex-col gap-2 pt-0">
+              <Progress
+                className="h-1.5"
+                aria-label="下载进度"
+                value={Math.min(
+                  100,
+                  Math.round((install.received / install.total) * 100)
+                )}
+              />
+              <div className="flex items-center justify-between text-xs text-muted-foreground tabular-nums">
+                <span>
+                  {(install.received / 1048576).toFixed(1)} /{" "}
+                  {(install.total / 1048576).toFixed(1)} MiB
+                </span>
+                <span>
+                  {Math.min(
                     100,
                     Math.round((install.received / install.total) * 100)
                   )}
-                />
-                <div className="flex items-center justify-between text-xs text-muted-foreground tabular-nums">
-                  <span>
-                    {(install.received / 1048576).toFixed(1)} /{" "}
-                    {(install.total / 1048576).toFixed(1)} MiB
-                  </span>
-                  <span>
-                    {Math.min(
-                      100,
-                      Math.round((install.received / install.total) * 100)
-                    )}
-                    %
-                  </span>
-                </div>
-              </CardContent>
-            )}
-          </Card>
-        ) : (
-          <Alert variant={install.phase === "done" ? "default" : "destructive"}>
-            {install.phase === "done" ? <Check /> : <AlertCircle />}
-            <AlertTitle>
-              {install.phase === "done" ? "操作完成" : "操作未完成"}
-            </AlertTitle>
-            <AlertDescription role="status" className="break-words">
-              {install.error ||
-                install.results.map((item) => (
-                  <div key={item.id} className="min-w-0 break-all">
-                    {labelFor(item.id)} · {item.message}
-                  </div>
-                ))}
-            </AlertDescription>
-            <AlertAction>
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="ghost"
-                aria-label="关闭安装状态"
-                title="关闭"
-                onClick={dismissPublishedInstall}
-              >
-                <X />
-              </Button>
-            </AlertAction>
-          </Alert>
-        ))}
+                  %
+                </span>
+              </div>
+            </CardContent>
+          )}
+        </Card>
+      )}
       {marketError && (market || requested.length > 0) && (
         <Alert>
           <AlertTitle>无法读取官方插件目录</AlertTitle>

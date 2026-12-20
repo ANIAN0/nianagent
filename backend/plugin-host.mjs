@@ -2048,7 +2048,8 @@ export class PluginHost {
               group,
             })
           } else {
-            if (group) await group.activate()
+            // A disabled base updates the installed builds without starting its modules.
+            if (group) await group.activate(false)
             if (build.id === "moon-workbench") {
               const selection = await this.builds.selection(build.id)
               check(

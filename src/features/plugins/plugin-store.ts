@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react"
 import { isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
+import { notifyToast } from "@/components/ui/notification-toast"
 import { feedbackFromError } from "@/lib/operation-issue"
 import { rpcCall, RpcTransportError } from "@/lib/rpc/client"
 import { profileLocalStorage } from "@/lib/rpc/profile-storage"
@@ -542,6 +543,36 @@ let installWatch = 0
 let watchingInstall = false
 let dismissedInstallTaskId = ""
 
+function notifyInstallResult(task: RpcResults["pluginPublishedInstall"]) {
+  const labels = new Map(
+    snapshot.marketCatalog?.items.map((item) => [item.id, item.name] as const)
+  )
+  const label = (id: string) =>
+    labels.get(id) ?? snapshot.pluginsById[id]?.name ?? id
+  if (task.phase === "done") {
+    notifyToast(`已完成：${task.ids.map(label).join("、")}`, {
+      tone: "success",
+    })
+    return
+  }
+  if (task.phase === "cancelled") {
+    notifyToast(task.error || "安装已取消。")
+    return
+  }
+  const failed = task.results.filter((item) => !item.ok)
+  const reasons = [
+    ...new Set(failed.map((item) => item.message).filter(Boolean)),
+  ]
+  notifyToast(
+    failed.length === 1
+      ? `${label(failed[0].id)} 安装失败`
+      : failed.length > 1
+        ? `${failed.length} 个插件未完成安装`
+        : "插件安装失败",
+    { tone: "error", actions: task.error || reasons.join(" ") }
+  )
+}
+
 export function dismissPublishedInstall() {
   dismissedInstallTaskId = snapshot.marketInstall?.taskId ?? ""
   update({ marketInstall: null, marketInstallError: "" })
@@ -577,6 +608,7 @@ export async function followPublishedInstall(
           Boolean(task) &&
           task?.phase !== "running" &&
           task?.taskId === dismissedInstallTaskId
+        const previous = snapshot.marketInstall
         update({
           marketInstall: dismissed ? null : task,
           marketInstallError: "",
@@ -585,6 +617,11 @@ export async function followPublishedInstall(
         if (dismissed) return
         if (task?.phase !== "running") {
           if (task) {
+            if (
+              initial?.taskId === task.taskId ||
+              (previous?.taskId === task.taskId && previous.phase === "running")
+            )
+              notifyInstallResult(task)
             refreshBrowserPlugins()
             void refreshPluginMarket()
           }

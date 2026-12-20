@@ -27,6 +27,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
+import { notifyToast } from "@/components/ui/notification-toast"
 import { Spinner } from "@/components/ui/spinner"
 import { OperationFeedback } from "@/components/feedback/operation-feedback"
 import type { ScheduleRun, ScheduleTask } from "@/contracts/rpc.generated"
@@ -559,6 +560,12 @@ export function SchedulePage({
   useMaintenanceBlocker("schedule-write", "正在保存任务", write.pending)
   const blocked = write.pending || !!write.attempt || frozen
   const runtimeIssue = listing?.value?.runtimeIssue
+  const isolated = runtimeIssue?.code === "schedule_isolated"
+  const isolationNotice = isolated ? runtimeIssue.summary : undefined
+  useEffect(() => {
+    if (isolationNotice)
+      notifyToast(isolationNotice, { id: "schedule-isolated", tone: "warning" })
+  }, [isolationNotice])
   const visibleIssue =
     write.issue ?? (write.attempt && !write.pending ? unknownIssue : undefined)
   const timestamp = write.attempt?.timestamp
@@ -651,11 +658,12 @@ export function SchedulePage({
           新建任务
         </Button>
       </header>
-      {(runtimeIssue || (visibleIssue && !editor && !remove)) && (
+      {((runtimeIssue && !isolated) ||
+        (visibleIssue && !editor && !remove)) && (
         <div className="shrink-0 border-b px-4 py-2 md:px-6">
-          {runtimeIssue && (
+          {runtimeIssue && !isolated && (
             <OperationFeedback
-              title="任务中心宿主"
+              title="任务服务不可用"
               message={runtimeIssue.summary}
               severity={runtimeIssue.severity}
               notify={false}

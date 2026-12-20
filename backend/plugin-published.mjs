@@ -509,14 +509,22 @@ export class PublishedPlugins {
     if (live) this.host.notifyBuildChange()
   }
 
-  async replaceBackend(entry, build) {
+  async replaceBackend(entry, build, activate = entry.enabled) {
     if (entry.state !== "disabled") await this.host.stop(entry)
     this.host.useBackendBuild(entry, build)
-    if (!entry.enabled || !build) return
+    if (!activate || !entry.enabled || !build) return
     entry.warmBuild = true
     try {
       await this.host.start(entry)
-      check(entry.state === "active", entry.error || "工作台后台未通过激活。")
+      check(
+        entry.state === "active",
+        entry.error || "工作台后台未启动，请检查基座和插件状态。"
+      )
+    } catch (error) {
+      throw new Error(
+        `${entry.manifest?.name || entry.id}：${safeError(error)}`,
+        { cause: error }
+      )
     } finally {
       entry.warmBuild = false
     }
@@ -575,13 +583,16 @@ export class PublishedPlugins {
             this.host.usesDevelopment(change.entry)
           )
             continue
-          stopped.push(change)
+          stopped.push({
+            ...change,
+            wasActive: change.entry.state === "active",
+          })
           await this.host.stop(change.entry)
         }
       },
-      activate: async () => {
+      activate: async (start = true) => {
         for (const { entry, app } of stopped)
-          await this.replaceBackend(entry, app)
+          await this.replaceBackend(entry, app, start)
       },
     }
     await replaceJson(
@@ -603,11 +614,27 @@ export class PublishedPlugins {
       )
     } catch (error) {
       const pointer = await this.host.builds.selection("moon-workbench")
+      const failures = []
       if (pointer.buildId !== service.buildId) {
-        for (const { entry, base } of stopped.reverse())
-          await this.replaceBackend(entry, base)
+        // An incompatible previous service can leave enabled modules dormant.
+        // Restore their build without attempting to start them against it.
+        for (const { entry, base, wasActive } of stopped.reverse()) {
+          try {
+            await this.replaceBackend(entry, base, wasActive)
+          } catch (failure) {
+            failures.push(failure)
+          }
+        }
       }
-      if (!pointer.pendingTarget) await this.recoverGroup(true, entries)
+      if (!pointer.pendingTarget && !failures.length)
+        await this.recoverGroup(true, entries).catch((failure) =>
+          failures.push(failure)
+        )
+      if (failures.length)
+        throw new AggregateError(
+          [error, ...failures],
+          `${safeError(error)} 回滚未完成：${safeError(failures[0])}`
+        )
       throw error
     }
     await this.recoverGroup(true, entries)
@@ -756,7 +783,8 @@ export class PublishedPlugins {
         const group = ["moon-workbench", ...pages.map((item) => item.id)]
         try {
           for (const { id } of pages)
-            if (errors.has(id)) throw new Error(errors.get(id))
+            if (errors.has(id))
+              throw new Error(id + " 准备失败：" + errors.get(id))
           await this.marketStep(
             operation,
             "activateWorkbenchGroup",
@@ -766,8 +794,13 @@ export class PublishedPlugins {
           for (const id of group) results.push(success(id))
         } catch (error) {
           errors.set("moon-workbench", safeError(error))
+          // Keep every member retryable, but report the group failure only once.
           for (const id of group)
-            results.push({ id, ok: false, message: safeError(error) })
+            results.push({
+              id,
+              ok: false,
+              message: id === "moon-workbench" ? safeError(error) : "",
+            })
         }
         for (const id of group) grouped.add(id)
       }

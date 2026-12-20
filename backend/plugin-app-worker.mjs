@@ -318,13 +318,12 @@ async function activate(options) {
       }
     },
   })
-  if (
-    typeof application?.close !== "function" ||
-    options.operations.some(
-      (name) => typeof application.operations?.[name]?.execute !== "function"
-    )
+  if (typeof application?.close !== "function")
+    throw new Error("插件后台缺少 close() 方法。")
+  const missing = options.operations.find(
+    (name) => typeof application.operations?.[name]?.execute !== "function"
   )
-    throw new Error("插件进程注册的操作与清单不一致。")
+  if (missing) throw new Error(`插件后台未实现清单中的操作：${missing}。`)
 }
 
 const input = createInterface({ input: process.stdin })
