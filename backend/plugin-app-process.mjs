@@ -800,10 +800,16 @@ export function createProcessApplication(build, runtime, options) {
             const command = args.find(
               (arg) => !["-v", "--verbose", "--headed"].includes(arg)
             )
+            const pair =
+              typeof command === "string" && command === args[0] && typeof args[1] === "string"
+                ? [command, args[1]].join(" ")
+                : undefined
             return JSON.stringify({
-              command: tool.summaryCommands.includes(command)
-                ? command
-                : "unknown",
+              command: tool.summaryCommands.includes(pair)
+                ? pair
+                : tool.summaryCommands.includes(command)
+                  ? command
+                  : "unknown",
               argumentCount: args.length,
               headed: args.includes("--headed"),
               hasStdinText: typeof input?.stdinText === "string",
@@ -851,12 +857,35 @@ export function createProcessApplication(build, runtime, options) {
         return response?.value ?? null
       },
     }),
-    retainForTask() {
+    retainForTask(runId) {
       taskLeases++
       clearTimeout(idle)
-      return () => {
-        taskLeases--
-        scheduleIdle()
+      return async () => {
+        try {
+          const name = spec.sessionHooks?.taskShutdown
+          // Do not wake a released worker just to dispose of a run.
+          if (name && processHandle && !closed && !closing) {
+            await bounded(
+              request(
+                processHandle,
+                "execute",
+                {
+                  name,
+                  input: {},
+                  context: { task: { runId, phase: "shutdown" } },
+                },
+                AbortSignal.timeout(4500)
+              ),
+              5000,
+              "任务资源释放超时。"
+            )
+          }
+        } catch {
+          status = "任务资源释放未确认，请检查插件状态。"
+        } finally {
+          taskLeases--
+          scheduleIdle()
+        }
       }
     },
     workerSummary(pluginId) {

@@ -357,7 +357,7 @@ export class TaskActions {
         resources.push(resource)
       }
       for (const app of new Set(plan.map((p) => p.entry?.application))) {
-        if (app?.retainForTask) releases.push(app.retainForTask())
+        if (app?.retainForTask) releases.push(app.retainForTask(run.id))
       }
       for (const item of plan) {
         const { descriptor: d, step, entry, generation, webGeneration } = item
@@ -381,6 +381,9 @@ export class TaskActions {
           taskRevision: run.taskRevision,
           stepId: step.id,
           attemptId: randomUUID(),
+          outputReferenced: plan.some(({ step: other }) =>
+            other.bindings.some(({ source }) => source.stepId === step.id)
+          ),
           trigger: run.trigger,
         }
         const agent = !entry && d.ref.provider.id === "agent"
@@ -518,7 +521,7 @@ export class TaskActions {
               ).issue),
       }
     } finally {
-      for (const release of releases) release()
+      await Promise.allSettled(releases.map(async (release) => release()))
       for (const resource of resources) this.locks.delete(resource)
     }
   }

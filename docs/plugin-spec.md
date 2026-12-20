@@ -259,6 +259,7 @@ Web SDK 1.4 的 `context.reference` 返回草稿接收结果 `added`、`existing
 ```
 
 - 使用同一份操作清单构建并注册 `operations[name].execute(input, context, signal)`。返回符合 output 的对象。后台入口收到宿主注入的 `context.task`，包含 runId、taskId、taskRevision、stepId、attemptId、trigger。任务不会提供虚构的聊天会话。操作应响应取消并自行检查业务权限。
+- 正式执行时 `context.task.outputReferenced` 表示后续步骤是否绑定了该步输出。需要按运行回收临时资源的按需后台可声明 `moon.sessionHooks.taskShutdown`，指向仅限内部使用的 `toolOnly` 空对象操作，不能作为动作或工具发布。任务结束、失败或取消时，宿主在释放任务租约前向仍在运行的原后台传入 `context.task = { runId, phase: "shutdown" }`，最多等待 5 秒。清理应幂等、响应取消，失败须提供诊断，不改变已执行步骤的结果。插件仍需处理过期与退出清理。
 - 可选 `action.preflight: true` 要求按需后台同时实现 `operations[name].preflight(input, context, signal)`。仅由任务中心在核对及运行前调用，限时 15 秒。默认检查完整的固定输入，禁止动态绑定。仅依赖账号、实例等外部环境的动作可声明 `action.preflight: "environment"`，此时检查始终接收空对象，不能与 pinnedFile 组合。正式执行仍校验完整输入，允许绑定前序输出，插件在写入前须重新比对目标摘要。检查只读，不启动目标、不改变业务数据，返回 `{ fingerprint, summary? }`，分别为依赖状态的 SHA-256 小写十六进制摘要和可选的用户核对文本（不得包含凭据，不写入任务记录），失败使用可安全展示的操作错误。正式执行时 `context.task.fingerprint` 为已核对的摘要。声明 `pinnedFile` 时 `context.task.filePin` 提供规范路径 `path` 与 `sha256`，Windows 受管执行可传给 `host.processes.exec` 的 `filePin` 以锁定原文件。检查方法不作为普通插件操作、Pi 或 MCP 工具发布。
 - `effect` 可取 read、write、launch、execute。仅明确允许 unattended 的动作可以保存排期。可选 resource 为 browser、desktop、process、agent，前两者在同一宿主内按运行互斥。用 pinnedFile 指向要校验内容的固定脚本字段。修改清单、插件构建、配置或已确认脚本后，任务可能需要重新核对并保存。
 - `actionOnly: true` 禁止从普通 pluginCall 调用该操作。不可同时声明为 Pi 工具或 MCP 入口。未声明 action 的操作、toolOnly 操作和会话专属操作不出现在动作目录。旧宿主可能忽略新元数据，专属操作的实现还需检查 context.task。
@@ -273,7 +274,7 @@ Moon 内置 Agent 和外部 MCP 共用插件最终声明的工具。内置 Agent
 
 **最小授权单位是暴露的工具。** 授权一个聚合入口即允许执行它包含的全部操作，帮助工具只提供说明。不同资源、不同共享范围的操作应分别声明。需要单独授权、独立审批或客户端原生参数约束时，保留独立工具。已有工具改为更大范围的入口时使用新名称，旧授权不自动转移。升级后在共享页重新选择新入口，清理不再需要的旧授权。
 
-按需后台可用 `sessionHooks.sharedShutdown` 指向一个 `toolOnly` 空参数操作。MCP 按插件代次、Agent 和凭据隔离，最后一次调用结束后空闲五分钟或已使用的授权被撤销时，宿主用原身份通知后台结束会话。插件在会话期间用 `keepAlive` 保活，关闭时仍须兜底释放。共享工具可声明 `summaryCommands` 固定命令名列表，宿主只提取已声明命令、参数数量、输入方式及结果块长度，不记录参数原文。
+按需后台可用 `sessionHooks.sharedShutdown` 指向一个 `toolOnly` 空参数操作。MCP 按插件代次、Agent 和凭据隔离，最后一次调用结束后空闲五分钟或已使用的授权被撤销时，宿主用原身份通知后台结束会话。插件在会话期间用 `keepAlive` 保活，关闭时仍须兜底释放。共享工具可声明 `summaryCommands` 固定命令名列表，可写成 `主命令 子命令` 精确匹配前两个参数，宿主只提取已声明命令、参数数量、输入方式及结果块长度，不记录参数原文。
 
 ### 可选的命令工具
 
@@ -307,7 +308,7 @@ export const agentTools = createCommandTools(toolContract, {
 
 MCP 服务是核心内置功能（在设置中的“对外 MCP 共享”启用与管理），使用官方服务端 SDK 2.3.1 和 Node 适配 2.1.1：统一 `/mcp` 地址，仅监听 `127.0.0.1` 固定可配置端口，校验 Host、Origin 与独立 bearer token。现代协议由 SDK handler 处理；2025 协议沿 SDK 原生 Streamable HTTP 协议会话处理初始化、取消和工具清单变更通知。协议连接仅服务 MCP，不映射 Moon 聊天或浏览器 session。客户端未刷新工具目录时重新连接；缓存旧名称的调用仍会重新授权。
 
-`OpenCLI` 通过 `opencli__help` 提供指南及固定的 list、browser、cli 查询，通过 `opencli__run` 执行命令，参数为 `arguments` 原生 argv 数组，按 OpenCLI 2.0 接口执行。外部浏览器调用使用 `browser <command> --session <name>` 和原生 `--tab`；Moon 要求已安装程序提供 `--session` 和 `--profile`，不提供旧版位置参数兼容。Moon 不注入或覆盖外部 session，不增加 context_id 或任务会话 API，不因 MCP 断连或插件停用关闭外部已有页面。Moon 内部 Pi 工具继续自动注入其原生 `--session`；只有这些 Moon 创建的 session 进入自身清理清单。两条入口共用执行与截图转换，仅从 `{ ok: true, data: "…" }` 读取截图 base64，保存路径回执仍作为文本返回，图片保留原有大小上限。profile 遵从插件配置，全局管理仍在详情。
+`OpenCLI` 通过 `opencli__help` 提供指南及固定的 list、browser、cli 查询，通过 `opencli__run` 执行命令，参数为 `arguments` 原生 argv 数组，按 OpenCLI 2.0 接口执行。外部浏览器调用使用 `browser <command> --session <name>` 和原生 `--tab`；Moon 要求已安装程序提供 `--session` 和 `--profile`，不提供旧版位置参数兼容。Moon 不注入或覆盖外部 session，不增加 context_id 或任务会话 API，不因 MCP 断连或插件停用关闭外部已有页面。Moon 内部 Pi 工具继续自动注入其原生 `--session`；聊天结束时仅释放 Moon 创建的内部会话。任务中心独立分配临时 session，按已核对的连接、原生标签页及落地地址填写，运行结束释放临时页面。仅用于打开的页面留给用户。两条入口共用执行与截图转换，仅从 `{ ok: true, data: "…" }` 读取截图 base64，保存路径回执仍作为文本返回，图片保留原有大小上限。profile 遵从插件配置，全局管理仍在详情。
 
 每个 Agent 使用独立凭据，共用全局工具授权。有效 Token 明文保存在独立的凭据登记表。列表不返回 Token，本机设置页可按身份及凭据标识查看、复制和生成客户端配置。轮换或撤销时移除失效 Token。轮换必须同时匹配当前有效的 actorId 和 credentialId。撤销后不接受新调用，已接受的操作不保证回滚。
 
