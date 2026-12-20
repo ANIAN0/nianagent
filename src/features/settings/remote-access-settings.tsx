@@ -906,7 +906,7 @@ function Devices() {
                   <Button
                     size="sm"
                     aria-label={`信任设备 ${item.id.slice(0, 12)}`}
-                    disabled={busy || !item.online || !!readError}
+                    disabled={busy || !!readError}
                     onClick={() => void act("trust", item.id)}
                   >
                     信任

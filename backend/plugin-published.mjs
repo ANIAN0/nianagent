@@ -5,7 +5,11 @@ import { createHash, randomUUID } from "node:crypto"
 import { check, identifier, samePath, safeError } from "./plugin-primitives.mjs"
 import { replaceJson } from "./atomic-file.mjs"
 import { fetchMarketResource, fetchPinnedPlugin } from "./plugin-artifacts.mjs"
-import { readPluginBuild, currentHostVersion, satisfiesMinVersion } from "./plugin-builds.mjs"
+import {
+  readPluginBuild,
+  currentHostVersion,
+  satisfiesMinVersion,
+} from "./plugin-builds.mjs"
 import { operationError, publicFailure } from "./operation-issue.mjs"
 import { currentTraceId } from "./request-context.mjs"
 

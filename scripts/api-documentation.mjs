@@ -774,6 +774,53 @@ export function createApiDocumentation() {
       }
     )
   }
+  for (const [id, title, request, response, effect] of [
+    [
+      "desktop_pending",
+      "读取桌面待处理提醒",
+      empty,
+      { type: "array" },
+      "读取当前主窗口待确认的桌面提醒与导航请求。",
+    ],
+    [
+      "desktop_received",
+      "确认已接收桌面提醒",
+      object({ ids: { type: "array", items: str("条目编号") } }, ["ids"]),
+      nullValue,
+      "向原生收件箱回执已接收的提醒编号并撤下系统通知。",
+    ],
+    [
+      "pet_overlay_approvals",
+      "从浮窗打开待审批视图",
+      empty,
+      nullValue,
+      "唤醒主窗口并投递待审批导航请求。",
+    ],
+  ]) {
+    register(
+      id,
+      {
+        title,
+        request,
+        response,
+        effect,
+        module: "桌面提醒",
+        input: [],
+        example: {},
+        condition: "通过 Moon 桌面窗口调用。",
+        errors: "唤醒主窗口失败时返回具体错误。",
+        result: "桌面提醒队列结果或空值。",
+      },
+      {
+        kind: "desktop",
+        module: "桌面提醒",
+        source: "src-tauri/src/desktop_inbox.rs",
+        storage: "内存队列",
+        responsibility: "统一管理桌面插件提醒、系统通知与主窗口导航回执。",
+        consumers: consumers(id),
+      }
+    )
+  }
   const entry = readFileSync(
     resolve(projectRoot, "src-tauri/src/lib.rs"),
     "utf8"

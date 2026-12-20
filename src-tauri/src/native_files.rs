@@ -172,51 +172,7 @@ fn same_metadata(a: &fs::Metadata, b: &fs::Metadata) -> bool {
         && a.modified().ok() == b.modified().ok()
         && a.created().ok() == b.created().ok()
 }
-#[derive(PartialEq)]
-struct ExportTarget {
-    identity: (u64, u64),
-    size: u64,
-    modified: std::time::SystemTime,
-}
-
-fn export_target(path: &Path) -> DesktopResult<Option<ExportTarget>> {
-    let invalid = || failure("另存目标不可确认，请重新选择普通文件。");
-    let meta = match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        result => result.map_err(|_| invalid())?,
-    };
-    if !meta.is_file() || meta.permissions().readonly() {
-        return Err(invalid());
-    }
-    #[cfg(windows)]
-    let identity = {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Storage::FileSystem::{
-            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
-        };
-        let file = File::open(path).map_err(|_| invalid())?;
-        let mut info = BY_HANDLE_FILE_INFORMATION::default();
-        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
-            return Err(invalid());
-        }
-        (
-            u64::from(info.dwVolumeSerialNumber),
-            (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
-        )
-    };
-    #[cfg(unix)]
-    let identity = {
-        use std::os::unix::fs::MetadataExt;
-        (meta.dev(), meta.ino())
-    };
-    Ok(Some(ExportTarget {
-        identity,
-        size: meta.len(),
-        modified: meta.modified().map_err(|_| invalid())?,
-    }))
-}
-
-fn publish(from: &Path, to: &Path, replace: bool) -> std::io::Result<()> {
+fn publish(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
@@ -229,7 +185,7 @@ fn publish(from: &Path, to: &Path, replace: bool) -> std::io::Result<()> {
             MoveFileExW(
                 from.as_ptr(),
                 to.as_ptr(),
-                MOVEFILE_WRITE_THROUGH | if replace { MOVEFILE_REPLACE_EXISTING } else { 0 },
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
             )
         } == 0
         {
@@ -239,12 +195,7 @@ fn publish(from: &Path, to: &Path, replace: bool) -> std::io::Result<()> {
     }
     #[cfg(not(windows))]
     {
-        if replace {
-            fs::rename(from, to)
-        } else {
-            fs::hard_link(from, to)?;
-            fs::remove_file(from)
-        }
+        fs::rename(from, to)
     }
 }
 #[tauri::command]
@@ -280,7 +231,6 @@ pub async fn file_export(input: FileExportInput) -> DesktopResult<Option<String>
                 .file_name()
                 .ok_or_else(|| failure("保存文件名无效。"))?,
         );
-        let original = export_target(&destination)?;
         let temporary = parent.join(format!(".moon-export-{}.tmp", uuid::Uuid::new_v4()));
         let mut staging_created = false;
         let result = (|| {
@@ -328,10 +278,7 @@ pub async fn file_export(input: FileExportInput) -> DesktopResult<Option<String>
             }
             drop(target);
             drop(source);
-            if export_target(&destination)? != original {
-                return Err(failure("另存目标已变化，未覆盖，请重新选择保存位置。"));
-            }
-            publish(&temporary, &destination, original.is_some())
+            publish(&temporary, &destination)
                 .map_err(|_| failure("保存目标无法发布，原目标保留。"))?;
             Ok(Some(storage::text(&destination)))
         })();

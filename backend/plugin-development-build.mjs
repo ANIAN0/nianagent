@@ -161,7 +161,7 @@ async function runBuild(id, directory, script, signal) {
   } catch (error) {
     signal.throwIfAborted()
     if (error.code === "ENOENT")
-      throw new Error("找不到 pnpm，请检查 Moon 的开发环境。")
+      throw new Error("找不到 pnpm，请检查 Moon 的开发环境。", { cause: error })
     throw error
   } finally {
     await processes.stop(true)

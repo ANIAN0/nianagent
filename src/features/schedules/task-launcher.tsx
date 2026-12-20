@@ -109,12 +109,13 @@ export function TaskLauncher({
   useEffect(() => {
     if (!open) return
     const controller = new AbortController()
-    setRows([])
-    select(undefined)
-    setError("")
-    setLoading(true)
     const timer = setTimeout(() => {
       const { signal } = controller
+      if (signal.aborted) return
+      setRows([])
+      select(undefined)
+      setError("")
+      setLoading(true)
       void Promise.allSettled([
         rpcCall(
           "scheduleList",
@@ -124,10 +125,12 @@ export function TaskLauncher({
         rpcCall("scheduleApps", { query }, signal),
       ]).then(([tasks, apps]) => {
         if (signal.aborted) return
-        setRows([
+        const nextRows = [
           ...(tasks.status === "fulfilled" ? tasks.value.items : []),
           ...(apps.status === "fulfilled" ? apps.value.items : []),
-        ])
+        ]
+        setRows(nextRows)
+        if (nextRows[0]) select(rowKey(nextRows[0]))
         const failed = [tasks, apps].find((r) => r.status === "rejected")
         if (failed?.status === "rejected")
           setError(feedbackFromError(failed.reason).message)
@@ -143,9 +146,7 @@ export function TaskLauncher({
     results.current?.children[selected]?.scrollIntoView({ block: "nearest" })
   }, [selected])
   const activeKey = rows[selected] && rowKey(rows[selected])
-  useEffect(() => {
-    if (!loading && activeKey && !selection) select(activeKey)
-  }, [activeKey, selection, loading])
+  if (!loading && activeKey && !selection) select(activeKey)
   async function run(row: Row) {
     if (sending.current || write.pending) return
     sending.current = true

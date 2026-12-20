@@ -365,7 +365,8 @@ export async function connectRemote(
     }
     current.onerror = () => {
       if (closed || socket !== current) return
-      connectionIssue = "连接失败，请检查网络和电脑端 Moon 的「设置 → 远程访问」。"
+      connectionIssue =
+        "连接失败，请检查网络和电脑端 Moon 的「设置 → 远程访问」。"
       status(false, connectionIssue, {
         phase: "reconnecting",
         deviceId: clientDeviceId || undefined,

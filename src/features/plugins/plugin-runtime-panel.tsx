@@ -329,7 +329,10 @@ export function PluginRuntimePanel({
                 </AlertDescription>
               </Alert>
             ) : !rows.length ? (
-              <p role="status" className="py-6 text-center text-muted-foreground">
+              <p
+                role="status"
+                className="py-6 text-center text-muted-foreground"
+              >
                 {snapshot ? "暂无运行中的服务" : "读取中…"}
               </p>
             ) : (

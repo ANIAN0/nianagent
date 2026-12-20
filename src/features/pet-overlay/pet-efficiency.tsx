@@ -73,8 +73,11 @@ function useClipboard(refreshKey: number) {
   useEffect(() => {
     let closed = false
     let running = false
-    setResult(undefined)
-    setError("")
+    queueMicrotask(() => {
+      if (closed) return
+      setResult(undefined)
+      setError("")
+    })
     let pending = false
     let status: Status | undefined
     let fallback = false

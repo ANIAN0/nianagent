@@ -7,7 +7,10 @@ import { withRequestContext } from "./request-context.mjs"
 const path = "/pluginCall"
 const pluginIdentifier = /^[a-z][a-z0-9-]{0,63}$/
 
-export async function startWorkbenchRpc(call, token = randomBytes(32).toString("base64url")) {
+export async function startWorkbenchRpc(
+  call,
+  token = randomBytes(32).toString("base64url")
+) {
   const expected = Buffer.from(token)
   let closed = false
   const server = createServer(async (req, res) => {

@@ -133,6 +133,9 @@ export async function activate(host) {
     await storage.writeJson(clientsFile, { serverId, clients: [...ids] })
     if (serverId === identity.serverId) trustedClients = ids
   }
+  // 待确认设备短时内存缓存（5 分钟 TTL）：手机切后台短暂断线时桌面仍可点击「信任」。
+  const pendingTtlMs = 5 * 60 * 1000
+  const pendingClients = new Map()
   const peers = new Map(),
     selected = new Map()
   let control,
@@ -175,9 +178,30 @@ export async function activate(host) {
         .filter((peer) => peer.online)
         .map((peer) => peer.clientId)
     )
+  const prunePending = (onlineClients = onlineDevices(), now = Date.now()) => {
+    let removed = false
+    for (const id of onlineClients) {
+      if (!trustedClients.has(id)) pendingClients.set(id, now + pendingTtlMs)
+    }
+    for (const [id, expiresAt] of pendingClients) {
+      if (
+        trustedClients.has(id) ||
+        (expiresAt <= now && !onlineClients.has(id))
+      ) {
+        pendingClients.delete(id)
+        removed = true
+      }
+    }
+    return removed
+  }
+  const activePendingIds = (onlineClients = onlineDevices()) => {
+    prunePending(onlineClients)
+    return new Set(pendingClients.keys())
+  }
   const status = () => {
     const devices = onlineDevices()
     const clients = [...devices].filter((id) => trustedClients.has(id)).length
+    const pending = activePendingIds(devices).size
     const url = new URL("/moon", origin)
     url.hash = new URLSearchParams({
       server: identity.serverId,
@@ -188,7 +212,7 @@ export async function activate(host) {
       online,
       issue: connectionStatus(),
       clients,
-      pending: devices.size - clients,
+      pending,
       url: online ? url.href : "",
     }
   }
@@ -407,6 +431,8 @@ export async function activate(host) {
             })
             peer.clientId = clientId
             peer.ready = true
+            if (!trustedClients.has(clientId))
+              pendingClients.set(clientId, Date.now() + pendingTtlMs)
             host.emit?.("state-changed", {})
             clearTimeout(handshakeTimer)
             void send({
@@ -454,6 +480,8 @@ export async function activate(host) {
       channel?.close()
       if (peers.get(connectionId) === peer) peers.delete(connectionId)
       if (context) {
+        if (pendingClients.has(context.clientId))
+          pendingClients.set(context.clientId, Date.now() + pendingTtlMs)
         if (!onlineDevices().has(context.clientId))
           selected.delete(context.clientId)
         host.emit?.("state-changed", {})
@@ -537,6 +565,7 @@ export async function activate(host) {
     online = false
     retryAt = Infinity
     clearInterval(heartbeat)
+    pendingClients.clear()
     closePeers()
     control?.terminate()
     keys.secretKey.fill(0)
@@ -544,6 +573,8 @@ export async function activate(host) {
   // Scope timers only run while active. A disconnect during resume keeps
   // its deadline and is picked up once the host accepts work again.
   const stopRetry = scope.setInterval(() => {
+    if (pendingClients.size > 0 && prunePending())
+      host.emit?.("state-changed", {})
     if (Date.now() >= retryAt) connect()
   }, 500)
   scope.onDispose(close)
@@ -553,11 +584,14 @@ export async function activate(host) {
   connect()
   const devicesSnapshot = () => {
     const onlineClients = onlineDevices()
+    const pendingIds = activePendingIds(onlineClients)
     return {
       items: [
-        ...[...onlineClients]
-          .filter((id) => !trustedClients.has(id))
-          .map((id) => ({ id, state: "pending", online: true })),
+        ...[...pendingIds].map((id) => ({
+          id,
+          state: "pending",
+          online: onlineClients.has(id),
+        })),
         ...[...trustedClients].map((id) => ({
           id,
           state: "trusted",
@@ -594,11 +628,13 @@ export async function activate(host) {
         execute: serialize(async (input) => {
           const id = String(input?.id || "")
           if (!/^[A-Za-z0-9_-]{43}$/.test(id)) throw new Error("设备标识无效。")
-          if (!onlineDevices().has(id) || trustedClients.has(id))
+          const pendingIds = activePendingIds(onlineDevices())
+          if (!pendingIds.has(id) || trustedClients.has(id))
             throw new Error("该设备不在待确认列表中。")
           const next = new Set(trustedClients)
           next.add(id)
           await saveClients(next)
+          pendingClients.delete(id)
           for (const peer of peers.values())
             if (peer.ready && peer.clientId === id) peer.notifyTrusted?.()
           host.emit?.("state-changed", {})
@@ -609,10 +645,15 @@ export async function activate(host) {
         execute: serialize(async (input) => {
           const id = String(input?.id || "")
           if (!/^[A-Za-z0-9_-]{43}$/.test(id)) throw new Error("设备标识无效。")
-          if (!trustedClients.has(id)) throw new Error("该设备不在信任列表中。")
-          const next = new Set(trustedClients)
-          next.delete(id)
-          await saveClients(next)
+          const wasTrusted = trustedClients.has(id)
+          const wasPending = pendingClients.delete(id)
+          if (!wasTrusted && !wasPending)
+            throw new Error("该设备不在信任列表中。")
+          if (wasTrusted) {
+            const next = new Set(trustedClients)
+            next.delete(id)
+            await saveClients(next)
+          }
           // 未信任即断开；再次连接需重新本机确认。
           for (const peer of peers.values())
             if (peer.ready && peer.clientId === id) peer.close()
@@ -635,6 +676,7 @@ export async function activate(host) {
           await secrets.setGroup("identity", nextIdentity)
           // 重置身份即清空允许表：所有设备需凭新链接重新本机确认。
           trustedClients.clear()
+          pendingClients.clear()
           retryAt = Infinity
           clearInterval(heartbeat)
           closePeers()

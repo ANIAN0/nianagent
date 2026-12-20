@@ -344,8 +344,10 @@ export function ActionSteps({
                   !schema.fixed &&
                   (agent
                     ? name === "prompt"
-                    : step.action.provider.kind === "plugin" &&
-                      action.effect !== "execute")
+                    : (step.action.provider.kind === "host" &&
+                        step.action.provider.id === "system") ||
+                      (step.action.provider.kind === "plugin" &&
+                        action.effect !== "execute"))
                 const current = step.args[name]
                 const value = String(current ?? "")
                 const set = (v: string) =>

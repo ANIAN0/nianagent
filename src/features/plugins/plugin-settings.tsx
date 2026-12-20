@@ -451,7 +451,10 @@ function PluginInstalledRow({
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 title={plugin.name} className="truncate text-sm leading-5 font-medium text-foreground">
+            <h2
+              title={plugin.name}
+              className="truncate text-sm leading-5 font-medium text-foreground"
+            >
               {plugin.name}
             </h2>
             {pluginState(plugin).development && (
@@ -484,7 +487,9 @@ function PluginInstalledRow({
           <PluginOpenButton
             variant="outline"
             external={page.host === "workbench" || page.host === "native"}
-            pending={pending === "openWorkbench" || pending === "openApplication"}
+            pending={
+              pending === "openWorkbench" || pending === "openApplication"
+            }
             disabled={!!pending || !!taskLabel(task)}
             onClick={onOpen}
           />
@@ -593,7 +598,9 @@ function RemovePluginDialog({
           </AlertDialogTitle>
           <AlertDialogDescription>
             {plugin.removableBuild
-              ? pluginState(plugin).linked ? "将停用插件、移除正式版并解除开发关联。源码、配置和业务数据保留。" : "将停用插件并移除安装版本，保留插件配置和业务数据。"
+              ? pluginState(plugin).linked
+                ? "将停用插件、移除正式版并解除开发关联。源码、配置和业务数据保留。"
+                : "将停用插件并移除安装版本，保留插件配置和业务数据。"
               : plugin.sourceKind === "local"
                 ? "将从列表移除此来源，原文件会保留。"
                 : "将移除此来源及已安装的插件包。"}
@@ -603,7 +610,8 @@ function RemovePluginDialog({
           <Alert>
             <AlertTitle>请先移除以下应用</AlertTitle>
             <AlertDescription className="wrap-anywhere">
-              {dependents.map((item) => item.name).join("、")}。已停用的应用仍依赖此服务。
+              {dependents.map((item) => item.name).join("、")}
+              。已停用的应用仍依赖此服务。
             </AlertDescription>
           </Alert>
         )}
@@ -915,7 +923,8 @@ export function PluginWorkbench({ active }: { active: boolean }) {
   const openPlugin = (plugin: PluginDescriptor) => {
     const page = pluginLaunchTarget(plugin)
     if (!page) return
-    if (page.host === "native") return void apply(() => openNativeApplication(plugin))
+    if (page.host === "native")
+      return void apply(() => openNativeApplication(plugin))
     const open = () => {
       if (page.host === "workbench")
         return apply(() => openWorkbenchPage(plugin.id, page.id))

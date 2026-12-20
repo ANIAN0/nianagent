@@ -56,7 +56,8 @@ function parseSemver(version) {
 
 export function satisfiesMinVersion(actual, minimum) {
   if (minimum === undefined) return true
-  if (typeof minimum !== "string" || !/^\d+\.\d+\.\d+$/.test(minimum)) return false
+  if (typeof minimum !== "string" || !/^\d+\.\d+\.\d+$/.test(minimum))
+    return false
   const current = parseSemver(actual)
   const required = parseSemver(minimum)
   if (!current || !required) return false
@@ -69,8 +70,10 @@ export function satisfiesMinVersion(actual, minimum) {
 export async function checkMinimumHost(moon) {
   if (moon.minHostVersion === undefined) return
   const version = await currentHostVersion()
-  check(satisfiesMinVersion(version, moon.minHostVersion),
-    `插件要求 Moon ${moon.minHostVersion} 及以上版本（当前 ${version}）。`)
+  check(
+    satisfiesMinVersion(version, moon.minHostVersion),
+    `插件要求 Moon ${moon.minHostVersion} 及以上版本（当前 ${version}）。`
+  )
 }
 
 export const buildIdentifier = /^[a-zA-Z0-9_-]{1,100}$/
@@ -428,7 +431,9 @@ async function packageMetadata(directory, allowIncompatible = false) {
                 tool.summaryCommands.every(
                   (name) =>
                     typeof name === "string" &&
-                    /^[a-z][a-z0-9_-]{0,63}(?: [a-z][a-z0-9_-]{0,63})?$/.test(name)
+                    /^[a-z][a-z0-9_-]{0,63}(?: [a-z][a-z0-9_-]{0,63})?$/.test(
+                      name
+                    )
                 ),
               "摘要命令必须为固定的操作名列表。"
             )
@@ -471,8 +476,10 @@ async function packageMetadata(directory, allowIncompatible = false) {
               Object.hasOwn(operations, moon.sessionHooks.taskShutdown) &&
               operations[moon.sessionHooks.taskShutdown].toolOnly === true &&
               !operations[moon.sessionHooks.taskShutdown].action &&
-              !(operations[moon.sessionHooks.taskShutdown].input.required?.length) &&
-              !(operations[moon.sessionHooks.taskShutdown].output.required?.length) &&
+              !operations[moon.sessionHooks.taskShutdown].input.required
+                ?.length &&
+              !operations[moon.sessionHooks.taskShutdown].output.required
+                ?.length &&
               !(moon.piTools ?? []).some(
                 (t) => t.operation === moon.sessionHooks.taskShutdown
               ))) &&

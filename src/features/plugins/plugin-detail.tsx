@@ -444,7 +444,9 @@ export function PluginDetail({
               <PluginOpenButton
                 variant="default"
                 external={page.host === "workbench" || page.host === "native"}
-                pending={pending === "openWorkbench" || pending === "openApplication"}
+                pending={
+                  pending === "openWorkbench" || pending === "openApplication"
+                }
                 disabled={busy}
                 onClick={onOpen}
               />

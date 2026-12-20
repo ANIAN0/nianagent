@@ -150,7 +150,9 @@ export function PetBubbleWindow() {
               >
                 <strong title={bubble.projectName}>
                   <span className="truncate">{bubble.projectName}</span>
-                  <span className="shrink-0">· {bubble.sourceLabel} 已回复</span>
+                  <span className="shrink-0">
+                    · {bubble.sourceLabel} 已回复
+                  </span>
                 </strong>
                 <p className="pet-speech-text">{bubble.preview}</p>
               </Button>

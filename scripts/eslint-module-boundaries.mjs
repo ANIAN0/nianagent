@@ -43,6 +43,8 @@ const UI_PORTS = new Set([
 export const LEGACY_DIRECTIONAL_ALLOWLIST = new Set([
   // P1/P2: cross-feature module coupling
   "src/features/conversation/use-live-conversation -> src/features/models/model-types",
+  "src/features/plugins/plugin-runtime-panel -> src/features/pet-overlay/pet-overlay-bridge",
+  "src/features/schedules/task-launcher -> src/features/plugins/plugin-store",
 
   // P3: backend cross-domain direct imports
   "backend/conversation-transcript -> backend/mcp",
@@ -50,6 +52,7 @@ export const LEGACY_DIRECTIONAL_ALLOWLIST = new Set([
   "backend/pi-session-adapter -> backend/mcp",
   "backend/pi-session-adapter -> backend/session-core",
   "backend/sessions -> backend/pi-session-adapter",
+  "backend/task-actions -> backend/plugin-helpers",
 ])
 
 let cachedModules

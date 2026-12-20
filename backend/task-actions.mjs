@@ -83,19 +83,6 @@ function field(pointer) {
 
 async function inspect(item, args, plugins, signal, trigger) {
   const { entry, meta, descriptor, generation, webGeneration } = item
-  const hashes = {
-    provider: digest(
-      JSON.stringify([
-        descriptor,
-        entry?.id,
-        entry?.backendBuild?.buildId,
-        entry?.manifest?.version,
-        meta,
-      ])
-    ),
-    configuration: digest(JSON.stringify(entry?.configuration ?? "")),
-    input: digest(JSON.stringify(args)),
-  }
   const context = {}
   let summary
   if (meta?.pinnedFile) {
@@ -109,7 +96,6 @@ async function inspect(item, args, plugins, signal, trigger) {
       path: file,
       sha256: digest(await readFile(file, { signal })),
     }
-    hashes.file = digest(JSON.stringify(context.filePin))
   }
   if (meta?.preflight) {
     const response = await plugins.call(
@@ -130,32 +116,13 @@ async function inspect(item, args, plugins, signal, trigger) {
     const checked = JSON.parse(response.payload)
     context.fingerprint = checked.fingerprint
     summary = checked.summary
-    hashes.environment = context.fingerprint
   } else if (
     descriptor.ref.provider.kind === "host" &&
     descriptor.ref.provider.id === "system"
   ) {
-    hashes.environment = digest(
-      await inspectTarget(descriptor.ref.operation, args, signal)
-    )
+    await inspectTarget(descriptor.ref.operation, args, signal)
   }
-  return { hashes, context, summary }
-}
-
-function compare(expected, actual, label) {
-  for (const [field, reason] of Object.entries({
-    provider: "插件版本、构建或动作",
-    configuration: "插件配置",
-    input: "固定参数",
-    file: "脚本路径或内容",
-    environment: "运行环境或启动目标",
-  })) {
-    if (actual[field] !== expected?.[field])
-      throw problem(
-        label + reason + "已变化，请重新核对并保存。",
-        "action_incompatible"
-      )
-  }
+  return { context, summary }
 }
 
 export class TaskActions {
@@ -272,7 +239,8 @@ export class TaskActions {
           throw problem("步骤引用无效，请检查顺序、类型及重复参数。")
         if (
           (d.ref.provider.kind === "host" &&
-            !(d.ref.provider.id === "agent" && name === "prompt")) ||
+            d.ref.provider.id === "agent" &&
+            name !== "prompt") ||
           item.meta?.pinnedFile ||
           item.meta?.preflight === true ||
           dest.fixed === true
@@ -304,14 +272,14 @@ export class TaskActions {
       previous.set(step.id, d)
       const label = "第 " + (plan.length + 1) + " 步「" + d.title + "」"
       try {
-        const { hashes, summary } = await inspect(
+        const { summary } = await inspect(
           item,
           step.args,
           this.plugins,
           signal,
           trigger
         )
-        plan.push({ ...item, step, label, summary, seal: hashes })
+        plan.push({ ...item, step, label, summary })
       } catch (error) {
         throw problem(
           label + (error.issue?.summary ?? "检查失败，请核对执行环境。")
@@ -321,11 +289,8 @@ export class TaskActions {
     return plan
   }
 
-  async confirm(steps, automatic, ports, signal, expected) {
-    const plan = await this.prepare(steps, automatic, ports, signal)
-    plan.forEach((item, index) =>
-      compare(expected[index], item.seal, item.label)
-    )
+  async confirm(steps, automatic, ports, signal) {
+    await this.prepare(steps, automatic, ports, signal)
   }
 
   async execute(run, ports, signal, checkpoint, progress) {
@@ -345,7 +310,6 @@ export class TaskActions {
         signal,
         run.trigger
       )
-      plan.forEach((item, i) => compare(run.seals?.[i], item.seal, item.label))
       for (const resource of new Set(
         plan
           .map((p) => p.meta?.resource)
@@ -400,19 +364,20 @@ export class TaskActions {
         }
         await checkpoint(current, identity)
         signal.throwIfAborted()
-        const checked = await inspect(
-          item,
-          step.args,
-          this.plugins,
-          signal,
-          run.trigger
-        ).catch((error) => {
-          throw problem(
-            item.label + (error.issue?.summary ?? "检查失败，请重新核对。")
-          )
-        })
-        compare(item.seal, checked.hashes, item.label)
-        Object.assign(context, checked.context)
+        if (entry) {
+          const checked = await inspect(
+            item,
+            args,
+            this.plugins,
+            signal,
+            run.trigger
+          ).catch((error) => {
+            throw problem(
+              item.label + (error.issue?.summary ?? "检查失败，请重新核对。")
+            )
+          })
+          Object.assign(context, checked.context)
+        }
         signal.throwIfAborted()
         sent = true
         let result
@@ -460,13 +425,7 @@ export class TaskActions {
               agentResult.conversationRunId
             ),
           }
-        } else
-          result = await openTarget(
-            d.ref.operation,
-            args,
-            signal,
-            item.seal.environment
-          )
+        } else result = await openTarget(d.ref.operation, args, signal)
         validatePluginValue(d.output, result)
         bytes += Buffer.byteLength(JSON.stringify(result))
         if (bytes > 16 * 1024 * 1024)

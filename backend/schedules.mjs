@@ -137,7 +137,6 @@ export class ScheduleService {
     if (this.reviews.size >= 128)
       this.reviews.delete(this.reviews.keys().next().value)
     this.reviews.set(approval, {
-      seals: plan.map((item) => item.seal),
       stepTitles: plan.map((item) => item.descriptor.title),
       fingerprint: reviewFingerprint(definition),
       until: Date.now() + 15 * 60000,
@@ -388,7 +387,12 @@ export class ScheduleService {
         }
         let receipt = result
         if (result.state === "committed" && result.result?.name) {
-          const { steps, prompt, approval, ...summary } = result.result
+          const {
+            steps: _steps,
+            prompt: _prompt,
+            approval: _approval,
+            ...summary
+          } = result.result
           receipt = { ...result, result: summary }
         }
         data.receipts.push({ fingerprint, savedAt: now, receipt })
@@ -424,15 +428,13 @@ export class ScheduleService {
         steps,
         timing.kind !== "manual",
         this.ports,
-        signal,
-        review.seals
+        signal
       )
       return {
         name,
         steps,
         timing,
         skipMissed,
-        seals: review.seals,
         stepTitles: review.stepTitles,
       }
     }
@@ -533,17 +535,6 @@ export class ScheduleService {
         const task = taskFor(data, id, expectedRevision)
         if (task.state === "manual")
           throw scheduleError("manual", "请先设置排期。")
-        if (
-          !paused &&
-          data.runs.some(
-            (run) =>
-              run.taskId === id && run.status === "unknown" && !run.acknowledged
-          )
-        )
-          throw scheduleError(
-            "unconfirmed",
-            "请先在运行记录中核对结果未知的任务。"
-          )
         const state = paused ? "paused" : "active"
         if (task.state === state || (paused && task.state === "ended"))
           return this.projectTask(task, data.runs)
@@ -573,16 +564,6 @@ export class ScheduleService {
       signal,
       (data) => {
         const task = taskFor(data, id, expectedRevision)
-        if (
-          data.runs.some(
-            (run) =>
-              run.taskId === id && run.status === "unknown" && !run.acknowledged
-          )
-        )
-          throw scheduleError(
-            "unconfirmed",
-            "删除前请先核对结果未知的运行记录。"
-          )
         if (
           data.runs.some((run) => run.taskId === id && inFlightScheduleRun(run))
         )
@@ -616,7 +597,6 @@ export class ScheduleService {
         ...run,
         definition: defOf(task),
         epoch: this.epoch,
-        seals: task.seals,
         progress: [],
       }
     if (skipped) return { ...run, status: "skipped", finishedAt: iso(now) }
@@ -647,16 +627,6 @@ export class ScheduleService {
       (data, now) => {
         const task = taskFor(data, id, expectedRevision)
         this.ensureOwner()
-        if (
-          data.runs.some(
-            (run) =>
-              run.taskId === id && run.status === "unknown" && !run.acknowledged
-          )
-        )
-          throw scheduleError(
-            "unconfirmed",
-            "请先在运行记录中核对上次执行结果。"
-          )
         if (data.ownerEpoch !== this.epoch)
           throw scheduleError(
             "ownership_lost",

@@ -5,10 +5,7 @@ import { homedir } from "node:os"
 import { spawn } from "node:child_process"
 import { createHash, createHmac, randomBytes } from "node:crypto"
 import { access, mkdir, readFile, unlink, writeFile } from "node:fs/promises"
-import {
-  portIsFree,
-  killProcessTree as killTree,
-} from "./plugin-processes.mjs"
+import { portIsFree, killProcessTree as killTree } from "./plugin-processes.mjs"
 import {
   acceptsWorkbenchData,
   createWorkbenchUpgradeStore,
@@ -49,7 +46,12 @@ const exists = async (path) => {
 const pause = (ms) =>
   new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
 
-export function createWorkbenchSupervisor(plugins, logs, callPlugin, applications = () => []) {
+export function createWorkbenchSupervisor(
+  plugins,
+  logs,
+  callPlugin,
+  applications = () => []
+) {
   const { dataDirs } = existingWorkbenchData(plugins)
   const settingsFile = workbenchSettingsFile(plugins)
   const invitations = join(plugins, "workbench-invitations")
@@ -92,24 +94,34 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin, application
     return token ? { "x-moon-workbench-token": token } : {}
   }
   const runtimeFile = join(invitations, `runtime-${process.pid}.json`)
-  const directories = () => Object.fromEntries(
-    applications().map(({ module, directory }) => [module, directory])
-  )
+  const directories = () =>
+    Object.fromEntries(
+      applications().map(({ module, directory }) => [module, directory])
+    )
   const effectiveDirs = () => {
     const current = directories()
-    return Object.fromEntries(Object.entries(dataDirs).map(([key, fallback]) =>
-      [key, current[key] || fallback]))
+    return Object.fromEntries(
+      Object.entries(dataDirs).map(([key, fallback]) => [
+        key,
+        current[key] || fallback,
+      ])
+    )
   }
   let guard = ""
   let publishing = Promise.resolve()
   function publishRuntime() {
     const snapshot = { directories: { ...dataDirs, ...directories() }, guard }
-    publishing = publishing.catch(() => {}).then(() => replaceJson(runtimeFile, snapshot))
+    publishing = publishing
+      .catch(() => {})
+      .then(() => replaceJson(runtimeFile, snapshot))
     return publishing
   }
 
   async function checkCompatibleData(release, target = undefined) {
-    const actual = await createWorkbenchUpgradeStore(plugins, effectiveDirs()).version(target)
+    const actual = await createWorkbenchUpgradeStore(
+      plugins,
+      effectiveDirs()
+    ).version(target)
     check(
       acceptsWorkbenchData(release, actual),
       `现有工作台数据版本为 ${actual}，所选构建不可安全写入。`
@@ -183,14 +195,21 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin, application
   let releasing
   let closing
   const activeModules = new Set()
-  const moduleNames = () => new Set([
-    ...applications().filter(app => app.enabled).map(app => app.module),
-    ...[...activeModules].map(token => token.description),
-  ])
+  const moduleNames = () =>
+    new Set([
+      ...applications()
+        .filter((app) => app.enabled)
+        .map((app) => app.module),
+      ...[...activeModules].map((token) => token.description),
+    ])
   const observers = new Set()
   const notifyAvailability = () => {
     for (const listener of observers) {
-      try { listener() } catch { /* disconnected desktop */ }
+      try {
+        listener()
+      } catch {
+        /* disconnected desktop */
+      }
     }
   }
   const lifecycle = new AbortController()
@@ -266,16 +285,21 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin, application
       redirect: "error",
       headers: { "x-moon-workbench-challenge": challenge },
     })
-    const body = response.ok && await response.json()
+    const body = response.ok && (await response.json())
     const identity = body?.developmentId
     check(
-      body?.app === "moon-workbench" && body.protocol === 1 &&
-        typeof identity === "string" && /^workbench-dev-[a-f0-9]{32}$/.test(identity),
+      body?.app === "moon-workbench" &&
+        body.protocol === 1 &&
+        typeof identity === "string" &&
+        /^workbench-dev-[a-f0-9]{32}$/.test(identity),
       "该地址不是工作台开发服务，请使用最新启动命令。"
     )
-    const token = current?.token ?? await readFile(
-      join(homedir(), ".moon", "workbench-dev", `${identity}.key`), "utf8"
-    )
+    const token =
+      current?.token ??
+      (await readFile(
+        join(homedir(), ".moon", "workbench-dev", `${identity}.key`),
+        "utf8"
+      ))
     const proof = createHmac("sha256", token)
       .update(`health:${challenge}:${identity}:${port}:${body.pid}`)
       .digest("base64url")
@@ -291,9 +315,7 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin, application
       (!candidate ||
         (body.protocol === 1 && body.developmentId === candidate.identity)) &&
       (!release || body.buildId === release.buildId) &&
-      [...moduleNames()].every((name) =>
-        body.modules?.includes(name)
-      ) &&
+      [...moduleNames()].every((name) => body.modules?.includes(name)) &&
       (!pluginRelease || body.protocol === pluginRelease.protocol) &&
       ((!candidate && !body.projectDataRoot) ||
         (body.skillManagementVersion === 1 &&
@@ -305,7 +327,8 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin, application
         return (
           typeof actual === "string" &&
           isAbsolute(actual) &&
-          (relative(actual, directory) === "" || (unlinked && relative(actual, dataDirs[kind]) === ""))
+          (relative(actual, directory) === "" ||
+            (unlinked && relative(actual, dataDirs[kind]) === ""))
         )
       })
     return matches && Number.isSafeInteger(body.pid) && body.pid > 0
@@ -548,12 +571,20 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin, application
       body = (await developmentHealth(development.port, 5000, development)).body
     } else {
       const response = await fetch(`${baseUrl()}/api/health`, {
-        headers: requestHeaders(), redirect: "error", signal: AbortSignal.timeout(5000),
+        headers: requestHeaders(),
+        redirect: "error",
+        signal: AbortSignal.timeout(5000),
       })
-      body = response.ok && await response.json()
+      body = response.ok && (await response.json())
     }
-    const count = module === "*" ? body.activeWrites : (body.moduleWrites?.[module] ?? body.activeWrites)
-    check(count === 0, "工作台仍有写请求或后台任务，或无法确认空闲，请稍后重试。")
+    const count =
+      module === "*"
+        ? body.activeWrites
+        : (body.moduleWrites?.[module] ?? body.activeWrites)
+    check(
+      count === 0,
+      "工作台仍有写请求或后台任务，或无法确认空闲，请稍后重试。"
+    )
   }
 
   async function withIdle(module, action) {
@@ -571,7 +602,7 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin, application
     }
   }
 
-  const stopIdleChild = () => child ? withIdle("*", stopChild) : stopChild()
+  const stopIdleChild = () => (child ? withIdle("*", stopChild) : stopChild())
 
   const restartChild = async () => {
     if (development) {
@@ -599,7 +630,8 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin, application
   const ensureRunning = async () => {
     await loadSettings()
     await releasing
-    if (closed || changing || guard === "*" || recovery || unverifiedData) return false
+    if (closed || changing || guard === "*" || recovery || unverifiedData)
+      return false
     if (development) {
       external = true
       const previous = running
@@ -761,7 +793,9 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin, application
 
   return {
     checkCompatibleData,
-    get managedRunning() { return Boolean(child) },
+    get managedRunning() {
+      return Boolean(child)
+    },
     resumeManaged() {
       return change(async () => {
         if (child || development) return
@@ -771,14 +805,24 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin, application
     },
     stopManaged(instance) {
       return change(async () => {
-        if (external && !development && !child && instance === `external:${startedAt}`) {
+        if (
+          external &&
+          !development &&
+          !child &&
+          instance === `external:${startedAt}`
+        ) {
           external = false
           running = false
           attempted = false
           return
         }
-        check(child && !external && !development && `${child.pid}:${startedAt}` === instance,
-          "共享工作台实例已变化，请刷新。")
+        check(
+          child &&
+            !external &&
+            !development &&
+            `${child.pid}:${startedAt}` === instance,
+          "共享工作台实例已变化，请刷新。"
+        )
         await stopIdleChild()
         attempted = false
         issue = ""
@@ -791,7 +835,9 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin, application
       if (Object.hasOwn(dataDirs, module))
         await checkCompatibleData(pluginRelease, { module, directory })
     },
-    get developmentConnected() { return !!development },
+    get developmentConnected() {
+      return !!development
+    },
     async installedBuildId() {
       try {
         return (await installedRelease())?.buildId ?? ""
@@ -810,7 +856,10 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin, application
       return {
         dataRoot: resolve(plugins, ".."),
         ...(installedBuildId && { installedBuildId }),
-        ...(candidate && { developmentId: candidate.identity, developmentPort: candidate.port }),
+        ...(candidate && {
+          developmentId: candidate.identity,
+          developmentPort: candidate.port,
+        }),
         developmentConnected,
         running: candidate ? developmentConnected : running,
         statusLabel: snapshot?.statusLabel ?? "已停止",
@@ -819,29 +868,49 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin, application
     async connectDevelopment(port, expectedInstance) {
       return change(async () => {
         if (expectedInstance !== undefined)
-          check(development?.identity === expectedInstance, "工作台连接已变化，请刷新。")
+          check(
+            development?.identity === expectedInstance,
+            "工作台连接已变化，请刷新。"
+          )
         if (!port && !development) return
         check(!recovery && !unverifiedData, "请先完成共享工作台迁移恢复。")
         let candidate = null
         if (port) {
-          const result = await developmentHealth(port, 30000, null).catch((error) => {
-            if (error.code === "ENOENT")
-              throw new Error("未找到当前用户的工作台实例，请重启工作台开发服务。")
-            if (error instanceof TypeError || error instanceof SyntaxError || error.name === "TimeoutError")
-              throw new Error("无法连接工作台，请检查启动命令和本机地址后重试。")
-            throw error
-          })
+          const result = await developmentHealth(port, 30000, null).catch(
+            (error) => {
+              if (error.code === "ENOENT")
+                throw new Error(
+                  "未找到当前用户的工作台实例，请重启工作台开发服务。"
+                )
+              if (
+                error instanceof TypeError ||
+                error instanceof SyntaxError ||
+                error.name === "TimeoutError"
+              )
+                throw new Error(
+                  "无法连接工作台，请检查启动命令和本机地址后重试。"
+                )
+              throw error
+            }
+          )
           check(
             matchingProcess(result.body, port, result.candidate, null),
             "工作台数据目录或模块与当前 Moon 不匹配，请检查开发服务的数据目录。"
           )
           await checkCompatibleData(null)
-          check(result.body.activeWrites === 0, "开发工作台仍有写请求或后台任务，请稍后重试。")
+          check(
+            result.body.activeWrites === 0,
+            "开发工作台仍有写请求或后台任务，请稍后重试。"
+          )
           candidate = result.candidate
         }
         if (candidate && candidate.token === development?.token) return
-        const file = candidate && join(invitations,
-          `rpc-${createHash("sha256").update(candidate.token).digest("hex")}.json`)
+        const file =
+          candidate &&
+          join(
+            invitations,
+            `rpc-${createHash("sha256").update(candidate.token).digest("hex")}.json`
+          )
         // Freeze the incoming standalone server before switching its data roots.
         if (file) await replaceJson(file + ".pending", { pid: process.pid })
         try {
@@ -858,14 +927,25 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin, application
           running = false
           if (candidate) {
             const nonce = randomBytes(32).toString("base64url")
-            const sign = (text) => createHmac("sha256", candidate.token).update(text).digest("base64url")
-            const rpc = await startWorkbenchRpc(callPlugin, sign(`rpc:${nonce}`))
+            const sign = (text) =>
+              createHmac("sha256", candidate.token)
+                .update(text)
+                .digest("base64url")
+            const rpc = await startWorkbenchRpc(
+              callPlugin,
+              sign(`rpc:${nonce}`)
+            )
             try {
               // The paired dev server has the link token. Never persist its RPC credential.
               const url = rpc.env.MOON_CORE_RPC_URL
               const signature = sign(`endpoint:${nonce}:${url}`)
               await publishRuntime()
-              await replaceJson(file, { url, nonce, signature, pid: process.pid })
+              await replaceJson(file, {
+                url,
+                nonce,
+                signature,
+                pid: process.pid,
+              })
               developmentRpc = { file, rpc }
             } catch (error) {
               rpc.close()
@@ -1055,7 +1135,9 @@ export function createWorkbenchSupervisor(plugins, logs, callPlugin, application
     resolvedBaseUrl,
     verifiedSessionUrl,
     notifyAvailability,
-    get availableForEvents() { return running && !changing && !closed },
+    get availableForEvents() {
+      return running && !changing && !closed
+    },
     observeAvailability(listener) {
       observers.add(listener)
       return () => observers.delete(listener)

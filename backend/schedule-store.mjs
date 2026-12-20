@@ -81,10 +81,7 @@ function validateDocument(data, isolate = false) {
       if (
         (task.timing.kind === "manual") !== (task.state === "manual") ||
         (task.steps
-          ? !task.steps.length ||
-            !Array.isArray(task.seals) ||
-            task.seals.length !== task.steps.length ||
-            task.seals.some((seal) => !/^[a-f0-9]{64}$/.test(seal?.provider))
+          ? !task.steps.length
           : !task.prompt ||
             !task.workspaceId ||
             !task.connectionId ||
@@ -117,10 +114,7 @@ function validateDocument(data, isolate = false) {
         assertSchema(schemas.ScheduleDefinition, run.definition)
         if (
           !run.epoch ||
-          (run.definition.steps &&
-            (!Array.isArray(run.seals) ||
-              !Array.isArray(run.progress) ||
-              run.seals.length !== run.definition.steps.length)) ||
+          (run.definition.steps && !Array.isArray(run.progress)) ||
           (!run.definition.steps && (!run.sessionId || !run.clientRequestId))
         )
           throw new Error("invalid run identity")

@@ -139,13 +139,17 @@ export class PluginHost {
           )
         }
       },
-      () => [...this.entries.values()]
-        .filter(entry => entry.manifest?.workbenchModule)
-        .map(entry => ({
-          module: entry.manifest.workbenchModule,
-          directory: this.dataDirectory(entry),
-          enabled: entry.enabled && !entry.incompatibleReason && entry.state !== "failed",
-        }))
+      () =>
+        [...this.entries.values()]
+          .filter((entry) => entry.manifest?.workbenchModule)
+          .map((entry) => ({
+            module: entry.manifest.workbenchModule,
+            directory: this.dataDirectory(entry),
+            enabled:
+              entry.enabled &&
+              !entry.incompatibleReason &&
+              entry.state !== "failed",
+          }))
     )
     // G16 拆分：共享工具网关（②）独立模块；宿主仅保留薄委托
     this.sharedToolGateway = createSharedToolGateway({
@@ -641,7 +645,10 @@ export class PluginHost {
         if (this.baseBuild(entry) && build.incompatibleReason)
           throw new Error("开发版本不兼容，已保留正式版。")
         if (record.dataDirectory && build.manifest.workbenchModule)
-          await this.workbench.checkDirectory(build.manifest.workbenchModule, record.dataDirectory)
+          await this.workbench.checkDirectory(
+            build.manifest.workbenchModule,
+            record.dataDirectory
+          )
         const saved = configuration.entries[id]
         if (saved) Object.assign(entry, saved)
         else if (!this.baseBuild(entry))
@@ -662,7 +669,9 @@ export class PluginHost {
     for (const entry of this.entries.values()) {
       if (!entry.enabled || !entry.backendBuild?.standalone) continue
       try {
-        await this.workbench.selectRelease(entry.backendBuild.standalone, { startup: true })
+        await this.workbench.selectRelease(entry.backendBuild.standalone, {
+          startup: true,
+        })
       } catch (error) {
         entry.buildError = safeError(error)
         entry.incompatibleReason = "workbench_data_incompatible"
@@ -1145,7 +1154,8 @@ export class PluginHost {
   async uninstallBuild(entry, expectation, signal) {
     const module = entry.manifest?.workbenchModule
     const result = await this.workbench.withIdle(module, () =>
-      this.removeBuild(entry, expectation, signal))
+      this.removeBuild(entry, expectation, signal)
+    )
     if (module) await this.workbench.releaseUnused()
     return result
   }
@@ -1359,9 +1369,14 @@ export class PluginHost {
   }
 
   async applyDevelopment(entry, record, build, ...options) {
-    const module = build?.manifest.workbenchModule || entry.manifest?.workbenchModule
+    const module =
+      build?.manifest.workbenchModule || entry.manifest?.workbenchModule
     await this.workbench.withIdle(module, async () => {
-      if (module) await this.workbench.checkDirectory(module, record?.dataDirectory || join(this.directory, entry.id))
+      if (module)
+        await this.workbench.checkDirectory(
+          module,
+          record?.dataDirectory || join(this.directory, entry.id)
+        )
       await this.switchDevelopment(entry, record, build, ...options)
     })
     if (module && !entry.enabled) await this.workbench.releaseUnused()
@@ -1666,7 +1681,11 @@ export class PluginHost {
     const result = await this.workbench.openPage(page.path)
     signal?.throwIfAborted()
     if (expected !== undefined || expectedWeb !== undefined)
-      this.checkBuildExpectation(this.entryForIdentity(pluginId), expected, expectedWeb)
+      this.checkBuildExpectation(
+        this.entryForIdentity(pluginId),
+        expected,
+        expectedWeb
+      )
     check(
       entry.enabled &&
         entry.state === "active" &&
@@ -2473,8 +2492,13 @@ export class PluginHost {
             operation: "$workbenchModules",
             running: this.workbench.availableForEvents,
             modules: [...this.entries.values()]
-              .filter(item => item.enabled && item.state === "active" && item.manifest?.workbenchModule)
-              .map(item => item.manifest.workbenchModule),
+              .filter(
+                (item) =>
+                  item.enabled &&
+                  item.state === "active" &&
+                  item.manifest?.workbenchModule
+              )
+              .map((item) => item.manifest.workbenchModule),
           })
           let overlayListener
           let ownsOverlay = false
@@ -2517,10 +2541,17 @@ export class PluginHost {
                   payload.message.length > 180 ||
                   !Number.isSafeInteger(payload.revision) ||
                   payload.revision < 1 ||
-                  !mergePluginContributions(entry.manifest, entry.webBuild?.manifest).some(
-                    item => item.kind === "page" && item.host === "workbench" && item.id === payload.pageId
+                  !mergePluginContributions(
+                    entry.manifest,
+                    entry.webBuild?.manifest
+                  ).some(
+                    (item) =>
+                      item.kind === "page" &&
+                      item.host === "workbench" &&
+                      item.id === payload.pageId
                   )
-                ) return
+                )
+                  return
                 payload = {
                   pageId: payload.pageId,
                   target: payload.target,
@@ -2535,8 +2566,11 @@ export class PluginHost {
                 event: {
                   type: "plugin-event",
                   pluginId: entry.id,
-                  ...(overlay && {generation}),
-                  ...(event === "workbench.notice" && {generation, webGeneration: entry.webGeneration}),
+                  ...(overlay && { generation }),
+                  ...(event === "workbench.notice" && {
+                    generation,
+                    webGeneration: entry.webGeneration,
+                  }),
                   event,
                   payload,
                 },
@@ -2565,7 +2599,10 @@ export class PluginHost {
               : setScreenPinHotkeysEnabled,
             onScreenPinHotkey: delivery?.subscribe ?? onScreenPinHotkey,
             onOverlayAction: (listener) => {
-              check(ownsOverlay && !overlayListener, "桌面浮窗监听已失效或重复。")
+              check(
+                ownsOverlay && !overlayListener,
+                "桌面浮窗监听已失效或重复。"
+              )
               overlayListener = listener
               listener(workbenchState())
               return () => {
@@ -2597,30 +2634,58 @@ export class PluginHost {
             },
             overlayPanel: process.env.MOON_DESKTOP_PID
               ? async (action, params) => {
-                  if (!ownsOverlay && ["destroy", "typing.disable", "bubble.hide"].includes(action)) return
+                  if (
+                    !ownsOverlay &&
+                    ["destroy", "typing.disable", "bubble.hide"].includes(
+                      action
+                    )
+                  )
+                    return
                   check(ownsOverlay, "浮窗提供者已变更。")
                   if (action === "session.open") {
-                    check(typeof params?.id === "string" && /^[a-zA-Z0-9:_-]{8,160}$/.test(params.id),
-                      "无效的会话标识。")
-                    const sessions = [...this.entries.values()].find(item => item.enabled &&
-                      item.state === "active" && item.manifest?.workbenchModule === "sessions")
+                    check(
+                      typeof params?.id === "string" &&
+                        /^[a-zA-Z0-9:_-]{8,160}$/.test(params.id),
+                      "无效的会话标识。"
+                    )
+                    const sessions = [...this.entries.values()].find(
+                      (item) =>
+                        item.enabled &&
+                        item.state === "active" &&
+                        item.manifest?.workbenchModule === "sessions"
+                    )
                     check(sessions, "请先启用会话工作台。")
                     const sessionGeneration = sessions.generation
                     await sessions.application?.warm?.()
-                    const { url } = await this.workbench.openPage("/sessions/" + encodeURIComponent(params.id))
-                    check(ownsOverlay && entry.generation === generation, "浮窗提供者已变更。")
-                    check(sessions.state === "active" && sessions.generation === sessionGeneration,
-                      "会话工作台已变化，请重试。")
+                    const { url } = await this.workbench.openPage(
+                      "/sessions/" + encodeURIComponent(params.id)
+                    )
+                    check(
+                      ownsOverlay && entry.generation === generation,
+                      "浮窗提供者已变更。"
+                    )
+                    check(
+                      sessions.state === "active" &&
+                        sessions.generation === sessionGeneration,
+                      "会话工作台已变化，请重试。"
+                    )
                     return overlayPanel("browser.open", { url })
                   }
                   check(action !== "browser.open", "请使用会话打开入口。")
-                  if (action === "hotkeys.enable" || action === "hotkeys.disable") return
+                  if (
+                    action === "hotkeys.enable" ||
+                    action === "hotkeys.disable"
+                  )
+                    return
                   if (action === "main.open" && params?.route === "project") {
                     const project = await this.petProjectForTarget(
                       params.projectId,
                       params.cwd
                     )
-                    check(ownsOverlay && entry.generation === generation, "浮窗提供者已变更。")
+                    check(
+                      ownsOverlay && entry.generation === generation,
+                      "浮窗提供者已变更。"
+                    )
                     await overlayPanel(
                       "main.open",
                       project
@@ -2632,7 +2697,10 @@ export class PluginHost {
                           }
                         : { route: "main" }
                     )
-                    check(project?.id, "未定位到已登记项目，请检查项目管理插件及项目目录。")
+                    check(
+                      project?.id,
+                      "未定位到已登记项目，请检查项目管理插件及项目目录。"
+                    )
                     return
                   }
                   if (
@@ -2642,7 +2710,10 @@ export class PluginHost {
                     return overlayPanel(action, params)
                   }
                   const project = await this.petProject(true)
-                  check(ownsOverlay && entry.generation === generation, "浮窗提供者已变更。")
+                  check(
+                    ownsOverlay && entry.generation === generation,
+                    "浮窗提供者已变更。"
+                  )
                   return overlayPanel(
                     "main.open",
                     project
@@ -2670,46 +2741,65 @@ export class PluginHost {
             const switches = this.ports.switchControl
             const scope = entry.runtime.scope
             const owner = switches.createSwitchOwner(entry.id, generation)
-            const available = () => ownsOverlay && entry.enabled && entry.generation === generation &&
-              scope.phase === "active" && !this.closed && !this.frozen
+            const available = () =>
+              ownsOverlay &&
+              entry.enabled &&
+              entry.generation === generation &&
+              scope.phase === "active" &&
+              !this.closed &&
+              !this.frozen
             let pending = Promise.resolve()
             let unsubscribe
             let stopModules
-            await switches.enablePluginSwitch("overlayHotkeys", owner, async (enabled) => {
-              ownsOverlay = enabled
-              if (!enabled) {
-                unsubscribe?.()
-                stopModules?.()
-                overlayListener = undefined
-                const results=await Promise.allSettled([overlayPanel("hotkeys.disable"), overlayPanel("destroy")])
-                const errors=results.filter(r=>r.status==="rejected").map(r=>safeError(r.reason))
-                if(errors.length) throw new Error(errors.join("。"))
-                return
-              }
-              unsubscribe = onOverlayAction((message) => {
-                if (!available()) return
-                if (!["pet.panel", "pet.shape"].includes(message.action)) {
-                  overlayListener?.(message)
+            await switches.enablePluginSwitch(
+              "overlayHotkeys",
+              owner,
+              async (enabled) => {
+                ownsOverlay = enabled
+                if (!enabled) {
+                  unsubscribe?.()
+                  stopModules?.()
+                  overlayListener = undefined
+                  const results = await Promise.allSettled([
+                    overlayPanel("hotkeys.disable"),
+                    overlayPanel("destroy"),
+                  ])
+                  const errors = results
+                    .filter((r) => r.status === "rejected")
+                    .map((r) => safeError(r.reason))
+                  if (errors.length) throw new Error(errors.join("。"))
                   return
                 }
-                pending = pending.then(async () => {
+                unsubscribe = onOverlayAction((message) => {
                   if (!available()) return
-                  if (!entry.application && entry.starting) await entry.starting
-                  if (!available()) return
-                  const target = entry.application ?? application
-                  await target?.warm?.()
-                  if (!available()) return
-                  check(overlayListener, "桌面浮窗尚未就绪。")
-                  overlayListener(message)
-                }).catch(error => {
-                  if (available()) common.emit("desktop.error", safeError(error))
+                  if (!["pet.panel", "pet.shape"].includes(message.action)) {
+                    overlayListener?.(message)
+                    return
+                  }
+                  pending = pending
+                    .then(async () => {
+                      if (!available()) return
+                      if (!entry.application && entry.starting)
+                        await entry.starting
+                      if (!available()) return
+                      const target = entry.application ?? application
+                      await target?.warm?.()
+                      if (!available()) return
+                      check(overlayListener, "桌面浮窗尚未就绪。")
+                      overlayListener(message)
+                    })
+                    .catch((error) => {
+                      if (available())
+                        common.emit("desktop.error", safeError(error))
+                    })
                 })
-              })
-              stopModules = this.workbench.observeAvailability(() => {
-                if (available()) overlayListener?.(workbenchState())
-              })
-              await overlayPanel("hotkeys.enable")
-            }, scope)
+                stopModules = this.workbench.observeAvailability(() => {
+                  if (available()) overlayListener?.(workbenchState())
+                })
+                await overlayPanel("hotkeys.enable")
+              },
+              scope
+            )
           }
           const timeout = Math.min(
             Math.max(entry.manifest.activationTimeout ?? 30000, 1000),
@@ -2780,8 +2870,13 @@ export class PluginHost {
                 const deliver = (action) => {
                   pending = pending.then(async () => {
                     try {
-                      await delivery.deliver(action, () => application.warm(), available)
-                      if (deliveryError && entry.error === deliveryError) entry.error = ""
+                      await delivery.deliver(
+                        action,
+                        () => application.warm(),
+                        available
+                      )
+                      if (deliveryError && entry.error === deliveryError)
+                        entry.error = ""
                       deliveryError = undefined
                     } catch (error) {
                       if (!available()) return
@@ -3243,7 +3338,10 @@ export class PluginHost {
     try {
       const targetPlugin = this.petProjectManagerPlugin()
       if (!targetPlugin) return
-      if (projectId && (await this.projects.list()).some(item => item.id === projectId)) {
+      if (
+        projectId &&
+        (await this.projects.list()).some((item) => item.id === projectId)
+      ) {
         return { id: projectId, ...targetPlugin }
       }
       if (cwd) {
@@ -3385,10 +3483,16 @@ export class PluginHost {
             await staged.commit()
           } catch (error) {
             const failures = [error]
-            await staged.discard().catch(failure => failures.push(failure))
-            await transition.restore().catch(failure => failures.push(failure))
+            await staged.discard().catch((failure) => failures.push(failure))
+            await transition
+              .restore()
+              .catch((failure) => failures.push(failure))
             if (failures.length > 1)
-              throw new AggregateError(failures, failures.map(safeError).join("；"), { cause: error })
+              throw new AggregateError(
+                failures,
+                failures.map(safeError).join("；"),
+                { cause: error }
+              )
             throw error
           }
         } else await replaceJson(this.file, document, { signal })
@@ -3515,79 +3619,119 @@ export class PluginHost {
     let stopped = false
     let selected = false
     let wasRunning = false
-    await this.workbench.withIdle(module, () => this.mutate(async (document) => {
-      assertBuild()
-      if (enabled && this.declaredCapabilities(entry).backend?.includes("desktop.petOverlay")) {
-        const other = [...this.entries.values()].find(candidate =>
-          candidate !== entry && candidate.manifest &&
-          (document.entries[candidate.id]?.enabled ?? candidate.enabled) &&
-          this.declaredCapabilities(candidate).backend?.includes("desktop.petOverlay"))
-        check(!other, "已有桌面浮窗提供者，请先停用 " + (other?.manifest?.name || other?.id || "当前插件") + "。")
-      }
-      if ((document.entries[id]?.revision || 0) !== revision) {
-        const latest = document.entries[id]
-        if (latest) Object.assign(entry, latest)
-        else entry.revision = 0
-        this.notifyBuildChange({
-          type: "plugin-updated",
-          plugin: this.descriptor(entry),
-        })
-        throw operationError(
-          "plugin_revision_conflict",
-          "插件配置已变化，请重新读取。",
-          "reload"
-        )
-      }
-      if (enabled && !entry.managed && !entry.backendBuild) {
-        await this.resolveImport(entry)
-        // 内容指纹随启用落库：下次加载据此核对来源是否变化。
-        const record = document.imports.find((item) => item.id === id)
-        if (record && entry.integrity) record.integrity = entry.integrity
-      }
-      document.entries[id] = {
-        policyOverride: entry.policyOverride,
-        enabled,
-        configuration,
-        revision: revision + 1,
-      }
-    }, signal, true, async () => {
-      Object.assign(entry, { enabled, configuration, revision: revision + 1, error: "", state: "disabled" })
-      if (enabled) await this.start(entry)
-      else await this.staticServices.retire(entry.id)
-    }, {
-      apply: async () => {
-        if (release) {
-          await this.workbench.assertGroupIdle()
-          wasRunning = this.workbench.managedRunning
-        }
-        previous = { state: entry.state, error: entry.error, enabled: entry.enabled }
-        await this.stop(entry)
-        stopped = true
-        if (release) {
-          await this.workbench.selectRelease(enabled ? release : null)
-          selected = true
-        }
-      },
-      restore: async () => {
-        if (!stopped) return
-        try {
-          if (selected) {
-            await this.workbench.selectRelease(previous.enabled ? release : null)
-            if (wasRunning) await this.workbench.resumeManaged()
+    await this.workbench.withIdle(module, () =>
+      this.mutate(
+        async (document) => {
+          assertBuild()
+          if (
+            enabled &&
+            this.declaredCapabilities(entry).backend?.includes(
+              "desktop.petOverlay"
+            )
+          ) {
+            const other = [...this.entries.values()].find(
+              (candidate) =>
+                candidate !== entry &&
+                candidate.manifest &&
+                (document.entries[candidate.id]?.enabled ??
+                  candidate.enabled) &&
+                this.declaredCapabilities(candidate).backend?.includes(
+                  "desktop.petOverlay"
+                )
+            )
+            check(
+              !other,
+              "已有桌面浮窗提供者，请先停用 " +
+                (other?.manifest?.name || other?.id || "当前插件") +
+                "。"
+            )
           }
-          if (previous.state === "active") {
-            await this.start(entry)
-            check(entry.state === "active", entry.error || "原插件未能恢复。")
-          } else if (previous.state === "failed") Object.assign(entry, previous)
-        } catch (error) {
-          entry.state = "failed"
-          entry.error = safeError(error)
-          throw error
-        } finally {
-          this.notifyBuildChange()
+          if ((document.entries[id]?.revision || 0) !== revision) {
+            const latest = document.entries[id]
+            if (latest) Object.assign(entry, latest)
+            else entry.revision = 0
+            this.notifyBuildChange({
+              type: "plugin-updated",
+              plugin: this.descriptor(entry),
+            })
+            throw operationError(
+              "plugin_revision_conflict",
+              "插件配置已变化，请重新读取。",
+              "reload"
+            )
+          }
+          if (enabled && !entry.managed && !entry.backendBuild) {
+            await this.resolveImport(entry)
+            // 内容指纹随启用落库：下次加载据此核对来源是否变化。
+            const record = document.imports.find((item) => item.id === id)
+            if (record && entry.integrity) record.integrity = entry.integrity
+          }
+          document.entries[id] = {
+            policyOverride: entry.policyOverride,
+            enabled,
+            configuration,
+            revision: revision + 1,
+          }
+        },
+        signal,
+        true,
+        async () => {
+          Object.assign(entry, {
+            enabled,
+            configuration,
+            revision: revision + 1,
+            error: "",
+            state: "disabled",
+          })
+          if (enabled) await this.start(entry)
+          else await this.staticServices.retire(entry.id)
+        },
+        {
+          apply: async () => {
+            if (release) {
+              await this.workbench.assertGroupIdle()
+              wasRunning = this.workbench.managedRunning
+            }
+            previous = {
+              state: entry.state,
+              error: entry.error,
+              enabled: entry.enabled,
+            }
+            await this.stop(entry)
+            stopped = true
+            if (release) {
+              await this.workbench.selectRelease(enabled ? release : null)
+              selected = true
+            }
+          },
+          restore: async () => {
+            if (!stopped) return
+            try {
+              if (selected) {
+                await this.workbench.selectRelease(
+                  previous.enabled ? release : null
+                )
+                if (wasRunning) await this.workbench.resumeManaged()
+              }
+              if (previous.state === "active") {
+                await this.start(entry)
+                check(
+                  entry.state === "active",
+                  entry.error || "原插件未能恢复。"
+                )
+              } else if (previous.state === "failed")
+                Object.assign(entry, previous)
+            } catch (error) {
+              entry.state = "failed"
+              entry.error = safeError(error)
+              throw error
+            } finally {
+              this.notifyBuildChange()
+            }
+          },
         }
-      },
-    }))
+      )
+    )
     if (module && !enabled) await this.workbench.releaseUnused()
     if (entry.backendBuild?.standalone) await this.syncWorkbenchModules()
     const plugin = this.descriptor(entry)
@@ -4599,12 +4743,20 @@ export class PluginHost {
     this.frozen = false
     this.sharedChanged()
     for (const entry of this.entries.values()) {
-      if (entry.enabled && entry.state === "active" && entry.application?.restoreOverlay) {
+      if (
+        entry.enabled &&
+        entry.state === "active" &&
+        entry.application?.restoreOverlay
+      ) {
         try {
           await entry.application.restoreOverlay()
         } catch (error) {
           entry.error = safeError(error)
-          this.ports.notify?.({ operation: "$desktopPluginError", pluginId: entry.id, message: entry.error })
+          this.ports.notify?.({
+            operation: "$desktopPluginError",
+            pluginId: entry.id,
+            message: entry.error,
+          })
         }
       }
     }

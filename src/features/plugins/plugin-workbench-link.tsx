@@ -29,10 +29,12 @@ export function useWorkbenchDependency(enabled: boolean) {
     if (!enabled || opening) return
     const controller = new AbortController()
     const { signal } = controller
-    setError("")
     void rpcCall("pluginWorkbenchDependency", {}, signal).then(
       (result) => {
-        if (!signal.aborted) setStatus(result)
+        if (!signal.aborted) {
+          setError("")
+          setStatus(result)
+        }
       },
       (failure: unknown) => {
         if (signal.aborted) return

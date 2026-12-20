@@ -31,12 +31,12 @@ export function PendingApprovalsDialog({
   useEffect(() => {
     if (!isTauri()) return
     let disposed = false
-    window.addEventListener("moon-pending-approvals",reload)
+    window.addEventListener("moon-pending-approvals", reload)
     const subscription = listen("moon://open-pending-approvals", () => {
       if (!disposed) reload()
     })
     return () => {
-      window.removeEventListener("moon-pending-approvals",reload)
+      window.removeEventListener("moon-pending-approvals", reload)
       disposed = true
       void subscription.then((stop) => stop())
     }

@@ -93,7 +93,11 @@ export function createWorkbenchUpgradeStore(directory, dataDirs) {
   async function version(target = undefined) {
     // During a directory switch, inspect only the store being replaced.
     if (target && target.module !== "notes") return null
-    const file = join(target?.directory ?? dataDirs.notes, `v${workbenchDataVersion}`, "workbench.db")
+    const file = join(
+      target?.directory ?? dataDirs.notes,
+      `v${workbenchDataVersion}`,
+      "workbench.db"
+    )
     const info = await lstat(file).catch(absent)
     if (!info) return null
     check(

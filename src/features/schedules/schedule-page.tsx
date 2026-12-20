@@ -505,9 +505,11 @@ export function SchedulePage({
   const [selected, setSelected] = useState<string | undefined>(
     () => launchSelection?.id
   )
-  useEffect(() => {
+  const [prevLaunch, setPrevLaunch] = useState(launchSelection)
+  if (launchSelection !== prevLaunch) {
+    setPrevLaunch(launchSelection)
     if (launchSelection) setSelected(launchSelection.id)
-  }, [launchSelection])
+  }
   const [editor, setEditor] = useState<"new" | ScheduleTask>()
   const [copy, setCopy] = useState<ScheduleTask>()
   const [remove, setRemove] = useState<ScheduleTask>()

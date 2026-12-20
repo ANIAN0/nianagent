@@ -394,7 +394,12 @@ export function createProcessApplication(build, runtime, options) {
                 packet.args?.[0] === false) ||
               (packet.group === "desktop" &&
                 packet.key === "overlayPanel" &&
-                ["destroy", "hotkeys.disable", "typing.disable", "bubble.hide"].includes(packet.args?.[0])) ||
+                [
+                  "destroy",
+                  "hotkeys.disable",
+                  "typing.disable",
+                  "bubble.hide",
+                ].includes(packet.args?.[0])) ||
               (packet.group === "workbench" &&
                 (packet.key === "close" ||
                   (packet.key === "connection" && packet.args?.[0] === true))))
@@ -523,7 +528,14 @@ export function createProcessApplication(build, runtime, options) {
                       value,
                     })
                   } catch (error) {
-                    if ((["translationRequest", "screenPinHotkey"].includes(desktopEvents[packet.key]) || (desktopEvents[packet.key]==="overlayAction" && ["pet.panel","pet.shape"].includes(value?.action)))) throw error
+                    if (
+                      ["translationRequest", "screenPinHotkey"].includes(
+                        desktopEvents[packet.key]
+                      ) ||
+                      (desktopEvents[packet.key] === "overlayAction" &&
+                        ["pet.panel", "pet.shape"].includes(value?.action))
+                    )
+                      throw error
                     // Worker exited.
                   }
                 })
@@ -801,7 +813,9 @@ export function createProcessApplication(build, runtime, options) {
               (arg) => !["-v", "--verbose", "--headed"].includes(arg)
             )
             const pair =
-              typeof command === "string" && command === args[0] && typeof args[1] === "string"
+              typeof command === "string" &&
+              command === args[0] &&
+              typeof args[1] === "string"
                 ? [command, args[1]].join(" ")
                 : undefined
             return JSON.stringify({

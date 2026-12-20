@@ -1,8 +1,7 @@
-import { createHash } from "node:crypto"
 import { execFile, spawn } from "node:child_process"
 import { promisify } from "node:util"
-import { stat, realpath } from "node:fs/promises"
-import { basename, isAbsolute, join } from "node:path"
+import { stat } from "node:fs/promises"
+import { isAbsolute, join } from "node:path"
 import { operationError } from "./operation-issue.mjs"
 
 const fail = (summary) => operationError("task_target", summary, "reload")
@@ -14,7 +13,7 @@ const shell = join(
   "v1.0",
   "powershell.exe"
 )
-async function powershell(command, signal, target = "") {
+async function powershell(command, signal, target = "", extraEnv = {}) {
   const { stdout } = await promisify(execFile)(
     shell,
     [
@@ -25,7 +24,7 @@ async function powershell(command, signal, target = "") {
         command,
     ],
     {
-      env: { ...process.env, MOON_OPEN_TARGET: target },
+      env: { ...process.env, MOON_OPEN_TARGET: target, ...extraEnv },
       windowsHide: true,
       timeout: 15000,
       maxBuffer: 4 * 1024 * 1024,
@@ -33,6 +32,12 @@ async function powershell(command, signal, target = "") {
     }
   )
   return stdout
+}
+
+function quoteWinArg(arg) {
+  if (arg === "") return '""'
+  if (!/[\s"]/.test(arg)) return arg
+  return '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1") + '"'
 }
 
 let cache, loading
@@ -121,20 +126,6 @@ export async function launchApp(target, signal) {
   return openTarget("openApp", { target }, signal)
 }
 
-const interpreter =
-  /^(?:cmd|powershell(?:_ise)?|pwsh|wscript|cscript|mshta|node(?:js)?|deno|bun|py|pythonw?[\d.]*|bash|sh|zsh|wsl|perl|ruby|php)(?:\.exe)?$/i
-const script =
-  /\.(?:ps1|psm1|cmd|bat|vbs|vbe|js|jse|mjs|cjs|wsf|wsh|hta|py|pyw|sh|bash|ts|pl|rb)$/i
-function checkInvocation(program, args) {
-  if (
-    script.test(program) ||
-    (args.length && interpreter.test(basename(program)))
-  )
-    throw fail(
-      "请通过脚本动作选择脚本并确认内容，不能使用启动参数直接运行命令。"
-    )
-}
-
 export async function inspectTarget(
   operation,
   { target, args = [], cwd },
@@ -144,87 +135,55 @@ export async function inspectTarget(
   const packaged =
     windows &&
     operation === "openApp" &&
+    typeof target === "string" &&
     target.startsWith("shell:AppsFolder\\")
-  if (operation === "openUrl") {
-    if (!/^https?:\/\//i.test(target) || !URL.canParse(target))
-      throw fail("请输入有效的 HTTP 或 HTTPS 地址。")
-  } else if (packaged) {
-    if (!(await index()).some((app) => app.target === target))
-      throw fail("应用已失效，请重新选择。")
-  } else {
-    const info = isAbsolute(target) && (await stat(target).catch(() => null))
-    if (
-      !info ||
-      !(operation === "openFolder" ? info.isDirectory() : info.isFile())
-    )
-      throw fail("请检查本机文件或文件夹的绝对路径。")
-    if (operation === "openApp" && windows && !/\.(exe|lnk)$/i.test(target))
-      throw fail("请选择 EXE 程序或快捷方式。")
-    if (
-      operation === "openFile" &&
-      (script.test(target) ||
-        /\.(exe|lnk|url|msi|com|scr|pif|reg|scf|application)$/i.test(target))
-    )
-      throw fail("请使用应用或脚本动作打开此文件。")
+  if (target !== undefined) {
+    if (operation === "openUrl") {
+      if (!/^https?:\/\//i.test(target) || !URL.canParse(target))
+        throw fail("请输入有效的 HTTP 或 HTTPS 地址。")
+    } else if (packaged) {
+      if (!(await index()).some((app) => app.target === target))
+        throw fail("应用已失效，请重新选择。")
+    } else {
+      const info = isAbsolute(target) && (await stat(target).catch(() => null))
+      if (
+        !info ||
+        !(operation === "openFolder" ? info.isDirectory() : info.isFile())
+      )
+        throw fail("请检查本机文件或文件夹的绝对路径。")
+      if (operation === "openApp" && windows && !/\.(exe|lnk)$/i.test(target))
+        throw fail("请选择 EXE 程序或快捷方式。")
+    }
   }
-  if (operation === "openFile") {
-    const path = await realpath(target)
-    if (
-      script.test(path) ||
-      /\.(exe|lnk|url|msi|com|scr|pif|reg|scf|application)$/i.test(path)
-    )
-      throw fail("请使用应用或脚本动作打开此文件。")
-    return path
-  }
-  if (operation !== "openApp") return target
-  if ((packaged || (windows && /\.lnk$/i.test(target))) && (args.length || cwd))
-    throw fail("启动参数和工作目录仅适用于直接启动程序。")
-  if (packaged) return target
+  if (operation !== "openApp") return target ?? ""
+  if (packaged && (args.length || cwd))
+    throw fail("启动参数和工作目录仅适用于直接启动程序或快捷方式。")
   if (
     cwd &&
     (!isAbsolute(cwd) || !(await stat(cwd).catch(() => null))?.isDirectory())
   )
     throw fail("请选择有效的工作目录。")
-  const path = await realpath(target)
-  const info = await stat(path)
-  checkInvocation(path, args)
-  let shortcut
-  if (windows && /\.lnk$/i.test(target)) {
-    const data = await powershell(
-      "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:MOON_OPEN_TARGET); " +
-        "ConvertTo-Json -Compress -InputObject @{path=$s.TargetPath;args=$s.Arguments;cwd=$s.WorkingDirectory}",
-      signal,
-      target
-    )
-    shortcut = JSON.parse(data)
-    if (!shortcut.path || /\.lnk$/i.test(shortcut.path))
-      throw fail("无法核对快捷方式，请直接选择目标应用。")
-    checkInvocation(shortcut.path, shortcut.args || "")
-  }
-  return JSON.stringify([
-    path,
-    info.size,
-    info.mtimeMs,
-    shortcut?.path,
-    shortcut?.args,
-    shortcut?.cwd,
-    cwd && (await realpath(cwd)),
-  ])
+  return target ?? ""
 }
 
-export async function openTarget(operation, input, signal, expected) {
-  const identity = await inspectTarget(operation, input, signal)
-  if (
-    expected &&
-    createHash("sha256").update(identity).digest("hex") !== expected
-  )
-    throw fail("启动目标发生变化，请重新核对。")
+export async function openTarget(operation, input, signal) {
+  await inspectTarget(operation, input, signal)
   signal.throwIfAborted()
   const { target, args = [], cwd } = input
   if (operation === "openApp" && (!windows || /\.exe$/i.test(target))) {
     await start(target, args, cwd || undefined)
+  } else if (operation === "openApp" && windows && /\.lnk$/i.test(target)) {
+    await powershell(
+      "(New-Object -ComObject Shell.Application).ShellExecute($env:MOON_OPEN_TARGET, $env:MOON_OPEN_ARGS, $env:MOON_OPEN_CWD)",
+      signal,
+      target,
+      {
+        MOON_OPEN_ARGS: args.map(quoteWinArg).join(" "),
+        MOON_OPEN_CWD: cwd || "",
+      }
+    )
   } else if (args.length || cwd)
-    throw fail("启动参数和工作目录仅适用于直接启动程序。")
+    throw fail("启动参数和工作目录仅适用于直接启动程序或快捷方式。")
   else if (windows)
     await powershell(
       "(New-Object -ComObject Shell.Application).ShellExecute($env:MOON_OPEN_TARGET)",

@@ -163,45 +163,44 @@ export default function App() {
   useEffect(() => {
     void startPluginStore()
   }, [])
-  const openAlias = useEffectEvent(
-    async (
-      signal: AbortSignal,
-      alias: string,
-      pluginId?: string,
-      projectId?: string
-    ) => {
-      try {
-        const match = await resolvePluginAlias(alias, pluginId, signal)
-        if (signal.aborted) return
-        if (!match) throw new Error("对应插件或页面不可用，请检查启用状态。")
-        if (match.host === "workbench") {
-          await openWorkbenchPage(match.pluginId, match.pageId, projectId)
-        } else {
-          showPlugins(() =>
-            navigatePlugin(
-              {
-                kind: "workspace",
-                pluginId: match.pluginId,
-                pageId: match.pageId,
-              },
-              projectId
-                ? {
-                    pluginId: match.pluginId,
-                    pageId: match.pageId,
-                    id: projectId,
-                  }
-                : undefined
-            )
+  async function openAliasImpl(
+    signal: AbortSignal,
+    alias: string,
+    pluginId?: string,
+    projectId?: string
+  ) {
+    try {
+      const match = await resolvePluginAlias(alias, pluginId, signal)
+      if (signal.aborted) return
+      if (!match) throw new Error("对应插件或页面不可用，请检查启用状态。")
+      if (match.host === "workbench") {
+        await openWorkbenchPage(match.pluginId, match.pageId, projectId)
+      } else {
+        showPlugins(() =>
+          navigatePlugin(
+            {
+              kind: "workspace",
+              pluginId: match.pluginId,
+              pageId: match.pageId,
+            },
+            projectId
+              ? {
+                  pluginId: match.pluginId,
+                  pageId: match.pageId,
+                  id: projectId,
+                }
+              : undefined
           )
-        }
-      } catch (error) {
-        if (!signal.aborted)
-          notifyToast(feedbackFromError(error, "插件页面未能打开。").message, {
-            tone: "error",
-          })
+        )
       }
+    } catch (error) {
+      if (!signal.aborted)
+        notifyToast(feedbackFromError(error, "插件页面未能打开。").message, {
+          tone: "error",
+        })
     }
-  )
+  }
+  const openAlias = useEffectEvent(openAliasImpl)
   useEffect(() => {
     if (!isTauri()) return
     const controller = new AbortController()
@@ -441,7 +440,7 @@ export default function App() {
   useDesktopInbox(
     tasksAvailable,
     (signal, target) =>
-      openAlias(signal, target.alias, target.pluginId, target.projectId),
+      openAliasImpl(signal, target.alias, target.pluginId, target.projectId),
     nav.openShortcutSettings
   )
   const { snapshot: desktopSnapshot } = useOptionalDesktopView()
@@ -490,7 +489,9 @@ export default function App() {
             openSchedules(true)
           }}
           onPage={(pluginId, pageId) =>
-            showPlugins(() => navigatePlugin({ kind: "workspace", pluginId, pageId }))
+            showPlugins(() =>
+              navigatePlugin({ kind: "workspace", pluginId, pageId })
+            )
           }
         />
       )}
@@ -786,7 +787,9 @@ function SelectedConversation({
         if (material.status !== "ready") return "rejected"
         let added = false
         const draft = chat.updateDraft(selected, currentDraft, (latest) => {
-          const materials = appendPreparedMaterials(latest.materials, [material])
+          const materials = appendPreparedMaterials(latest.materials, [
+            material,
+          ])
           added = materials.some(
             (item, index) => item !== latest.materials[index]
           )

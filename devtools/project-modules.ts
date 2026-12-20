@@ -30,6 +30,7 @@ export const codeModules = [
       "src/features/schedules/",
       "backend/schedules.mjs",
       "backend/schedule-",
+      "backend/task-",
     ],
     entry: "src/features/schedules/schedule-page.tsx",
   },
