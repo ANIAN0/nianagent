@@ -1,3 +1,6 @@
+import { useState } from "react"
+import { Button } from "@/components/ui/button"
+import { Switch } from "@/components/ui/switch"
 import {
   Check,
   ChevronDown,
@@ -12,7 +15,7 @@ import { cn } from "cn"
 import type { GuidelineSpecimen, SpecimenMode } from "./design-guidelines-data"
 
 type SpecimenProps = {
-  id: GuidelineSpecimen["id"]
+  id: Exclude<GuidelineSpecimen["id"], "plugin-boundary" | "independent-app">
   mode: SpecimenMode
 }
 
@@ -87,7 +90,7 @@ function LayoutOverCopySpecimen({ mode }: { mode: SpecimenMode }) {
             )}
           >
             <p className="text-[12px] leading-[18px] text-muted-foreground">
-              开启后，系统将在输入时自动保存草稿内容；关闭后需手动保留。
+              这个开关用于设置是否自动保存会话草稿。
             </p>
           </div>
         </div>
@@ -178,6 +181,7 @@ function EarnItsKeepSpecimen({ mode }: { mode: SpecimenMode }) {
 }
 
 function AppearanceSemanticsSpecimen({ mode }: { mode: SpecimenMode }) {
+  const [restarts, setRestarts] = useState(0)
   const isBad = mode === "bad"
   return (
     <div className="vocab-demo-card w-full max-w-[336px] p-4">
@@ -203,17 +207,20 @@ function AppearanceSemanticsSpecimen({ mode }: { mode: SpecimenMode }) {
         </span>
       </div>
       <div className="mt-4 flex items-center justify-between border-t border-border/70 pt-3">
-        <span className="text-[12px] text-muted-foreground">上次检查 刚刚</span>
-        <span
-          className={cn(
-            "inline-flex items-center gap-1 text-[12px] transition-all duration-250",
-            isBad
-              ? "px-1 py-0.5 font-normal text-muted-foreground"
-              : "h-7 rounded-md border border-border bg-background px-2.5 font-medium text-foreground shadow-2xs"
-          )}
+        <span role="status" className="text-[12px] text-muted-foreground">
+          {restarts ? `已模拟重启 ${restarts} 次` : "上次检查 刚刚"}
+        </span>
+        <Button
+          type="button"
+          size="sm"
+          variant={isBad ? "ghost" : "outline"}
+          className={
+            isBad ? "px-1 text-xs font-normal text-muted-foreground" : ""
+          }
+          onClick={() => setRestarts((count) => count + 1)}
         >
           重启服务
-        </span>
+        </Button>
       </div>
     </div>
   )
@@ -435,8 +442,338 @@ function VisualBalanceSpecimen({ mode }: { mode: SpecimenMode }) {
   )
 }
 
-export function GuidelineSpecimenCanvas({ id, mode }: SpecimenProps) {
+type ExampleProps = Pick<SpecimenProps, "mode">
+
+function PluginBoundarySpecimen({
+  mode,
+  swapped,
+  onSwap,
+}: ExampleProps & { swapped: boolean; onSwap: () => void }) {
+  const connected = !swapped || mode === "good"
+  return (
+    <div className="vocab-demo-card vocab-scenario">
+      <div className="flex items-center justify-between gap-2">
+        <strong>桌面浮窗</strong>
+        <Button size="sm" variant="outline" onClick={onSwap}>
+          {swapped ? "换回原插件" : "更换插件"}
+        </Button>
+      </div>
+      <div className="my-4 flex flex-col items-center">
+        <code className="rounded-md bg-muted px-3 py-2">
+          {mode === "bad" ? 'plugin("pet-a")' : 'capability("petOverlay")'}
+        </code>
+        <span
+          aria-hidden
+          className={cn(
+            "h-5 border-l-2",
+            connected
+              ? "border-status-success"
+              : "border-dashed border-destructive"
+          )}
+        />
+        <code className="rounded-md border px-3 py-2">
+          {swapped ? "pet-b" : "pet-a"}
+        </code>
+      </div>
+      <p
+        role="status"
+        className={connected ? "text-status-success" : "text-destructive"}
+      >
+        {connected ? "浮窗已连接" : "找不到 pet-a，浮窗不可用"}
+      </p>
+    </div>
+  )
+}
+
+function IndependentAppSpecimen({
+  mode,
+  connected,
+  setConnected,
+}: ExampleProps & {
+  connected: boolean
+  setConnected: (value: boolean) => void
+}) {
+  const canSave = connected || mode === "good"
+  return (
+    <div className="vocab-demo-card vocab-scenario">
+      <label className="flex items-center justify-between gap-3">
+        连接 Moon
+        <Switch size="sm" checked={connected} onCheckedChange={setConnected} />
+      </label>
+      <div className="mt-4 rounded-lg border p-3">
+        <strong>项目周报.md</strong>
+        <div className="my-3 space-y-1.5" aria-hidden>
+          <div className="h-1.5 rounded bg-muted" />
+          <div className="h-1.5 w-2/3 rounded bg-muted" />
+        </div>
+        <div role="status" className="flex flex-wrap justify-between gap-2">
+          <span
+            className={canSave ? "text-status-success" : "text-destructive"}
+          >
+            {canSave ? "草稿已保存" : "保存失败"}
+          </span>
+          <span className="text-muted-foreground">
+            {connected ? "可发送到会话" : "会话不可用"}
+          </span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function StartupSpecimen({ mode }: ExampleProps) {
+  const [opened, setOpened] = useState(false)
+  const eager = mode === "bad"
+  return (
+    <div className="vocab-demo-card vocab-scenario">
+      <div className="flex items-center justify-between gap-2">
+        <strong>启动顺序</strong>
+        <Button variant="outline" size="sm" onClick={() => setOpened(!opened)}>
+          {opened ? "回到启动时" : "打开笔记"}
+        </Button>
+      </div>
+      <div
+        className="mt-4 grid grid-cols-[auto_1fr] items-center gap-2 text-xs"
+        role="status"
+      >
+        <span>主窗口</span>
+        <div className="vocab-timeline">
+          <span className="col-span-2">建窗</span>
+        </div>
+        <span>工作台</span>
+        <div className="vocab-timeline">
+          {eager || opened ? (
+            <span
+              className={cn(
+                "col-span-4",
+                eager ? "col-start-3" : "col-start-5"
+              )}
+            >
+              加载笔记
+            </span>
+          ) : (
+            <em className="col-span-full text-center text-muted-foreground not-italic">
+              未启动
+            </em>
+          )}
+        </div>
+        <span>对话</span>
+        <div className="vocab-timeline">
+          <span
+            className={cn("col-end-10", eager ? "col-start-7" : "col-start-3")}
+          >
+            可输入
+          </span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function ReleaseSpecimen({ mode }: ExampleProps) {
+  const [steps, setSteps] = useState(2)
+  const open = steps % 2 === 1
+  const alive = mode === "bad" ? Math.ceil(steps / 2) : Number(open)
+  return (
+    <div className="vocab-demo-card vocab-scenario">
+      <div className="flex items-center justify-between gap-2">
+        <Button size="sm" variant="outline" onClick={() => setSteps(steps + 1)}>
+          {open ? "关闭浮窗" : "打开浮窗"}
+        </Button>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label="重置示例"
+          onClick={() => setSteps(0)}
+        >
+          <RotateCcw />
+        </Button>
+      </div>
+      <div role="status" className="mt-4">
+        <div className="flex justify-between gap-2">
+          <span>{open ? "浮窗可见" : "浮窗已关闭"}</span>
+          <span className="font-mono">WebView × {alive}</span>
+        </div>
+        <div
+          className="mt-2 flex h-12 items-center gap-1 rounded-md bg-muted px-2"
+          aria-hidden
+        >
+          {Array.from({ length: Math.min(8, alive) }, (_, i) => (
+            <span
+              key={i}
+              className={cn(
+                "h-7 w-8 rounded border border-t-4 bg-background",
+                open && i === 0
+                  ? "border-foreground/60"
+                  : "border-destructive/50"
+              )}
+            />
+          ))}
+          {alive > 8 && <span>+{alive - 8}</span>}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+const noteInputs = [
+  ["read_document", "documentId, versionId?, targets?, cursor?"],
+  ["create_version", "documentId, baseRevision, summary?"],
+  ["compare_versions", "documentId, leftVersionId, rightVersionId"],
+  [
+    "list_comments",
+    "documentId?, commentId?, versionId?, status?, authorActor?, cursor?",
+  ],
+] as const
+
+function DiscoverySpecimen({ mode }: ExampleProps) {
+  const [expanded, setExpanded] = useState(false)
+  const [reads, setReads] = useState(0)
+  const flat = mode === "bad"
+  return (
+    <div className="vocab-demo-card vocab-scenario">
+      <strong>读取一篇笔记</strong>
+      <div className="mt-3 space-y-2 font-mono text-xs">
+        {flat ? (
+          noteInputs.map(([name, args]) => (
+            <p key={name}>
+              {name}
+              <span className="text-muted-foreground">({args})</span>
+            </p>
+          ))
+        ) : (
+          <>
+            <p>notes-workbench__help</p>
+            <p>notes-workbench__read · 只读</p>
+            <p>notes-workbench__run · 写入</p>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded ? "收起参数" : "查询 read_document"}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="block"
+              onClick={() => setReads((n) => n + 1)}
+            >
+              直接读取笔记
+            </Button>
+            {reads > 0 && (
+              <p role="status">
+                通过 read 模拟读取 {reads} 次，未调用写入工具。
+              </p>
+            )}
+            {expanded && (
+              <p className="rounded bg-muted p-2">
+                read_document({noteInputs[0][1]})
+              </p>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function PermissionSpecimen({ mode }: ExampleProps) {
+  const [write, setWrite] = useState(true)
+  const [remove, setRemove] = useState(false)
+  const bundled = mode === "bad"
+  return (
+    <div className="vocab-demo-card vocab-scenario">
+      <strong>Memos 工具授权</strong>
+      <div className="mt-3 divide-y border-y">
+        <label className="flex items-center justify-between gap-2 py-3">
+          <code>memos__run</code>
+          <Switch size="sm" checked={write} onCheckedChange={setWrite} />
+        </label>
+        {!bundled && (
+          <label className="flex items-center justify-between gap-2 py-3">
+            <code>memos__delete_memo</code>
+            <Switch size="sm" checked={remove} onCheckedChange={setRemove} />
+          </label>
+        )}
+      </div>
+      <div role="status" className="mt-3 flex justify-between gap-2">
+        <span>{write ? "可新建、编辑" : "不可新建、编辑"}</span>
+        {(bundled ? write : remove) ? (
+          <span className="text-destructive">可永久删除</span>
+        ) : (
+          <span>不可删除</span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function GuidelineSpecimenCanvas({
+  item,
+  mode,
+}: {
+  item: GuidelineSpecimen
+  mode: SpecimenMode
+}) {
+  const [swapped, setSwapped] = useState(true)
+  const [connected, setConnected] = useState(false)
+  let caption: string =
+    mode === "bad" ? item.compare.badCaption : item.compare.goodCaption
+  let demo
+  if (item.id === "plugin-boundary") {
+    demo = (
+      <PluginBoundarySpecimen
+        mode={mode}
+        swapped={swapped}
+        onSwap={() => setSwapped(!swapped)}
+      />
+    )
+    if (!swapped)
+      caption =
+        mode === "bad"
+          ? "原插件仍在，指定 ID 可以连接。更换插件后再看结果。"
+          : "原插件提供浮窗能力。更换提供方后，核心仍按同一契约连接。"
+  } else if (item.id === "independent-app") {
+    demo = (
+      <IndependentAppSpecimen
+        mode={mode}
+        connected={connected}
+        setConnected={setConnected}
+      />
+    )
+    if (connected)
+      caption =
+        mode === "bad"
+          ? "保存和发送都经过 Moon。断开连接可查看影响。"
+          : "工作台自行保存，发送到会话时才调用 Moon。"
+  } else {
+    demo = <Specimen id={item.id} mode={mode} />
+  }
+  return (
+    <>
+      <div className="vocab-canvas-viewport">
+        <div className="vocab-specimen-enter">{demo}</div>
+      </div>
+      <div className="vocab-caption" aria-live="polite">
+        {caption}
+      </div>
+    </>
+  )
+}
+
+function Specimen({ id, mode }: SpecimenProps) {
   switch (id) {
+    case "on-demand":
+      return <StartupSpecimen mode={mode} />
+    case "release":
+      return <ReleaseSpecimen mode={mode} />
+    case "discovery":
+      return <DiscoverySpecimen mode={mode} />
+    case "permissions":
+      return <PermissionSpecimen mode={mode} />
     case "single-fact":
       return <SingleFactSpecimen mode={mode} />
     case "layout-over-copy":

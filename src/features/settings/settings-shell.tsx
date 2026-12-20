@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import { useEffect, useRef, type ReactNode } from "react"
 import { ArrowLeft } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -22,8 +22,6 @@ export type SettingsSection =
   | "logs"
   | "remote-access"
   | "guidelines"
-  | "architecture"
-  | "conventions"
   | "updates"
 const groups = [
   {
@@ -49,8 +47,6 @@ const groups = [
       { id: "logs", label: "运行日志" },
       { id: "remote-access", label: "远程访问" },
       { id: "guidelines", label: "应用开发规范" },
-      { id: "architecture", label: "应用解耦设计" },
-      { id: "conventions", label: "项目约定" },
       { id: "updates", label: "关于与更新" },
     ],
   },
@@ -71,6 +67,20 @@ export function SettingsShell({
   onOpenConversation: (id: string) => void
   children: ReactNode
 }) {
+  const navRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const nav = navRef.current
+    if (!nav) return
+    const observer = new ResizeObserver(() => {
+      nav.querySelector('[aria-current="page"]')?.scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+      })
+    })
+    observer.observe(nav)
+    return () => observer.disconnect()
+  }, [section])
+
   return (
     <section className="settings-workspace" aria-label="应用设置">
       <header className="settings-topbar">
@@ -111,7 +121,7 @@ export function SettingsShell({
           </Button>
         </div>
       </header>
-      <nav className="settings-nav" aria-label="设置分区">
+      <nav ref={navRef} className="settings-nav" aria-label="设置分区">
         {groups.map((group) => (
           <div className="settings-nav-group" key={group.title}>
             <h2>{group.title}</h2>

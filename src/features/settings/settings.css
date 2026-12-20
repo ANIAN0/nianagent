@@ -225,6 +225,7 @@
     min-width: 0;
     padding: 8px 16px;
     overflow-x: auto;
+    scroll-padding-inline: 16px;
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
@@ -249,18 +250,6 @@
 @container model-content (max-width:760px) {
   .settings-page {
     padding: 24px 16px;
-  }
-}
-@container settings (max-width:430px) {
-  .settings-nav {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 4px 8px;
-    overflow: visible;
-  }
-  .settings-nav button {
-    min-width: 0;
-    width: 100%;
   }
 }
 @container model-content (max-width:430px) {

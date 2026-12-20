@@ -53,12 +53,36 @@
   letter-spacing: -0.015em;
 }
 
+.vocab-no-results {
+  margin-top: 20px;
+}
+
+.vocab-no-results .vocab-index-wrap {
+  display: none;
+}
+
+.vocab-mobile-index {
+  display: none;
+}
+
+.vocab-index-list + .vocab-index-list {
+  margin-top: 18px;
+}
+
+.vocab-index-list h3 {
+  margin: 0 14px 4px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
 .vocab-workspace {
   display: grid;
   grid-template-columns: 204px minmax(0, 1fr);
   gap: 32px;
   align-items: start;
-  margin-top: 28px;
+  margin-top: 20px;
 }
 
 .vocab-index-wrap {
@@ -66,12 +90,10 @@
 }
 
 .vocab-index-scroll {
+  max-height: max(240px, calc(100dvh - 168px));
   overflow-y: auto;
-  scrollbar-width: none;
-}
-
-.vocab-index-scroll::-webkit-scrollbar {
-  display: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--vocab-line-strong) transparent;
 }
 
 .vocab-index-list {
@@ -89,7 +111,7 @@
   border-radius: 999px;
   border: 0;
   background: transparent;
-  color: var(--muted-foreground);
+  color: var(--foreground);
   font-size: 14px;
   line-height: 20px;
   text-align: left;
@@ -168,7 +190,7 @@
   position: relative;
   z-index: 1;
   height: 24px;
-  min-width: 76px;
+  min-width: 0;
   padding: 0 12px;
   border: 0;
   border-radius: 999px;
@@ -196,6 +218,7 @@
 
 .vocab-specimen-enter {
   width: 100%;
+  min-width: 0;
   display: flex;
   justify-content: center;
   animation: vocab-fade-in 160ms ease-out;
@@ -216,6 +239,41 @@
   border-radius: 14px;
   background: var(--vocab-paper);
   box-shadow: var(--vocab-demo-shadow);
+}
+
+.vocab-scenario {
+  width: 100%;
+  max-width: 352px;
+  padding: 16px;
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.vocab-scenario strong {
+  font-weight: 500;
+}
+
+.vocab-timeline {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  background: var(--vocab-stage);
+  border-radius: 6px;
+  min-height: 28px;
+  align-items: center;
+}
+
+.vocab-timeline span {
+  text-align: center;
+  font-weight: 500;
+  line-height: 28px;
+  background: var(--vocab-selected);
+  border-radius: 6px;
+}
+
+.vocab-timeline:last-child span {
+  background: var(--foreground);
+  color: var(--background);
 }
 
 .vocab-caption {
@@ -314,20 +372,17 @@
     margin-top: 16px;
   }
   .vocab-index-scroll {
-    overflow-x: auto;
-    overflow-y: hidden;
-    padding-bottom: 2px;
+    display: none;
   }
-  .vocab-index-list {
-    flex-direction: row;
-    gap: 4px;
-  }
-  .vocab-term-btn {
-    width: auto;
-    flex: 0 0 auto;
-    min-height: 32px;
-    padding: 6px 12px;
-    white-space: nowrap;
+  .vocab-mobile-index {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    padding: 8px 12px;
+    font-size: 14px;
+    background: var(--vocab-paper);
+    border: 1px solid var(--vocab-line);
+    border-radius: var(--radius-md);
   }
   .vocab-canvas {
     min-height: 312px;
@@ -335,8 +390,16 @@
 }
 
 @container vocab (max-width: 440px) {
-  .vocab-specimen-enter {
-    transform: scale(0.92);
-    transform-origin: center;
+  .vocab-canvas {
+    padding-inline: 12px;
+  }
+  .vocab-canvas-viewport {
+    padding-inline: 0;
+  }
+  .vocab-compare-option {
+    padding-inline: 7px;
+  }
+  .vocab-copy {
+    padding: 16px;
   }
 }

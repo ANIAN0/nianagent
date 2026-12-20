@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Check, Copy, Search, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -16,43 +16,86 @@ import {
 import { Kbd } from "@/components/ui/kbd"
 import {
   GUIDELINE_SPECIMENS,
+  GUIDELINE_GROUPS,
   type GuidelineSpecimen,
   type SpecimenMode,
 } from "./design-guidelines-data"
 import { GuidelineSpecimenCanvas } from "./design-guidelines-specimens"
 import "./design-guidelines-settings.css"
 
-function matchesQuery(item: GuidelineSpecimen, rawQuery: string) {
-  const query = rawQuery.trim().toLowerCase()
-  if (!query) return true
-  return (
-    item.title.toLowerCase().includes(query) ||
-    item.summary.toLowerCase().includes(query) ||
-    item.keywords.some((keyword) => keyword.toLowerCase().includes(query))
-  )
+function normalize(text: string) {
+  return text.toLowerCase().replace(/[\s，。！？、,.!?]+/g, "")
+}
+
+const entries = GUIDELINE_SPECIMENS.map((item) => ({
+  item,
+  fields: [
+    [item.title],
+    item.keywords.flatMap((words) => words.split(/\s+/)),
+    [
+      GUIDELINE_GROUPS.find((group) => group.id === item.group)?.label ?? "",
+      item.summary,
+    ],
+    Object.values(item.compare),
+  ].map((fields) => fields.map(normalize)),
+}))
+
+function search(query: string) {
+  const terms = query
+    .split(/[\s，。！？、,.!?]+/)
+    .map(normalize)
+    .filter(Boolean)
+  const ranked = entries
+    .flatMap(({ item, fields }) => {
+      let score = 0
+      for (const term of terms) {
+        const index = fields.findIndex((values) =>
+          values.some((value) => value.includes(term))
+        )
+        if (index >= 0) {
+          score += fields.length - index
+        } else if (
+          fields[1].some(
+            (phrase) => phrase.length >= 3 && term.includes(phrase)
+          )
+        ) {
+          // A problem description can be embedded in a longer Chinese sentence.
+          score += 0.5
+        } else {
+          return []
+        }
+      }
+      return [{ item, score }]
+    })
+    .sort((a, b) => b.score - a.score)
+  return GUIDELINE_GROUPS.map((group) => {
+    const hits = ranked.filter(({ item }) => item.group === group.id)
+    return {
+      ...group,
+      score: hits[0]?.score ?? 0,
+      items: hits.map(({ item }) => item),
+    }
+  })
+    .filter((group) => group.items.length)
+    .sort((a, b) => b.score - a.score)
 }
 
 export function DesignGuidelinesSettings() {
   const [query, setQuery] = useState("")
-  const [activeId, setActiveId] = useState<GuidelineSpecimen["id"]>(
-    GUIDELINE_SPECIMENS[0].id
-  )
+  const [activeId, setActiveId] = useState<string>(GUIDELINE_SPECIMENS[0].id)
+  const [copyError, setCopyError] = useState<string | null>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   const [mode, setMode] = useState<SpecimenMode>("good")
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const copyTimerRef = useRef<number | null>(null)
 
-  const filteredItems = useMemo(
-    () => GUIDELINE_SPECIMENS.filter((item) => matchesQuery(item, query)),
-    [query]
-  )
+  const matches = search(query)
 
-  const activeItem = useMemo(() => {
-    if (filteredItems.length === 0) return null
-    return (
-      filteredItems.find((item) => item.id === activeId) ?? filteredItems[0]
-    )
-  }, [activeId, filteredItems])
+  const activeItem =
+    matches
+      .flatMap((group) => group.items)
+      .find((item) => item.id === activeId) ?? matches[0]?.items[0]
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -83,14 +126,42 @@ export function DesignGuidelinesSettings() {
     }
   }, [])
 
-  const handleSelectItem = (id: GuidelineSpecimen["id"]) => {
+  useEffect(() => {
+    const list = listRef.current
+    const selected = list?.querySelector('[aria-current="true"]')
+    if (!list || !selected) return
+    const bounds = list.getBoundingClientRect()
+    const row = selected.getBoundingClientRect()
+    if (row.top < bounds.top) list.scrollTop += row.top - bounds.top
+    else if (row.bottom > bounds.bottom)
+      list.scrollTop += row.bottom - bounds.bottom
+  }, [query, activeItem?.id])
+
+  const changeQuery = (value: string) => {
+    const next = search(value)
+    const current = activeItem?.id ?? activeId
+    const keep = next.some((group) =>
+      group.items.some((item) => item.id === current)
+    )
+    setQuery(value)
+    if (keep || !next.length) {
+      setActiveId(current)
+    } else {
+      handleSelectItem(next[0].items[0].id)
+    }
+  }
+
+  const handleSelectItem = (id: string) => {
+    if (id === activeItem?.id) return
+    setCopyError(null)
     setActiveId(id)
     setMode("good")
   }
 
   const handleCopyGuideline = async (item: GuidelineSpecimen) => {
     try {
-      await navigator.clipboard.writeText(`${item.title}：${item.summary}`)
+      await navigator.clipboard.writeText(`${item.title}\n${item.summary}`)
+      setCopyError(null)
       setCopiedId(item.id)
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current)
@@ -99,7 +170,8 @@ export function DesignGuidelinesSettings() {
         setCopiedId(null)
       }, 1800)
     } catch {
-      // Clipboard API may be unavailable in restricted contexts.
+      setCopiedId(null)
+      setCopyError(item.id)
     }
   }
 
@@ -118,11 +190,11 @@ export function DesignGuidelinesSettings() {
               type="text"
               aria-label="筛选规范"
               value={query}
-              placeholder="筛选规范…"
-              onChange={(event) => setQuery(event.target.value)}
+              placeholder="搜索问题或规范…"
+              onChange={(event) => changeQuery(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
-                  setQuery("")
+                  changeQuery("")
                   event.currentTarget.blur()
                 }
               }}
@@ -133,7 +205,7 @@ export function DesignGuidelinesSettings() {
                   size="icon-xs"
                   aria-label="清空搜索"
                   onClick={() => {
-                    setQuery("")
+                    changeQuery("")
                     searchInputRef.current?.focus()
                   }}
                 >
@@ -148,31 +220,49 @@ export function DesignGuidelinesSettings() {
           </InputGroup>
         </header>
 
-        <div className="vocab-workspace">
-          <div className="vocab-index-wrap">
-            <div className="vocab-index-scroll">
-              <div
-                className="vocab-index-list"
-                role="navigation"
-                aria-label="规范词条"
-              >
-                {filteredItems.map((item) => {
-                  const isActive = activeItem?.id === item.id
-                  return (
+        <div className={activeItem ? "vocab-workspace" : "vocab-no-results"}>
+          <nav className="vocab-index-wrap" aria-label="规范词条">
+            <div ref={listRef} className="vocab-index-scroll">
+              {matches.map(({ id, label, items }) => (
+                <section
+                  key={id}
+                  className="vocab-index-list"
+                  aria-label={label}
+                >
+                  <h3>{label}</h3>
+                  {items.map((item) => (
                     <button
                       key={item.id}
                       type="button"
                       className="vocab-term-btn"
-                      aria-current={isActive ? "true" : undefined}
+                      aria-current={
+                        activeItem?.id === item.id ? "true" : undefined
+                      }
                       onClick={() => handleSelectItem(item.id)}
                     >
                       {item.title}
                     </button>
-                  )
-                })}
-              </div>
+                  ))}
+                </section>
+              ))}
             </div>
-          </div>
+            <select
+              className="vocab-mobile-index"
+              aria-label="选择规范"
+              value={activeItem?.id ?? ""}
+              onChange={(event) => handleSelectItem(event.target.value)}
+            >
+              {matches.map(({ id, label, items }) => (
+                <optgroup key={id} label={label}>
+                  {items.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.title}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </nav>
 
           <div className="vocab-detail">
             {activeItem ? (
@@ -208,17 +298,11 @@ export function DesignGuidelinesSettings() {
                     </div>
                   </div>
 
-                  <div className="vocab-canvas-viewport">
-                    <div key={activeItem.id} className="vocab-specimen-enter">
-                      <GuidelineSpecimenCanvas id={activeItem.id} mode={mode} />
-                    </div>
-                  </div>
-
-                  <div className="vocab-caption">
-                    {mode === "bad"
-                      ? activeItem.compare.badCaption
-                      : activeItem.compare.goodCaption}
-                  </div>
+                  <GuidelineSpecimenCanvas
+                    key={activeItem.id}
+                    item={activeItem}
+                    mode={mode}
+                  />
                 </div>
 
                 <div className="vocab-copy">
@@ -240,6 +324,11 @@ export function DesignGuidelinesSettings() {
                       )}
                     </button>
                   </div>
+                  {copyError === activeItem.id && (
+                    <p role="alert" className="mt-2 text-xs text-destructive">
+                      无法写入剪贴板，请重试或手动复制。
+                    </p>
+                  )}
                   <p className="vocab-detail-summary">{activeItem.summary}</p>
                 </div>
               </article>
@@ -252,7 +341,10 @@ export function DesignGuidelinesSettings() {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => setQuery("")}
+                    onClick={() => {
+                      changeQuery("")
+                      searchInputRef.current?.focus()
+                    }}
                   >
                     清空筛选
                   </Button>

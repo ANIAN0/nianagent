@@ -11,8 +11,6 @@ import type { LeaveGuard } from "@/lib/navigation/leave-guard"
 import type { Conversation } from "@/lib/composer/types"
 import { SettingsShell, type SettingsSection } from "./settings-shell"
 import { ArchivedConversationsSettings } from "./archived-conversations-settings"
-import { ArchitectureSettings } from "./architecture-settings"
-import { ProjectConventionsSettings } from "./project-conventions-settings"
 import { StorageSettings } from "./storage-settings"
 import { LogsSettings } from "./logs-settings"
 import { RemoteAccessSettings } from "./remote-access-settings"
@@ -102,8 +100,6 @@ export function SettingsPage({
         </ServiceSettingsPage>
       )}
       {section === "guidelines" && <DesignGuidelinesSettings />}
-      {section === "architecture" && <ArchitectureSettings />}
-      {section === "conventions" && <ProjectConventionsSettings />}
       {section === "updates" && <UpdateSettings registerLeave={register} />}
     </SettingsShell>
   )
