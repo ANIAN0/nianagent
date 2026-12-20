@@ -32,7 +32,7 @@ import {
 } from "node:path"
 import { pathToFileURL } from "node:url"
 import { createHash, randomUUID } from "node:crypto"
-import { replaceJson, withAcquiredLock } from "./atomic-file.mjs"
+import { replaceJson, stageJson, withAcquiredLock } from "./atomic-file.mjs"
 import lockfile from "proper-lockfile"
 import { createWorkbenchSupervisor } from "./loopback-host.mjs"
 import {
@@ -51,6 +51,7 @@ import { PluginCli } from "./plugin-cli.mjs"
 import { PluginStaticServices } from "./plugin-static.mjs"
 import {
   buildDiagnostic,
+  checkMinimumHost,
   mergePluginContributions,
   workbenchModuleFor,
   developmentPackages,
@@ -137,7 +138,14 @@ export class PluginHost {
             signal
           )
         }
-      }
+      },
+      () => [...this.entries.values()]
+        .filter(entry => entry.manifest?.workbenchModule)
+        .map(entry => ({
+          module: entry.manifest.workbenchModule,
+          directory: this.dataDirectory(entry),
+          enabled: entry.enabled && !entry.incompatibleReason && entry.state !== "failed",
+        }))
     )
     // G16 拆分：共享工具网关（②）独立模块；宿主仅保留薄委托
     this.sharedToolGateway = createSharedToolGateway({
@@ -600,10 +608,6 @@ export class PluginHost {
             : undefined
         this.useBackendBuild(entry, build)
         this.useWebBuild(entry, build)
-        if (build.standalone && entry.enabled)
-          await this.workbench.selectRelease(build.standalone, {
-            startup: true,
-          })
         this.entries.set(entry.id, entry)
       } catch (error) {
         const entry = this.entries.get(id) || this.managedEntry(id)
@@ -636,6 +640,8 @@ export class PluginHost {
         this.validateBuild(build, entry)
         if (this.baseBuild(entry) && build.incompatibleReason)
           throw new Error("开发版本不兼容，已保留正式版。")
+        if (record.dataDirectory && build.manifest.workbenchModule)
+          await this.workbench.checkDirectory(build.manifest.workbenchModule, record.dataDirectory)
         const saved = configuration.entries[id]
         if (saved) Object.assign(entry, saved)
         else if (!this.baseBuild(entry))
@@ -651,6 +657,16 @@ export class PluginHost {
         entry.developmentError = safeError(error)
       }
       this.watchDevelopment(entry)
+    }
+    // Only successful development overlays determine the live database paths.
+    for (const entry of this.entries.values()) {
+      if (!entry.enabled || !entry.backendBuild?.standalone) continue
+      try {
+        await this.workbench.selectRelease(entry.backendBuild.standalone, { startup: true })
+      } catch (error) {
+        entry.buildError = safeError(error)
+        entry.incompatibleReason = "workbench_data_incompatible"
+      }
     }
     await this.builds.pending()
     this.watchBuildFiles(
@@ -1127,6 +1143,14 @@ export class PluginHost {
   }
 
   async uninstallBuild(entry, expectation, signal) {
+    const module = entry.manifest?.workbenchModule
+    const result = await this.workbench.withIdle(module, () =>
+      this.removeBuild(entry, expectation, signal))
+    if (module) await this.workbench.releaseUnused()
+    return result
+  }
+
+  async removeBuild(entry, expectation, signal) {
     const id = entry.declaredId || entry.id
     const standalone = id === "moon-workbench"
     await this.published.recoverGroup(true)
@@ -1334,7 +1358,16 @@ export class PluginHost {
     }
   }
 
-  async applyDevelopment(
+  async applyDevelopment(entry, record, build, ...options) {
+    const module = build?.manifest.workbenchModule || entry.manifest?.workbenchModule
+    await this.workbench.withIdle(module, async () => {
+      if (module) await this.workbench.checkDirectory(module, record?.dataDirectory || join(this.directory, entry.id))
+      await this.switchDevelopment(entry, record, build, ...options)
+    })
+    if (module && !entry.enabled) await this.workbench.releaseUnused()
+  }
+
+  async switchDevelopment(
     entry,
     record,
     build,
@@ -2172,6 +2205,7 @@ export class PluginHost {
           return
         }
         validatePluginManifest(moon, metadata)
+        await checkMinimumHost(moon)
         check(moon.apiVersion === 1, "该插件的Moon Web接口版本不兼容。")
         const contributionRecords = pluginContributionRecords(moon)
         this.validateContributions(contributionRecords)
@@ -3322,7 +3356,7 @@ export class PluginHost {
     )
     return { ...context, targets: Object.fromEntries(targets) }
   }
-  async mutate(action, signal, idle = true, afterCommit) {
+  async mutate(action, signal, idle = true, afterCommit, transition) {
     check(
       requestContext().source === "local",
       "forbidden：插件管理仅本机可用。"
@@ -3343,7 +3377,21 @@ export class PluginHost {
       return await withAcquiredLock(unlock, async (committed) => {
         const document = await this.document()
         const result = await action(document)
-        await replaceJson(this.file, document, { signal })
+        if (transition) {
+          const staged = await stageJson(this.file, document, { signal })
+          try {
+            signal?.throwIfAborted()
+            await transition.apply()
+            await staged.commit()
+          } catch (error) {
+            const failures = [error]
+            await staged.discard().catch(failure => failures.push(failure))
+            await transition.restore().catch(failure => failures.push(failure))
+            if (failures.length > 1)
+              throw new AggregateError(failures, failures.map(safeError).join("；"), { cause: error })
+            throw error
+          }
+        } else await replaceJson(this.file, document, { signal })
         committed()
         await afterCommit?.()
         return result
@@ -3461,7 +3509,13 @@ export class PluginHost {
         JSON.parse(configuration)
       )
     }
-    await this.mutate(async (document) => {
+    const module = entry.manifest?.workbenchModule
+    const release = entry.backendBuild?.standalone
+    let previous
+    let stopped = false
+    let selected = false
+    let wasRunning = false
+    await this.workbench.withIdle(module, () => this.mutate(async (document) => {
       assertBuild()
       if (enabled && this.declaredCapabilities(entry).backend?.includes("desktop.petOverlay")) {
         const other = [...this.entries.values()].find(candidate =>
@@ -3490,28 +3544,51 @@ export class PluginHost {
         const record = document.imports.find((item) => item.id === id)
         if (record && entry.integrity) record.integrity = entry.integrity
       }
-      if (entry.backendBuild?.standalone) await this.workbench.assertGroupIdle()
-      await this.stop(entry)
-      if (entry.backendBuild?.standalone)
-        await this.workbench.selectRelease(
-          enabled ? entry.backendBuild.standalone : null
-        )
       document.entries[id] = {
         policyOverride: entry.policyOverride,
         enabled,
         configuration,
         revision: revision + 1,
       }
-    }, signal)
-    Object.assign(entry, {
-      enabled,
-      configuration,
-      revision: revision + 1,
-      error: "",
-      state: "disabled",
-    })
-    if (enabled) await this.start(entry)
-    else await this.staticServices.retire(entry.id)
+    }, signal, true, async () => {
+      Object.assign(entry, { enabled, configuration, revision: revision + 1, error: "", state: "disabled" })
+      if (enabled) await this.start(entry)
+      else await this.staticServices.retire(entry.id)
+    }, {
+      apply: async () => {
+        if (release) {
+          await this.workbench.assertGroupIdle()
+          wasRunning = this.workbench.managedRunning
+        }
+        previous = { state: entry.state, error: entry.error, enabled: entry.enabled }
+        await this.stop(entry)
+        stopped = true
+        if (release) {
+          await this.workbench.selectRelease(enabled ? release : null)
+          selected = true
+        }
+      },
+      restore: async () => {
+        if (!stopped) return
+        try {
+          if (selected) {
+            await this.workbench.selectRelease(previous.enabled ? release : null)
+            if (wasRunning) await this.workbench.resumeManaged()
+          }
+          if (previous.state === "active") {
+            await this.start(entry)
+            check(entry.state === "active", entry.error || "原插件未能恢复。")
+          } else if (previous.state === "failed") Object.assign(entry, previous)
+        } catch (error) {
+          entry.state = "failed"
+          entry.error = safeError(error)
+          throw error
+        } finally {
+          this.notifyBuildChange()
+        }
+      },
+    }))
+    if (module && !enabled) await this.workbench.releaseUnused()
     if (entry.backendBuild?.standalone) await this.syncWorkbenchModules()
     const plugin = this.descriptor(entry)
     this.notifyBuildChange({ type: "plugin-updated", plugin })

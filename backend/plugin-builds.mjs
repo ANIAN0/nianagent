@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url"
 import { createHash, randomUUID } from "node:crypto"
 import { constants } from "node:fs"
 import {
@@ -10,7 +11,7 @@ import {
   rm,
   stat,
 } from "node:fs/promises"
-import { isAbsolute, join, relative, resolve, sep } from "node:path"
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { workbenchDataVersion } from "./workbench-upgrade.mjs"
 import { replaceJson } from "./atomic-file.mjs"
 import { operationError } from "./operation-issue.mjs"
@@ -22,6 +23,55 @@ import {
   unsupportedPluginSchema,
   validatePluginManifest,
 } from "./plugin-contract.mjs"
+
+const moduleDir = dirname(fileURLToPath(import.meta.url))
+let cachedHostVersion
+export async function currentHostVersion() {
+  if (cachedHostVersion !== undefined) return cachedHostVersion
+  for (const candidate of [
+    resolve(moduleDir, "../package.json"),
+    resolve(moduleDir, "package.json"),
+  ]) {
+    try {
+      const metadata = JSON.parse(await readFile(candidate, "utf8"))
+      if (
+        typeof metadata?.version === "string" &&
+        /^\d+\.\d+\.\d+/.test(metadata.version)
+      ) {
+        cachedHostVersion = metadata.version
+        return cachedHostVersion
+      }
+    } catch {
+      // 继续尝试下一个候选路径。
+    }
+  }
+  cachedHostVersion = "0.0.0"
+  return cachedHostVersion
+}
+
+function parseSemver(version) {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version || "").trim())
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null
+}
+
+export function satisfiesMinVersion(actual, minimum) {
+  if (minimum === undefined) return true
+  if (typeof minimum !== "string" || !/^\d+\.\d+\.\d+$/.test(minimum)) return false
+  const current = parseSemver(actual)
+  const required = parseSemver(minimum)
+  if (!current || !required) return false
+  for (let i = 0; i < 3; i++) {
+    if (current[i] !== required[i]) return current[i] > required[i]
+  }
+  return true
+}
+
+export async function checkMinimumHost(moon) {
+  if (moon.minHostVersion === undefined) return
+  const version = await currentHostVersion()
+  check(satisfiesMinVersion(version, moon.minHostVersion),
+    `插件要求 Moon ${moon.minHostVersion} 及以上版本（当前 ${version}）。`)
+}
 
 export const buildIdentifier = /^[a-zA-Z0-9_-]{1,100}$/
 export const readyFile = ".moon-ready.json"
@@ -475,6 +525,7 @@ export async function readPluginBuild(
 ) {
   const root = await realpath(directory)
   const { metadata, moon } = await packageMetadata(root, true)
+  if (moon.schemaVersion === 2) await checkMinimumHost(moon)
   if (moon.schemaVersion !== 2) {
     const marker =
       pinned ?? (await json(join(root, readyFile), true).catch(() => undefined))

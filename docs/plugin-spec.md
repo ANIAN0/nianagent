@@ -330,7 +330,7 @@ MCP 服务、远程访问及日志页面属于核心设置，在应用设置中�
 
 ### 开发来源与发布产物
 
-在 `package.json` 的 `moon` 字段声明稳定 `id`、`apiVersion: 1`，以及需要的 `app`、`pi`、`web`、`configurationSchema`、`defaultConfiguration`、`effects` 和 `contributions`。文件路径相对于包根。`hostRange` 可声明 API 版本约束，如 `^1` 或 `>=1 <2`。原生 `moon.pi` 接收 `{ configuration, application, context, scope }`。纯 Pi 插件继续通过现有导入入口登记。
+在 `package.json` 的 `moon` 字段声明稳定 `id`、`apiVersion: 1`，以及需要的 `app`、`pi`、`web`、`configurationSchema`、`defaultConfiguration`、`effects` 和 `contributions`。文件路径相对于包根。`hostRange` 可声明 API 版本约束，如 `^1` 或 `>=1 <2`。可选的 `moon.minHostVersion` 使用 `主版本.次版本.修订号` 声明最低 Moon 产品版本。市场、本地安装、开发关联和重新加载使用相同的版本判断，独立于 Schema、API 与 Web SDK 检查。原生 `moon.pi` 接收 `{ configuration, application, context, scope }`。纯 Pi 插件继续通过现有导入入口登记。
 
 插件市场只接受 `schema: 2` 的发布目录。发布时若上一目录格式不同，重新构建，不复用旧目录坐标。插件包只接受当前入口字段。回退按最后一次发布的类型定位，缺少发布顺序或组合版本不完整时禁止回退。
 
@@ -375,6 +375,8 @@ MCP 服务、远程访问及日志页面属于核心设置，在应用设置中�
 - 启用后的独立应用按清单 ID 发布到插件数据目录的 `native-applications.json`。宿主原子维护 `{schemaVersion:1, applications:{[id]:{executable,buildId,version}}}`，仅供本机可信后端读取。停用、卸载和切换时撤下旧入口，正常退出保留最后选择。应用 CLI 应支持 `version --json`，返回 `{schemaVersion:1,command:"version",ok:true,data:{appVersion,protocolVersion,capabilities}}`。工作台使用服务端 `resolveApplication(id)` 发现入口，不扫描插件构建目录，不向浏览器传递可执行路径。应用可独立安装，使用它的工作台模块无需声明强制依赖。
 - `moon.services.static.directory` 指向含 `index.html` 的静态输出。启用后从插件详情按需打开，宿主为构建提供独立的回环地址和静态资源缓存。
 - 共享 Next standalone 作为 ID 为 `moon-workbench` 的产物发布，`moon.services.workbench` 声明包内 `entry` 和 `protocol: 1`。`buildId` 与 `.next/BUILD_ID` 一致，同时携带 `.next/static`、运行依赖及站点使用的 `public`。数据格式只支持当前版本，发布包声明 `dataSchemaVersion: 4`、`readableDataRange: [4, 4]` 和 `writableDataRange: [4, 4]`，不接受迁移入口。笔记存放于笔记数据目录下的 `v4/workbench.db`，首次使用创建新库，不读取或迁移旧目录。安装、启动和回退都要检查当前库的 `user_version`。笔记、Skill、会话分别启停并共享工作台进程。
+- Moon 按已启用应用的工作台页面声明登记依赖，首次使用时才启动服务。托管和已连接的开发工作台通过宿主进程对应的运行快照读取实际生效的数据目录，禁止根据保存的开发关联自行推断。独立运行继续使用环境变量和默认目录。
+- 工作台变更期间暂停接收受影响模块的新业务请求。`/api/health` 的 `activeWrites` 统计全局写请求和后台写任务，`moduleWrites` 按工作台模块标识统计。应用重载检查对应模块，停止或切换服务检查全局。后台写任务需登记所属模块，直至任务结束。
 - 在插件仓库运行 `pnpm --filter @moon/workbench dev` 即可独立开发。需要宿主能力时，在 Moon「开发者 → 工作台开发服务」连接 `http://127.0.0.1:19831`。只填写本机地址，实例识别和凭据校验由程序自动完成。数据目录须一致。断开连接或退出 Moon 不停止开发进程。
 
 前端工厂返回 `PluginWebModule`，身份必须使用 `sdk.pluginId`。页面、标签和交付类型必须与清单的 kind/id/version 匹配；不允许重复注册。`connectSession` 只用于无界面的会话订阅，返回同步清理函数，所有异步任务必须响应 signal。

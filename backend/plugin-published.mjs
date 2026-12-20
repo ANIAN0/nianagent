@@ -1,55 +1,13 @@
 import { assertPluginPair } from "./plugin-contract.mjs"
 import { mkdir, readFile, rm } from "node:fs/promises"
-import { dirname, join, resolve } from "node:path"
+import { join } from "node:path"
 import { createHash, randomUUID } from "node:crypto"
-import { fileURLToPath } from "node:url"
 import { check, identifier, samePath, safeError } from "./plugin-primitives.mjs"
 import { replaceJson } from "./atomic-file.mjs"
 import { fetchMarketResource, fetchPinnedPlugin } from "./plugin-artifacts.mjs"
-import { readPluginBuild } from "./plugin-builds.mjs"
+import { readPluginBuild, currentHostVersion, satisfiesMinVersion } from "./plugin-builds.mjs"
 import { operationError, publicFailure } from "./operation-issue.mjs"
 import { currentTraceId } from "./request-context.mjs"
-
-const moduleDir = dirname(fileURLToPath(import.meta.url))
-let cachedHostVersion
-async function currentHostVersion() {
-  if (cachedHostVersion !== undefined) return cachedHostVersion
-  for (const candidate of [
-    resolve(moduleDir, "../package.json"),
-    resolve(moduleDir, "package.json"),
-  ]) {
-    try {
-      const metadata = JSON.parse(await readFile(candidate, "utf8"))
-      if (
-        typeof metadata?.version === "string" &&
-        /^\d+\.\d+\.\d+/.test(metadata.version)
-      ) {
-        cachedHostVersion = metadata.version
-        return cachedHostVersion
-      }
-    } catch {
-      // 继续尝试下一个候选路径。
-    }
-  }
-  cachedHostVersion = "0.0.0"
-  return cachedHostVersion
-}
-
-function parseSemver(version) {
-  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version || "").trim())
-  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null
-}
-
-function satisfiesMinVersion(actual, minimum) {
-  if (!minimum) return true
-  const current = parseSemver(actual)
-  const required = parseSemver(minimum)
-  if (!current || !required) return false
-  for (let i = 0; i < 3; i++) {
-    if (current[i] !== required[i]) return current[i] > required[i]
-  }
-  return true
-}
 
 const repository = "ANIAN0/nianagent-plugins"
 const origin = "https://github.com/" + repository

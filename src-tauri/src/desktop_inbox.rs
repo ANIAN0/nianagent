@@ -119,11 +119,18 @@ pub fn notice(app: &AppHandle, event: &Value) -> bool {
         return true;
     }
     if data["resolved"] != true && data["message"].as_str().is_some_and(|m| !m.is_empty()) {
-        if queue.len() >= 128 {
-            if let Some(pos) = queue.iter().position(|i| i.kind == "notice") {
-                evicted = queue.remove(pos);
-                log::warn!("桌面提醒达到上限，请在工作台查看待处理记录");
+        // Restored batches arrive newest first. Never displace a live reminder
+        // with a backlog item, or count pending navigation against this limit.
+        if queue.iter().filter(|i| i.kind == "notice").count() >= 128 {
+            if data["restored"] == true {
+                return true;
             }
+            let victim = queue
+                .iter()
+                .rposition(|i| i.kind == "notice" && i.data["payload"]["restored"] == true)
+                .or_else(|| queue.iter().position(|i| i.kind == "notice"));
+            evicted = victim.and_then(|pos| queue.remove(pos));
+            log::warn!("桌面提醒达到上限，请在工作台查看待处理记录");
         }
         let item = Item::new("notice", event.clone());
         if data["restored"] != true {
