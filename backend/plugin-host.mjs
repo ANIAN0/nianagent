@@ -106,12 +106,38 @@ export class PluginHost {
           entry?.enabled &&
           entry.state === "active" &&
           entry.manifest?.schemaVersion === 2
-        )
+        ) {
+          if (
+            operation === "saveWorkbenchConfiguration" &&
+            entry.manifest.workbenchModule &&
+            entry.manifest.workbenchConfiguration === true
+          ) {
+            const { revision, configuration } = JSON.parse(payload)
+            check(
+              Number.isSafeInteger(revision) && revision === entry.revision,
+              "配置已变化，请刷新后重试。"
+            )
+            const updated = await this.configure(
+              entry.id,
+              revision,
+              true,
+              JSON.stringify(configuration),
+              signal,
+              entry.generation,
+              entry.webGeneration
+            )
+            return {
+              payload: JSON.stringify({
+                value: { revision: updated.revision },
+              }),
+            }
+          }
           return this.dispatchFromPlugin(
             "pluginCall",
             { id, operation, payload },
             signal
           )
+        }
       }
     )
     // G16 拆分：共享工具网关（②）独立模块；宿主仅保留薄委托
@@ -2160,6 +2186,7 @@ export class PluginHost {
           dependencies: moon.dependencies,
           compatibility: moon.compatibility,
           workbenchModule: workbenchModuleFor(moon),
+          workbenchConfiguration: moon.workbenchConfiguration === true,
           contributionRecords,
           effects: moon.effects || [],
           configurationSchema:
