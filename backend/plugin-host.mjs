@@ -325,14 +325,27 @@ export class PluginHost {
     if (snapshot === this.applicationSnapshot) return this.applicationWrite
     this.applicationSnapshot = snapshot
     this.applicationWrite = (this.applicationWrite ?? Promise.resolve())
-      .then(() =>
-        replaceJson(join(this.directory, "native-applications.json"), {
-          schemaVersion: 1,
-          applications,
-        })
-      )
+      .then(async () => {
+        for (const delay of [0, 100, 400, 1000]) {
+          if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
+          if (this.applicationSnapshot !== snapshot) return
+          try {
+            await replaceJson(
+              join(this.directory, "native-applications.json"),
+              {
+                schemaVersion: 1,
+                applications,
+              }
+            )
+            return
+          } catch (error) {
+            if (delay === 1000) throw error
+          }
+        }
+      })
       .catch(async (error) => {
-        this.applicationSnapshot = undefined
+        if (this.applicationSnapshot === snapshot)
+          this.applicationSnapshot = undefined
         await this.logs
           .append({
             source: "native-applications",
