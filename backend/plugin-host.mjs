@@ -1582,11 +1582,13 @@ export class PluginHost {
     return { url, buildId: build.buildId }
   }
 
-  async openWorkbenchPage(pluginId, pageId, signal) {
+  async openWorkbenchPage(pluginId, pageId, signal, expected, expectedWeb) {
     this.assertLocalManagement()
     await this.initialize()
     signal?.throwIfAborted()
     const entry = this.entryForIdentity(pluginId)
+    if (expected !== undefined || expectedWeb !== undefined)
+      this.checkBuildExpectation(entry, expected, expectedWeb)
     if (
       pluginId === "moon-workbench" &&
       pageId === "home" &&
@@ -1617,6 +1619,8 @@ export class PluginHost {
     if (this.runPolicy(entry)) await entry.application?.warm?.()
     const result = await this.workbench.openPage(page.path)
     signal?.throwIfAborted()
+    if (expected !== undefined || expectedWeb !== undefined)
+      this.checkBuildExpectation(this.entryForIdentity(pluginId), expected, expectedWeb)
     check(
       entry.enabled &&
         entry.state === "active" &&
@@ -2458,12 +2462,34 @@ export class PluginHost {
                 })
                 return
               }
+              if (event === "workbench.notice") {
+                if (
+                  typeof payload?.target !== "string" ||
+                  !/^[\w.-]{1,128}$/.test(payload.target) ||
+                  typeof payload.message !== "string" ||
+                  payload.message.length > 180 ||
+                  !Number.isSafeInteger(payload.revision) ||
+                  payload.revision < 1 ||
+                  !mergePluginContributions(entry.manifest, entry.webBuild?.manifest).some(
+                    item => item.kind === "page" && item.host === "workbench" && item.id === payload.pageId
+                  )
+                ) return
+                payload = {
+                  pageId: payload.pageId,
+                  target: payload.target,
+                  message: payload.message.trim(),
+                  revision: payload.revision,
+                  resolved: payload.resolved === true,
+                  restored: payload.restored === true,
+                }
+              }
               this.ports.notify?.({
                 operation: "$notify",
                 event: {
                   type: "plugin-event",
                   pluginId: entry.id,
                   ...(overlay && {generation}),
+                  ...(event === "workbench.notice" && {generation, webGeneration: entry.webGeneration}),
                   event,
                   payload,
                 },
@@ -2608,7 +2634,9 @@ export class PluginHost {
                 unsubscribe?.()
                 stopModules?.()
                 overlayListener = undefined
-                await Promise.all([overlayPanel("hotkeys.disable"), overlayPanel("destroy")])
+                const results=await Promise.allSettled([overlayPanel("hotkeys.disable"), overlayPanel("destroy")])
+                const errors=results.filter(r=>r.status==="rejected").map(r=>safeError(r.reason))
+                if(errors.length) throw new Error(errors.join("。"))
                 return
               }
               unsubscribe = onOverlayAction((message) => {

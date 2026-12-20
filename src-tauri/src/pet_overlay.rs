@@ -274,16 +274,27 @@ pub fn disable_if_owner(app: &AppHandle, generation: u64) -> Result<(), String> 
 
 fn destroy_panel(app: &AppHandle, runtime: &OverlayRuntime) -> Result<(), String> {
     runtime.hide_sequence.fetch_add(1, Ordering::AcqRel);
+    runtime.bubble_sequence.fetch_add(1, Ordering::AcqRel);
     *runtime
         .last_bubble
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = None;
     #[cfg(windows)]
     crate::pet_typing::stop();
+    let mut errors = Vec::new();
     if let Some(bubble) = app.get_webview_window(BUBBLE_LABEL) {
-        let _ = bubble.destroy();
+        if let Err(error) = bubble.destroy() {
+            errors.push(format!("气泡关闭失败：{error}"));
+        }
     }
-    release_panel_view(app, runtime)
+    if let Err(error) = release_panel_view(app, runtime) {
+        errors.push(error);
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("。"))
+    }
 }
 
 fn release_panel_view(app: &AppHandle, runtime: &OverlayRuntime) -> Result<(), String> {
@@ -327,9 +338,7 @@ pub fn control_panel(
             )
         }
         Some("approvals.open") => {
-            crate::window_lifecycle::show_main(app)?;
-            app.emit_to("main", "moon://open-pending-approvals", ())
-                .map_err(|error| error.to_string())
+            crate::desktop_inbox::navigate(app, "approvals", serde_json::Value::Null)
         }
         Some("browser.open") => {
             let url = params["url"].as_str().ok_or("缺少本机会话地址。")?;
@@ -343,19 +352,15 @@ pub fn control_panel(
             ) {
                 return Err("不支持此主窗口路由。".into());
             }
-            crate::window_lifecycle::show_main(app)?;
-            if route == "plugin-page" {
-                app.emit_to("main", "moon://open-plugin-page", params)
-                    .map_err(|error| error.to_string())?;
-            } else if route != "main" {
-                app.emit_to(
-                    "main",
-                    "moon://open-plugin-page",
-                    serde_json::json!({ "alias": route }),
-                )
-                .map_err(|error| error.to_string())?;
+            if route == "main" {
+                return crate::window_lifecycle::show_main(app);
             }
-            Ok(())
+            let target = if route == "plugin-page" {
+                params.clone()
+            } else {
+                serde_json::json!({"alias":route})
+            };
+            crate::desktop_inbox::navigate(app, "plugin", target)
         }
         Some("toggle") => toggle_panel(app, &runtime, params, generation),
         Some("bubble.update") => {
@@ -469,7 +474,9 @@ fn toggle_panel(
                     return;
                 }
                 if !focused && was_focused {
-                    let _ = hide_panel(&observed, generation);
+                    if let Err(error) = hide_panel(&observed, generation) {
+                        log::warn!("面板自动隐藏失败：{error}");
+                    }
                 }
             }
         });
@@ -490,9 +497,9 @@ fn toggle_panel(
             .emit("moon://pet-panel-visible", true)
             .map_err(|error| error.to_string())?;
         let backend = app.state::<crate::models::ModelBackend>();
-        let _ = backend.send_host_notification(&serde_json::json!({
+        backend.send_host_notification(&serde_json::json!({
             "operation": "$petOverlayAction", "action": "panelShown",
-        }));
+        }))?;
     }
     Ok(())
 }
@@ -529,7 +536,9 @@ fn hide_panel(panel: &tauri::WebviewWindow, generation: u64) -> Result<(), Strin
             }
         }
     });
-    let _ = panel.emit("moon://pet-panel-visible", false);
+    if let Err(error) = panel.emit("moon://pet-panel-visible", false) {
+        log::warn!("面板隐藏通知失败：{error}");
+    }
     let backend = panel.state::<crate::models::ModelBackend>();
     backend.send_host_notification(&serde_json::json!({
         "operation": "$petOverlayAction", "action": "panelHidden",
@@ -631,8 +640,7 @@ pub async fn configure_plugin(app: AppHandle, enabled: Option<bool>) -> Result<(
         let backend = app.state::<crate::models::ModelBackend>();
         let timeout = Duration::from_secs(60);
         let plugins = backend.internal("pluginList", serde_json::json!({}), timeout)?;
-        let plugin = overlay_provider(&plugins)
-            .ok_or("找不到桌面浮窗插件。")?;
+        let plugin = overlay_provider(&plugins).ok_or("找不到桌面浮窗插件。")?;
         let current = plugin["enabled"]
             .as_bool()
             .ok_or("无法确认桌面浮窗插件状态。")?;
@@ -665,7 +673,12 @@ pub async fn configure_plugin(app: AppHandle, enabled: Option<bool>) -> Result<(
                         result = task["plugin"].clone();
                         break;
                     }
-                    _ => return Err(task["error"].as_str().unwrap_or("浮窗构建失败。").to_owned()),
+                    _ => {
+                        return Err(task["error"]
+                            .as_str()
+                            .unwrap_or("浮窗构建失败。")
+                            .to_owned());
+                    }
                 }
             }
         }
@@ -877,7 +890,9 @@ fn update_bubble(
     bubble
         .set_size(tauri::PhysicalSize::new(width as u32, height as u32))
         .map_err(|error| error.to_string())?;
-    let _ = bubble.emit_to(BUBBLE_LABEL, "moon://pet-bubble-update", &bubble_payload);
+    bubble
+        .emit_to(BUBBLE_LABEL, "moon://pet-bubble-update", &bubble_payload)
+        .map_err(|e| e.to_string())?;
 
     #[cfg(target_os = "windows")]
     {
@@ -907,11 +922,13 @@ fn hide_bubble(app: &AppHandle, runtime: &OverlayRuntime) -> Result<(), String> 
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = None;
     if let Some(bubble) = app.get_webview_window(BUBBLE_LABEL) {
-        let _ = bubble.emit_to(
+        if let Err(error) = bubble.emit_to(
             BUBBLE_LABEL,
             "moon://pet-bubble-update",
             serde_json::Value::Null,
-        );
+        ) {
+            log::warn!("气泡状态通知失败：{error}");
+        }
         if bubble.is_visible().unwrap_or(false) {
             bubble.hide().map_err(|error| error.to_string())?;
             let sequence = runtime.bubble_sequence.fetch_add(1, Ordering::AcqRel) + 1;
@@ -926,7 +943,9 @@ fn hide_bubble(app: &AppHandle, runtime: &OverlayRuntime) -> Result<(), String> 
                 if runtime.bubble_sequence.load(Ordering::Acquire) == sequence {
                     if let Some(view) = app.get_webview_window(BUBBLE_LABEL) {
                         if matches!(view.is_visible(), Ok(false)) {
-                            let _ = view.destroy();
+                            if let Err(error) = view.destroy() {
+                                log::warn!("闲置气泡销毁失败：{error}");
+                            }
                         }
                     }
                 }

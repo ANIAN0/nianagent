@@ -350,6 +350,10 @@ MCP 服务、远程访问及日志页面属于核心设置，在应用设置中�
 
 发布目录包含 `package.json`、依赖与资源，构建 ID 由 `moon.buildId` 或 `.moon-ready.json` 声明。可在插件页安装，也可将整个目录复制到数据根下的 `plugin-packages/.inbox/<投递ID>/`，完整复制后添加同级 `<投递ID>.ready.json`。宿主按投递 ID 记录结果，将构建登记到 `releases` 并保留上一版本。相同构建 ID 需要沿用原产物，发布新产物时使用新 ID。
 
+工作台应用通过公共 SDK 的 `emitWorkbenchNotice(host, {pageId, target, revision, message, restored?, resolved?})` 提交桌面提醒。仅允许本插件声明的工作台页面，目标是 1–128 位字母、数字、下划线、点或连字符，版本为正整数，正文最多 180 个字符，禁止包含凭据、原始错误或私人正文。宿主补充插件及页面代次，按插件、页面、目标合并。Windows 后台使用系统通知，前台及系统通知不可用时由 Moon 提供查看与关闭操作。恢复待办时传 `restored: true`，避免系统通知重复打扰。工作台实际定位目标或业务已处理后可用对应版本发送 `resolved: true`。关闭提醒不改变业务状态。业务应用负责恢复待办，宿主仅保留有限的内存队列。
+
+主窗口通过 `desktop_pending` 获取待处理导航和提醒，受理导航后用 `desktop_received` 确认请求 ID。仅恢复界面导航，不自动重放业务写操作。提醒跳转调用 `pluginOpenWorkbenchPage` 时同时传入 `generation` 和 `webGeneration`，由宿主复核版本。
+
 工作台业务操作优先使用同源 `POST /api/{模块}/{操作}`，按契约校验 JSON，返回 `{ value }` 或 `{ error }`。独立运行时复用业务实现和数据格式。系统选目录等桌面能力不可用时提供手动输入等替代入口。
 
 仅调用 Moon 专属能力或兼容旧版插件操作时，使用同源 `POST /api/plugins/{pluginId}/{operation}`。请求体为操作输入，成功时解析 `result.payload` 中的 JSON，失败时读取 `error`。新业务不得依赖此转发路径才能独立运行。开发服务需先在 Moon 中完成连接，断开后宿主收回 RPC 访问权。

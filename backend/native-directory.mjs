@@ -9,7 +9,7 @@ export function connectDirectoryHost(send) {
 }
 export function acceptDirectoryReply(message) {
   if (message.operation !== "$hostReply") return false
-  if (pending?.id !== message.id) return true
+  if (!pending || pending.id !== message.id) return true
   if (message.error)
     pending.finish(
       new Error(
@@ -25,8 +25,10 @@ export function acceptDirectoryReply(message) {
     )
   else if (
     message.result === null ||
-    typeof message.result === "string" ||
-    (Array.isArray(message.result) &&
+    (pending.capability !== "pickFiles" &&
+      typeof message.result === "string") ||
+    (pending.capability === "pickFiles" &&
+      Array.isArray(message.result) &&
       message.result.every((path) => typeof path === "string"))
   )
     pending.finish(null, message.result)
@@ -52,13 +54,26 @@ function pickNative(capability, signal) {
       if (error) reject(error)
       else resolve(value)
     }
-    const abort = () => finish(signal.reason ?? new Error("请求已取消。"))
+    const cancel = (error) => {
+      if (pending?.id !== id) return
+      try {
+        hostSend?.({
+          id,
+          operation: "$hostRequest",
+          capability: "cancelPicker",
+        })
+      } catch {
+        /* Rust retains ownership until the dialog actually closes. */
+      }
+      finish(error)
+    }
+    const abort = () => cancel(signal.reason ?? new Error("请求已取消。"))
     const timer = setTimeout(
       () =>
-        finish(new Error("文件或目录选择等待已超时，请关闭选择窗口后重试。")),
+        cancel(new Error("文件或目录选择等待已超时，请关闭选择窗口后重试。")),
       600_000
     )
-    pending = { id, finish }
+    pending = { id, finish, capability }
     signal?.addEventListener("abort", abort, { once: true })
     if (signal?.aborted) return abort()
     try {

@@ -655,8 +655,13 @@ export const pluginOperations = {
   ),
   pluginOpenWorkbenchPage: op(
     "plugins.openWorkbenchPage",
-    ["pluginId", "pageId", "$signal"],
-    o({ pluginId: id, pageId: id }),
+    ["pluginId", "pageId", "$signal", "generation", "webGeneration"],
+    o({
+      pluginId: id,
+      pageId: id,
+      generation: { type: "integer", minimum: 0 },
+      webGeneration: { type: "integer", minimum: 0 },
+    }, ["pluginId", "pageId"]),
     o({ url: s("工作台本机页面的一次性链接") }),
     "启动共享工作台并获取页面链接",
     { pluginId: "plugin-id", pageId: "workbench" },

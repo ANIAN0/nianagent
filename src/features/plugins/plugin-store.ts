@@ -729,13 +729,31 @@ export function openNativeApplication(plugin: PluginDescriptor) {
 export function openWorkbenchPage(
   pluginId: string,
   pageId: string,
-  targetId?: string
+  targetId?: string,
+  expected?: { generation: number; webGeneration: number }
 ) {
   return runPluginAction(pluginId, "openWorkbench", async () => {
+    const check = () => {
+      if (!expected) return
+      const current = getPluginDescriptor(pluginId)
+      if (
+        !current?.enabled ||
+        current.state !== "active" ||
+        current.generation !== expected.generation ||
+        pluginWebGeneration(current) !== expected.webGeneration
+      )
+        throw new Error("提醒所属插件或页面已变化，请从工作台查看。")
+    }
+    check()
     const { url } = await rpcCall("pluginOpenWorkbenchPage", {
       pluginId,
       pageId,
+      ...(expected && {
+        generation: expected.generation,
+        webGeneration: expected.webGeneration,
+      }),
     })
+    check()
     const target = new URL(url)
     if (targetId) target.searchParams.set("target", targetId)
     await openLocalPluginUrl(target.href)

@@ -54,6 +54,9 @@ export function TaskLauncher({
               pluginLaunchTarget(plugin) &&
               plugin.name.toLowerCase().includes(query.toLowerCase())
           )
+          .sort(
+            (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
+          )
           .map((plugin) => ({ plugin, name: plugin.name })),
       ]
     : []
@@ -87,6 +90,7 @@ export function TaskLauncher({
   useEffect(() => {
     const show = () => {
       select(undefined)
+      setLoading(true)
       setQuery("")
       setRows([])
       setRevision((v) => v + 1)
@@ -111,28 +115,24 @@ export function TaskLauncher({
     setLoading(true)
     const timer = setTimeout(() => {
       const { signal } = controller
-      const fail = (e: unknown) => {
-        if (!signal.aborted) setError(feedbackFromError(e).message)
-      }
-      let pending = 2
-      const finished = () => {
-        if (!signal.aborted && --pending === 0) setLoading(false)
-      }
-      const append = (items: Row[]) => {
-        if (!signal.aborted) setRows((current) => [...current, ...items])
-      }
-      void rpcCall(
-        "scheduleList",
-        { query, limit: 30, favorites: readFavorites() },
-        signal
-      )
-        .then((r) => append(r.items))
-        .catch(fail)
-        .finally(finished)
-      void rpcCall("scheduleApps", { query }, signal)
-        .then((r) => append(r.items))
-        .catch(fail)
-        .finally(finished)
+      void Promise.allSettled([
+        rpcCall(
+          "scheduleList",
+          { query, limit: 30, favorites: readFavorites() },
+          signal
+        ),
+        rpcCall("scheduleApps", { query }, signal),
+      ]).then(([tasks, apps]) => {
+        if (signal.aborted) return
+        setRows([
+          ...(tasks.status === "fulfilled" ? tasks.value.items : []),
+          ...(apps.status === "fulfilled" ? apps.value.items : []),
+        ])
+        const failed = [tasks, apps].find((r) => r.status === "rejected")
+        if (failed?.status === "rejected")
+          setError(feedbackFromError(failed.reason).message)
+        setLoading(false)
+      })
     }, 120)
     return () => {
       clearTimeout(timer)
@@ -144,8 +144,8 @@ export function TaskLauncher({
   }, [selected])
   const activeKey = rows[selected] && rowKey(rows[selected])
   useEffect(() => {
-    if (activeKey && !selection) select(activeKey)
-  }, [activeKey, selection])
+    if (!loading && activeKey && !selection) select(activeKey)
+  }, [activeKey, selection, loading])
   async function run(row: Row) {
     if (sending.current || write.pending) return
     sending.current = true
@@ -211,8 +211,13 @@ export function TaskLauncher({
             setQuery(e.target.value)
           }}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing || !rows.length) return
-            if (e.key === "Enter" && rows[selected]) {
+            if (
+              e.nativeEvent.isComposing ||
+              (e.repeat && e.key === "Enter") ||
+              !rows.length
+            )
+              return
+            if (e.key === "Enter" && !loading && rows[selected]) {
               e.preventDefault()
               void run(rows[selected])
             }

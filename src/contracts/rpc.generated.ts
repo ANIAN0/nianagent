@@ -2496,6 +2496,10 @@ export type RpcRequests = {
     pluginId: string
     /** 受信清单声明的稳定标识 */
     pageId: string
+    /**  */
+    generation?: number
+    /**  */
+    webGeneration?: number
   }
   pluginConfigure: {
     /** 受信清单声明的稳定标识 */

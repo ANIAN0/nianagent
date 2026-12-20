@@ -105,7 +105,7 @@ impl Drop for Bridge {
 }
 pub struct ModelBackend {
     app: Option<tauri::AppHandle>,
-    directory_picker_busy: Arc<AtomicBool>,
+    directory_picker_busy: native_directory::Picker,
     stopping: AtomicBool,
     terminating: AtomicBool,
     bridge_generation: Arc<AtomicU64>,
@@ -132,7 +132,7 @@ impl ModelBackend {
         };
         let backend = Self {
             app: Some(app.clone()),
-            directory_picker_busy: Arc::new(AtomicBool::new(false)),
+            directory_picker_busy: Default::default(),
             stopping: AtomicBool::new(false),
             terminating: AtomicBool::new(false),
             bridge_generation: Arc::new(AtomicU64::new(0)),
@@ -173,6 +173,16 @@ impl ModelBackend {
         bridge.take();
         Ok(())
     }
+    #[cfg(windows)]
+    pub fn send_hotkey(&self, generation: u64, payload: &Value) -> Result<(), String> {
+        let guard = self.bridge.lock().map_err(|_| "桌面后台状态不可用。")?;
+        if self.bridge_generation.load(Ordering::SeqCst) != generation {
+            return Err("桌面后台已切换，请重新按下快捷键。".into());
+        }
+        let bridge = guard.as_ref().ok_or("业务后端未启动。")?;
+        write_message(&bridge.input, payload)
+    }
+
     pub fn send_host_notification(&self, payload: &Value) -> Result<(), String> {
         let guard = self.bridge.lock().map_err(|_| "模型后端状态锁定失败。")?;
         let bridge = guard.as_ref().ok_or("业务后端未启动。")?;
@@ -450,8 +460,13 @@ impl ModelBackend {
                                 let result = match value["error"].as_str() {
                                     Some(error) if !error.is_empty() => Err(error.to_owned()),
                                     _ => Ok(crate::selection_translate::TranslationAnswer {
-                                        capture_mode: value["captureMode"].as_str().map(str::to_owned),
-                                        revision: value["revision"].as_str().unwrap_or_default().to_owned(),
+                                        capture_mode: value["captureMode"]
+                                            .as_str()
+                                            .map(str::to_owned),
+                                        revision: value["revision"]
+                                            .as_str()
+                                            .unwrap_or_default()
+                                            .to_owned(),
                                         text: value["translated"]
                                             .as_str()
                                             .unwrap_or_default()
@@ -526,7 +541,10 @@ impl ModelBackend {
                         if value["operation"] == "$notify" {
                             // Forward plugin state and runtime events through one desktop channel.
                             if let Some(app) = host_app.as_ref() {
-                                let _ = app.emit("moon://plugins-state", value["event"].clone());
+                                if !crate::desktop_inbox::notice(app, &value["event"]) {
+                                    let _ =
+                                        app.emit("moon://plugins-state", value["event"].clone());
+                                }
                             }
                             continue;
                         }
@@ -555,7 +573,9 @@ impl ModelBackend {
                     if let Some(hotkeys) = app.try_state::<crate::hotkeys::Hotkeys>() {
                         hotkeys.stop_owner(my_generation);
                     }
-                    let _ = crate::pet_overlay::disable_if_owner(app, my_generation);
+                    if let Err(error) = crate::pet_overlay::disable_if_owner(app, my_generation) {
+                        log::warn!("浮窗释放失败：{error}");
+                    }
                 }
                 let message = diagnostics.join().unwrap_or("模型诊断读取失败。");
                 if let Ok(mut map) = readers.lock() {
@@ -635,7 +655,10 @@ pub async fn model_request(
     if request_id.len() > 100 || operation.len() > 100 || input.to_string().len() > maximum {
         return Err("请求参数过大。".into());
     }
-    let timeout = if matches!(operation.as_str(), "workspaceChoose" | "materialChoose" | "schedulePickPath") {
+    let timeout = if matches!(
+        operation.as_str(),
+        "workspaceChoose" | "materialChoose" | "schedulePickPath"
+    ) {
         610
     } else {
         300
@@ -743,17 +766,21 @@ pub fn open_authorization_url(url: String) -> Result<(), String> {
 /// 本机回环页面（如插件托管的工作台）；仅放行 http loopback，其余交由 HTTPS 命令。
 #[tauri::command]
 pub fn open_local_url(url: String) -> Result<(), String> {
-    let loopback = ["http://127.0.0.1:", "http://localhost:", "http://[::1]:"];
-    if !loopback.iter().any(|prefix| url.starts_with(prefix))
-        || url.contains(['\r', '\n', '\0'])
-        || url.len() > 16000
+    let parsed = tauri::Url::parse(&url).map_err(|_| "无效的工作台地址。")?;
+    if url.len() > 16000
+        || url.chars().any(char::is_control)
+        || parsed.scheme() != "http"
+        || !matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+        || parsed.port_or_known_default().unwrap_or_default() == 0
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
     {
         return Err("仅支持本机回环地址。".into());
     }
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-        let target: Vec<u16> = url.encode_utf16().chain([0]).collect();
+        let target: Vec<u16> = parsed.as_str().encode_utf16().chain([0]).collect();
         // Check the shell's launch result without waiting for the browser to exit.
         let result = unsafe {
             ShellExecuteW(
@@ -771,7 +798,7 @@ pub fn open_local_url(url: String) -> Result<(), String> {
         Ok(())
     }
     #[cfg(not(windows))]
-    open_in_system_browser(&url)
+    open_in_system_browser(parsed.as_str())
 }
 fn open_in_system_browser(url: &str) -> Result<(), String> {
     #[cfg(windows)]
@@ -806,7 +833,7 @@ mod lifecycle_tests {
     fn backend(script: PathBuf, directory: PathBuf) -> ModelBackend {
         ModelBackend {
             app: None,
-            directory_picker_busy: Arc::new(AtomicBool::new(false)),
+            directory_picker_busy: Default::default(),
             stopping: AtomicBool::new(false),
             terminating: AtomicBool::new(false),
             bridge_generation: Arc::new(AtomicU64::new(0)),

@@ -7,7 +7,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use windows_sys::Win32::{
     Foundation::GetLastError,
     System::Threading::GetCurrentThreadId,
@@ -203,7 +203,7 @@ struct Registry {
     problems: BTreeMap<usize, String>,
     recording: Option<usize>,
     translation: crate::selection_translate::Listener,
-    capture_delivery: Option<tauri::async_runtime::JoinHandle<()>>,
+    deliveries: BTreeMap<Group, tauri::async_runtime::JoinHandle<()>>,
     app: AppHandle,
 }
 
@@ -223,7 +223,43 @@ impl Registry {
         };
         let (preferences, load_issue) = match loaded {
             Ok(value) => (value, None),
-            Err(issue) => (Preferences::default(), Some(issue)),
+            Err(issue) => {
+                // Keep independently valid bindings, including deliberately disabled ones.
+                let mut recovered = Preferences::default();
+                let mut seen = BTreeMap::new();
+                let raw = std::fs::read(&file)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+                for spec in &SPECS {
+                    if let Some(value) = raw.as_ref().and_then(|v| v["bindings"].get(spec.id)) {
+                        if value.is_null() {
+                            recovered.bindings.insert(spec.id.into(), None);
+                        } else if let Some(name) = value.as_str() {
+                            if let Ok(chord) = Chord::parse(name) {
+                                if seen.insert(chord, ()).is_none() {
+                                    recovered.bindings.insert(spec.id.into(), Some(name.into()));
+                                } else {
+                                    recovered.bindings.insert(spec.id.into(), None);
+                                }
+                            }
+                        }
+                    }
+                }
+                for spec in &SPECS {
+                    if !recovered.bindings.contains_key(spec.id)
+                        && spec
+                            .default
+                            .and_then(|n| Chord::parse(n).ok())
+                            .is_some_and(|chord| seen.insert(chord, ()).is_some())
+                    {
+                        recovered.bindings.insert(spec.id.into(), None);
+                    }
+                }
+                (
+                    recovered,
+                    Some(format!("{issue} 已尝试恢复有效设置，保存前将备份原文件。")),
+                )
+            }
         };
         let mut registry = Self {
             file,
@@ -235,7 +271,7 @@ impl Registry {
             problems: BTreeMap::new(),
             recording: None,
             translation: crate::selection_translate::Listener::default(),
-            capture_delivery: None,
+            deliveries: BTreeMap::new(),
         };
         registry.reconcile();
         registry
@@ -269,17 +305,22 @@ impl Registry {
             .flatten();
             let parsed = desired.and_then(|value| Chord::parse(value).ok());
             let desired = desired.map(str::to_owned);
+            if desired.is_none() {
+                self.problems.remove(&i);
+            }
             if self.registered.get(&i).copied() == parsed {
                 continue;
             }
             self.unregister(i);
-            self.problems.remove(&i);
             if let Some((chord, name)) = parsed.zip(desired) {
                 match Self::register(i, chord, &name) {
                     Ok(()) => {
                         self.registered.insert(i, chord);
                     }
                     Err(error) => {
+                        if self.problems.get(&i) != Some(&error) {
+                            crate::desktop_inbox::shortcut_issue(&self.app);
+                        }
                         self.problems.insert(i, error);
                     }
                 }
@@ -359,9 +400,26 @@ impl Registry {
         let previous = self.preferences.binding(spec);
         let proposed = next.binding(spec);
         if previous != proposed || self.load_issue.is_some() {
-            // Keep all other bindings in place while probing, including inactive groups.
+            if self.load_issue.is_some() {
+                if std::fs::read(&self.file)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<Preferences>(&bytes).ok())
+                    .is_some_and(|loaded| loaded.validate().is_ok())
+                {
+                    return Err(
+                        "原配置现在可以读取，请重新打开 Moon 后再修改，避免覆盖有效快捷键。".into(),
+                    );
+                }
+                let backup = self
+                    .file
+                    .with_extension(format!("{}.backup", uuid::Uuid::new_v4()));
+                std::fs::copy(&self.file, backup)
+                    .map_err(|_| "原快捷键文件无法备份，未覆盖。请检查文件权限后重新打开 Moon。")?;
+            }
             self.unregister(i);
-            let checked = if let Some(name) = proposed {
+            let checked = if let Some(name) =
+                proposed.filter(|_| self.active_groups.contains_key(&spec.group))
+            {
                 let chord = Chord::parse(name)?;
                 Self::register(i, chord, name).map(|()| self.registered.insert(i, chord))
             } else {
@@ -419,10 +477,15 @@ impl Registry {
         match SPECS[i].group {
             Group::Core => {
                 let app = self.app.clone();
-                let _ = self.app.run_on_main_thread(move || {
+                if let Err(error) = self.app.run_on_main_thread(move || {
                     if SPECS[i].id == "tasks.launcher" {
-                        let _ = crate::window_lifecycle::show_main(&app);
-                        let _ = app.emit_to("main", "moon://task-launcher", ());
+                        if let Err(e) = crate::desktop_inbox::navigate(
+                            &app,
+                            "launcher",
+                            serde_json::Value::Null,
+                        ) {
+                            report_delivery(&app, e);
+                        }
                         return;
                     }
                     let focused = app
@@ -430,12 +493,18 @@ impl Registry {
                         .is_some_and(|win| win.is_focused().unwrap_or(false));
                     if focused {
                         if let Some(win) = app.get_webview_window("main") {
-                            let _ = win.hide();
+                            if let Err(err) = win.hide() {
+                                report_delivery(&app, err.to_string());
+                            }
                         }
                     } else {
-                        let _ = crate::window_lifecycle::show_main(&app);
+                        if let Err(err) = crate::window_lifecycle::show_main(&app) {
+                            report_delivery(&app, err);
+                        }
                     }
-                });
+                }) {
+                    report_delivery(&self.app, error.to_string());
+                }
             }
             Group::Translation => {
                 if SPECS[i].id == "translate.screenshot" {
@@ -453,39 +522,49 @@ impl Registry {
                     _ => None,
                 };
                 let app = self.app.clone();
-                if let Some(action) = action {
-                    // Preserve key order without blocking the native message loop.
-                    let previous = self.capture_delivery.take();
-                    self.capture_delivery = Some(tauri::async_runtime::spawn(async move {
-                        if let Some(task) = previous {
-                            let _ = task.await;
+                let group = SPECS[i].group;
+                let Some(&generation) = self.active_groups.get(&group) else {
+                    return;
+                };
+                let previous = self.deliveries.remove(&group);
+                let next = tauri::async_runtime::spawn(async move {
+                    if let Some(task) = previous {
+                        let _ = task.await;
+                    }
+                    let _=tauri::async_runtime::spawn_blocking(move || {
+                        let payload=match action {
+                            Some(n)=>serde_json::json!({"operation":"$screenPinHotkey","action":n}),
+                            None=>serde_json::json!({"operation":"$petOverlayAction","action":SPECS[i].id}),
+                        };
+                        if let Err(err)=app.state::<crate::models::ModelBackend>().send_hotkey(generation,&payload) {
+                            report_delivery(&app,err);
                         }
-                        let _ = tauri::async_runtime::spawn_blocking(move || {
-                            let payload = serde_json::json!({"operation":"$screenPinHotkey","action":action});
-                            if let Err(error) = app
-                                .state::<crate::models::ModelBackend>()
-                                .send_host_notification(&payload)
-                            {
-                                use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-                                app.dialog()
-                                    .message(error)
-                                    .title("Moon · 快捷键投递失败")
-                                    .kind(MessageDialogKind::Error)
-                                    .show(|_| {});
-                            }
-                        }).await;
-                    }));
-                } else {
-                    tauri::async_runtime::spawn_blocking(move || {
-                        let payload = serde_json::json!({"operation":"$petOverlayAction","action":SPECS[i].id});
-                        let _ = app
-                            .state::<crate::models::ModelBackend>()
-                            .send_host_notification(&payload);
-                    });
-                }
+                    }).await;
+                });
+                self.deliveries.insert(group, next);
             }
         }
     }
+}
+
+fn report_delivery(app: &AppHandle, error: String) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+    static LAST: std::sync::Mutex<Option<(String, std::time::Instant)>> =
+        std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last
+        .as_ref()
+        .is_some_and(|(msg, at)| msg == &error && at.elapsed() < Duration::from_secs(4))
+    {
+        return;
+    }
+    *last = Some((error.clone(), std::time::Instant::now()));
+    drop(last);
+    app.dialog()
+        .message(error)
+        .title("Moon · 快捷键投递失败")
+        .kind(MessageDialogKind::Error)
+        .show(|_| {});
 }
 
 impl Drop for Registry {
@@ -550,17 +629,44 @@ impl Hotkeys {
         f: impl FnOnce(&mut Registry) -> T + Send + 'static,
     ) -> Result<T, String> {
         let (send, reply): (SyncSender<T>, _) = mpsc::sync_channel(1);
+        use std::sync::{
+            Arc,
+            atomic::{AtomicU8, Ordering},
+        };
+        // The ticket belongs to this exact request. Never drain an expired write.
+        let ticket = Arc::new(AtomicU8::new(0));
+        let queued = ticket.clone();
+        let deadline = std::time::Instant::now() + Duration::from_secs(4);
         self.jobs
             .send(Box::new(move |registry| {
+                if std::time::Instant::now() >= deadline
+                    || queued
+                        .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+                        .is_err()
+                {
+                    return;
+                }
                 let _ = send.send(f(registry));
             }))
             .map_err(|_| "快捷键中心已退出。")?;
         if unsafe { PostThreadMessageW(self.thread, CHANGE, 0, 0) } == 0 {
-            return Err("快捷键中心无法接收请求。".into());
+            if ticket
+                .compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                return Err("快捷键中心无法接收请求。".into());
+            }
         }
-        reply
-            .recv_timeout(Duration::from_secs(4))
-            .map_err(|_| "快捷键中心响应超时。".into())
+        reply.recv_timeout(Duration::from_secs(4)).map_err(|_| {
+            if ticket
+                .compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                "快捷键请求已失效，未执行。".to_owned()
+            } else {
+                "快捷键处理结果未确认，请重新读取。".to_owned()
+            }
+        })
     }
 
     pub fn configure(&self, group: Group, enabled: bool, generation: u64) -> Result<(), String> {
@@ -576,7 +682,9 @@ impl Hotkeys {
     }
 
     pub fn stop_owner(&self, generation: u64) {
-        let _ = self.run(move |registry| registry.stop_owner(generation));
+        if let Err(error) = self.run(move |registry| registry.stop_owner(generation)) {
+            log::warn!("快捷键注销未确认：{error}");
+        }
     }
 
     pub fn shutdown(&self) {
@@ -586,9 +694,14 @@ impl Hotkeys {
 
 #[tauri::command]
 pub async fn hotkeys_list(app: AppHandle) -> Result<Vec<Shortcut>, String> {
-    tauri::async_runtime::spawn_blocking(move || app.state::<Hotkeys>().run(|r| r.list()))
-        .await
-        .map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Hotkeys>().run(|r| {
+            r.reconcile();
+            r.list()
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

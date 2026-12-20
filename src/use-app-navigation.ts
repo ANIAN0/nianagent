@@ -63,6 +63,10 @@ export function useAppNavigation(
     enterView("settings", "models")
   }, [enterView])
 
+  const openShortcutSettings = useCallback(
+    () => enterView("settings", "shortcuts"),
+    [enterView]
+  )
   const openGeneralSettings = useCallback(() => {
     enterView("settings", "general")
   }, [enterView])
@@ -139,6 +143,7 @@ export function useAppNavigation(
     setSettingsSection,
     registerSettingsLeave,
     openSettings,
+    openShortcutSettings,
     openGeneralSettings,
     openArchivedSettings,
     openUpdateSettings,

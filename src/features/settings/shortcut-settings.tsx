@@ -142,6 +142,7 @@ export function ShortcutSettings() {
       setRows(await invoke<Shortcut[]>("hotkeys_set", { id, binding, reset }))
     } catch (error) {
       setIssue({ id, message: errorText(error) })
+      setReload((value) => value + 1)
     } finally {
       setPending(false)
     }
@@ -156,6 +157,16 @@ export function ShortcutSettings() {
       <div className="settings-page-inner">
         <header>
           <h2>全局快捷键</h2>
+          {rows?.some((row) => row.issue) && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={pending || !!recording}
+              onClick={() => setReload((n) => n + 1)}
+            >
+              重新注册
+            </Button>
+          )}
         </header>
 
         {!supported && <p>全局快捷键在 Moon Windows 桌面版可用。</p>}

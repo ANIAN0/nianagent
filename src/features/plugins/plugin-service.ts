@@ -39,42 +39,11 @@ export function isPluginEvent(value: unknown): value is PluginHostEvent {
 
 const subscriptions = new Map<string, Set<(payload: unknown) => void>>()
 
-type WorkbenchNotice = {
-  pluginId: string
-  pageId: string
-  target: string
-  message: string
-}
-const noticeListeners = new Set<(notice: WorkbenchNotice) => void>()
-export function subscribeWorkbenchNotices(
-  listener: (notice: WorkbenchNotice) => void
-) {
-  noticeListeners.add(listener)
-  return () => {
-    noticeListeners.delete(listener)
-  }
-}
-
 export function publishPluginEvent({
   pluginId,
   event,
   payload,
 }: PluginHostEvent) {
-  if (event === "workbench.notice" && payload && typeof payload === "object") {
-    const { pageId, target, message } = payload as Record<string, unknown>
-    if (
-      typeof pageId === "string" &&
-      typeof target === "string" &&
-      typeof message === "string" &&
-      message.trim() &&
-      message.length <= 180 &&
-      /^[\w.-]{1,128}$/.test(target) &&
-      /^[\w-]{1,64}$/.test(pageId)
-    ) {
-      for (const listener of noticeListeners)
-        listener({ pluginId, pageId, target, message })
-    }
-  }
   for (const listener of subscriptions.get(JSON.stringify([pluginId, event])) ??
     [])
     listener(payload)

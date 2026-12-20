@@ -61,6 +61,7 @@ import {
   startPluginStore,
 } from "@/features/plugins/plugin-store"
 import { PluginSidebarToggle } from "@/features/plugins/plugin-sidebar"
+import { useDesktopInbox } from "@/features/plugins/desktop-inbox"
 import { appendPreparedMaterials } from "@/lib/composer/material-service-port"
 import { useNavigationBoundaryState } from "@/lib/navigation/navigation-boundary"
 import type {
@@ -171,7 +172,8 @@ export default function App() {
     ) => {
       try {
         const match = await resolvePluginAlias(alias, pluginId, signal)
-        if (!match || signal.aborted) return
+        if (signal.aborted) return
+        if (!match) throw new Error("对应插件或页面不可用，请检查启用状态。")
         if (match.host === "workbench") {
           await openWorkbenchPage(match.pluginId, match.pageId, projectId)
         } else {
@@ -436,6 +438,12 @@ export default function App() {
   const desktopService = useOptionalDesktopService()
   const [launchSelection, setLaunchSelection] = useState<{ id: string }>()
   const tasksAvailable = !!desktopService && isTauri() && !isRemoteWeb()
+  useDesktopInbox(
+    tasksAvailable,
+    (signal, target) =>
+      openAlias(signal, target.alias, target.pluginId, target.projectId),
+    nav.openShortcutSettings
+  )
   const { snapshot: desktopSnapshot } = useOptionalDesktopView()
   const updateIndicator = useMemo(() => {
     const update = desktopSnapshot?.update

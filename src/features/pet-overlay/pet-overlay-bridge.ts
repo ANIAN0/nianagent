@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
-import { emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event"
+import { listen, type UnlistenFn } from "@tauri-apps/api/event"
 import type {
   PetOverlayActionInput,
   PetOverlayPerfSnapshot,
@@ -108,8 +108,7 @@ export async function showMainWindow(): Promise<void> {
 }
 
 export async function openPendingApprovals() {
-  await showMainWindow()
-  await emitTo("main", "moon://open-pending-approvals")
+  await invoke("pet_overlay_approvals")
 }
 
 export function subscribeOverlayEvents(handlers: {

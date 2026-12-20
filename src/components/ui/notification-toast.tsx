@@ -65,7 +65,7 @@ export function NotificationToaster() {
       aria-label="通知"
       side="top"
       align="center"
-      maxVisible={1}
+      maxVisible={3}
     >
       {(item) => (
         <Toast

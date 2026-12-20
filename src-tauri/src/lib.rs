@@ -2,6 +2,7 @@ mod app_proxy;
 mod boot;
 mod desktop_commands;
 mod desktop_contract_generated;
+mod desktop_inbox;
 mod desktop_runtime;
 mod diagnostics;
 #[cfg(windows)]
@@ -71,6 +72,9 @@ pub fn run() -> Result<(), String> {
     }));
     let commands: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> =
         Box::new(tauri::generate_handler![
+            desktop_inbox::desktop_pending,
+            desktop_inbox::desktop_received,
+            desktop_inbox::pet_overlay_approvals,
             models::model_request,
             models::cancel_model_request,
             models::open_authorization_url,
@@ -146,6 +150,7 @@ pub fn run() -> Result<(), String> {
             let overlay_command = matches!(
                 name,
                 "pet_overlay_get_perf"
+                    | "pet_overlay_approvals"
                     | "pet_overlay_action"
                     | "pet_overlay_show_main"
                     | "pet_panel_hide"
@@ -157,7 +162,8 @@ pub fn run() -> Result<(), String> {
             );
             let bubble_command = matches!(name, "pet_bubble_state" | "pet_bubble_action");
             let allowed = (label == "main"
-                && (!overlay_command || matches!(name, "pet_clipboard_copy" | "pet_overlay_get_perf"))
+                && (!overlay_command
+                    || matches!(name, "pet_clipboard_copy" | "pet_overlay_get_perf"))
                 && !bubble_command
                 && (backend_ready || boot_command))
                 || (label == pet_overlay::PANEL_LABEL && overlay_command && backend_ready)
@@ -195,6 +201,7 @@ pub fn run() -> Result<(), String> {
                     diagnostics::log_step(event, &attempt_id, duration_ms, "committed", "", "");
                 }
                 app.manage(boot.clone());
+                app.manage(desktop_inbox::Inbox::default());
                 app.manage(pet_overlay::OverlayRuntime::new(paths.data.join("webview")));
                 app.manage(models::ModelBackend::new(app.handle(), &paths)?);
                 #[cfg(windows)]
@@ -246,6 +253,7 @@ pub fn run() -> Result<(), String> {
             if let Some(backend) = app.try_state::<models::ModelBackend>() {
                 backend.shutdown();
             }
+            desktop_inbox::shutdown(app);
         }
     });
     Ok(())
