@@ -450,7 +450,10 @@ export function PluginDetail({
                 disabled={busy}
                 onClick={onOpen}
               />
-              <Separator orientation="vertical" className="h-4" />
+              <Separator
+                orientation="vertical"
+                className="h-4 data-vertical:self-center"
+              />
             </>
           )}
           <PluginEnableSwitch

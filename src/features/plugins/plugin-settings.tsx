@@ -166,7 +166,10 @@ function PluginWorkspacePage({
             <ArrowLeft data-icon="inline-start" />
             返回插件
           </Button>
-          <Separator orientation="vertical" className="h-4 shrink-0" />
+          <Separator
+            orientation="vertical"
+            className="h-4 shrink-0 data-vertical:self-center"
+          />
           <span className="min-w-0 truncate text-sm font-medium text-foreground">
             {plugin.name}
           </span>
