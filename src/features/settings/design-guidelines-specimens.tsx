@@ -643,7 +643,6 @@ function DiscoverySpecimen({ mode }: ExampleProps) {
           ))
         ) : (
           <>
-            <p>notes-workbench__help</p>
             <p>notes-workbench__read · 只读</p>
             <p>notes-workbench__run · 写入</p>
             <Button

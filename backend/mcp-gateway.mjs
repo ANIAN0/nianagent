@@ -172,7 +172,7 @@ export async function activate(host, { startListening = true } = {}) {
       {
         capabilities: { tools: { listChanged: true } },
         instructions:
-          "Moon 提供本机应用能力，按工具授权。同一插件的工具共享名称前缀。已知用法可直接调用。遇到陌生操作，优先查同插件的 help 获取流程和参数，按返回的入口调用。独立工具按自身 Schema 使用。帮助列出的是插件能力，实际权限以当前工具列表为准。写入前核对目标，结果不明时先查状态。",
+          "Moon 提供本机应用能力，按工具授权。同一插件的工具共享名称前缀。支持内置帮助的聚合工具传 {} 查看本入口目录，传 {operation, help:true} 查参数，传 {operation, args} 执行。独立工具和旧版插件按各自 Schema 使用。写入前核对目标，结果不明时先查状态。",
       }
     )
     server.setRequestHandler("tools/list", async () => ({

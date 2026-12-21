@@ -282,8 +282,8 @@ Web SDK 1.4 的 `context.reference` 返回草稿接收结果 `added`、`existing
 
 聚合的目的是让 Agent 和 MCP 客户端用少量稳定入口覆盖完整业务，减少每轮对话加载的工具描述和参数。业务能力增加时，工具列表应保持精简。
 
-- 同一插件默认共用一套 `help`、`read`、`run`。查询走 `read`，有副作用的操作走 `run`，没有对应操作的入口省略。新增功能优先追加子命令，不按页面、资源、接口或风险等级拆分工具，也不为每个模块重复创建帮助入口。
-- 顶层描述只写可检索的业务范围和调用方式。`help({})` 给出流程和操作索引，`help({ operation })` 按需返回该操作的完整参数和调用入口。已知参数时直接调用 `read({ operation, args })` 或 `run({ operation, args })`。
+- 同一插件默认共用 `read` 和 `run`，查询走 `read`，有副作用的操作走 `run`，无对应操作的入口省略。新增功能优先追加子命令，删除、分享等操作也按读写归类，不按页面、资源、接口或风险等级拆分工具。
+- 聚合入口自带帮助，不额外注册 `help`。顶层描述只写可检索的业务范围、影响和调用方式。传 `{}` 获取当前入口的目录，传 `{ operation, help: true }` 查询单项参数，传 `{ operation, args }` 执行。已知用法可以直接执行。
 - 简单的单功能插件可直接暴露工具。多操作插件仅在确需客户端原生参数结构、专属交互或兼容既有调用时保留独立工具，同一能力只提供一条执行路径。
 
 ### 工具声明与共享
@@ -303,7 +303,7 @@ Moon 内置 Agent 和外部 MCP 共用插件最终声明的工具。内置 Agent
 
 正式工具必须返回包含 `content` 的工具结果。官方插件已有独立业务操作时，可用 `@moon/plugin-app-kit/named-tools.mjs` 的 `declareOperationTools(resource, specs)` 逐项指定 `target`、名称、说明、严格输入 Schema 和影响提示。构建时合并返回的 `operations` 并导出 `piTools`，激活时调用 `bind(application)` 绑定执行方法，原业务接口保持不变。仅选择适合 Agent 的输入和结果，必要时通过第二个参数提供专用处理方法。不得把配置密钥、工作台登录链接或内部管理接口直接交给调用方。同步更新包清单中的 `moon.operations`、`moon.piTools` 和 `moon.contributions.piTools`。
 
-MCP 共享页按顶层工具选择。选中聚合入口后，其下所有子命令随入口共享，包括后来加入的子命令。帮助入口只返回说明。
+MCP 共享页按顶层工具选择。选中聚合入口后，其下所有子命令随入口共享，包括后来加入的子命令。内置帮助随入口授权，既不需要单独勾选，也不能查看其他入口的目录或参数。查询 `run` 的帮助仍需有该入口的权限，客户端可能按写工具请求审批。
 
 按需后台可用 `sessionHooks.sharedShutdown` 指向一个 `toolOnly` 空参数操作。MCP 按插件代次、Agent 和凭据隔离，最后一次调用结束后空闲五分钟或已使用的授权被撤销时，宿主用原身份通知后台结束会话。插件在会话期间用 `keepAlive` 保活，关闭时仍须兜底释放。共享工具可声明 `summaryCommands` 固定命令名列表，可写成 `主命令 子命令` 精确匹配前两个参数，宿主只提取已声明命令、参数数量、输入方式及结果块长度，不记录参数原文。
 
@@ -330,7 +330,7 @@ const business = businessTools({
 
 已有命令工具时，用同模块的 `combineTools(commands, business)` 合并，构建和激活都使用合并结果。只有业务工具时直接使用 `business`。构建时合入最终的 `operations` 和 `piTools`，激活时调用 `bind(application, service)`，纯本地操作可省略 `service`。若配置含只读策略，传入 `respectReadOnly: true`。同一入口不得混合只读和写入命令。
 
-图片工作台通过 `image-workbench__help` 提供创作、媒体库、训练和生成准备的操作目录。Social 通过 `social__help` 提供账号、订阅、下载、任务和发布目录。保存草稿与提交发布计划共用 `social__run`，提交计划时必须沿用预检的请求 ID、目标及摘要。客户端只可调用实际获得授权的入口。
+图片工作台和 Social 分别在各自的 `read({})` 与 `run({})` 中提供查询和写入目录。例如用 `social__run({ operation: "submit", help: true })` 查看发布参数。保存草稿和提交发布计划共用 `social__run`，提交时必须沿用预检的请求 ID、目标及摘要。
 
 ### 可选的命令工具
 
@@ -341,19 +341,22 @@ export const agentTools = createCommandTools(toolContract, {
   id: "memos",
   label: "Memos",
   summary: "备忘录、评论和附件",
-  guide: "按关键词用 search_memos，更新前用 get_memo 核对原文。",
+  guide: {
+    read: "按关键词用 search_memos，按条件或分页用 list_memos。",
+    run: "更新前核对原文，永久删除前核对目标。",
+  },
   splitRead: true,
-  scopes: { read: "检索备忘录与评论", run: "创建与编辑备忘录、评论" },
-  standalone: ["delete_memo", "delete_attachment"],
+  scopes: { read: "检索备忘录、评论与附件", run: "创建或编辑备忘录、发表评论、传输附件、永久删除备忘录或附件" },
 })
 ```
 
 - 在 `build-app.mjs` 合并 `agentTools.operations`，导出 `agentTools.piTools`，同步清单的 `operations`、`piTools` 和 `contributions.piTools`。在 `app-entry.mjs` 对已通过 `exposeApplicationTools` 绑定执行函数的应用调用 `agentTools.bind(application)`。交付卡片等单操作包装在绑定前完成。
 - 聚合入口的 commands 由命令路由生成，含名称、描述、读写影响及输入 Schema，供本机设置页检索和展示。它不进入 MCP 工具列表，也不增加授权层级。使用 readOnly 配置的插件可声明 respectReadOnly，生成的写工具带 disabledWhenReadOnly 标记。只读期间暂停共享并保留选择，插件仍须在执行时拒绝写入。
-- 默认生成 `help` 与 `run`。`splitRead` 把只读操作拆到 `read`。`standalone` 中的工具独立保留原生 Schema 和权限，不再由聚合入口分发。
-- 底层路由支持显式指定 `groups: { 入口名: [操作名, ...] }`，每个非独立操作只属于一个入口，显式分组内读写一致。可选 `includeStandaloneHelp: true` 将同一共享范围的独立操作标为直接调用，仅提供说明。独立操作仍使用自己的参数和授权。声明 `disabledWhenReadOnly` 的写工具在内置 Pi 执行时也由宿主核对只读状态。
-- `help({})` 返回工作流、入口、操作名与必填字段。`help({ operation })` 返回指定操作的描述、原始输入 Schema、效果和入口。帮助描述能力，不授予权限。调用方应以实际可用工具为准。熟悉操作时直接调用，无须先查帮助。
-- `read({ operation, args })` 或 `run({ operation, args })` 只接受本组操作，省略 `args` 等价于空对象。插件在分发前按原 Schema 校验，不做类型转换。错误入口、未知操作和参数不符返回 `isError: true` 及修正提示，不执行操作。业务结果、调用上下文、取消信号和交付信息沿用原实现。
+- 默认 `splitRead: true`，按操作影响生成 `read` 和 `run`。旧版只使用 `run` 的同类操作可显式设置 `splitRead: false`。混合读写的命令组在声明阶段报错。确需独立原生参数的工具可列入 `standalone`，保留自己的 Schema 与授权，不进入聚合目录。
+- 可用 `groups: { 入口名: [操作名, ...] }` 显式分组，每个非独立操作只属于一个入口，组内读写一致。`guide` 按入口名提供流程说明，组合多个模块时分别合并。字符串形式仅用于所有入口共用的说明。独立工具和其他组的操作不得列入本组指引。
+- 仅空对象 `{}` 返回本组流程、操作名、简述和必填字段。`{ operation, help: true }` 返回本组指定操作的名称、入口、描述、原始输入 Schema、读写影响和 annotations。两者均在业务分发前返回，不能执行任何子命令。带 `help: true` 时不得传 `args`。缺少操作名的非空请求、跨组查询和未知操作均报错。
+- 旧的聚合 `<插件>__help` 不再注册，不自动将其授权迁移到读写入口。客户端刷新工具列表后使用已授权的入口。专用原生协议可保留自身的帮助机制，例如 OpenCLI。
+- `read({ operation, args })` 或 `run({ operation, args })` 只接受本组操作，`help` 省略或为 `false` 时执行，省略 `args` 等价于空对象。即使操作无参数，单传 `{ operation }` 也会执行。插件在分发前按原 Schema 校验，不做类型转换。错误入口、未知操作和参数不符返回 `isError: true` 及修正提示，不执行操作。业务结果、调用上下文、取消信号和交付信息沿用原实现。
 - 描述应包含可检索的业务词、使用条件和影响范围。完整参数只在查询具体操作时提供。按需列出下一步、游标、版本冲突和重试规则。写入结果不明时先查询实际状态。
 
 ### MCP 服务接入
@@ -364,7 +367,7 @@ export const agentTools = createCommandTools(toolContract, {
 
 MCP 服务是核心内置功能（在设置中的“对外 MCP 共享”启用与管理），使用官方服务端 SDK 2.3.1 和 Node 适配 2.1.1：统一 `/mcp` 地址，仅监听 `127.0.0.1` 固定可配置端口，校验 Host、Origin 与独立 bearer token。现代协议由 SDK handler 处理；2025 协议沿 SDK 原生 Streamable HTTP 协议会话处理初始化、取消和工具清单变更通知。协议连接仅服务 MCP，不映射 Moon 聊天或浏览器 session。客户端未刷新工具目录时重新连接；缓存旧名称的调用仍会重新授权。
 
-`OpenCLI` 通过 `opencli__help` 提供指南及固定的 list、browser、cli 查询，通过 `opencli__run` 执行命令，参数为 `arguments` 原生 argv 数组，按 OpenCLI 2.0 接口执行。外部浏览器调用使用 `browser <command> --session <name>` 和原生 `--tab`；Moon 要求已安装程序提供 `--session` 和 `--profile`，不提供旧版位置参数兼容。Moon 不注入或覆盖外部 session，不增加 context_id 或任务会话 API，不因 MCP 断连或插件停用关闭外部已有页面。Moon 内部 Pi 工具继续自动注入其原生 `--session`；聊天结束时仅释放 Moon 创建的内部会话。任务中心独立分配临时 session，按已核对的连接、原生标签页及落地地址填写，运行结束释放临时页面。仅用于打开的页面留给用户。两条入口共用执行与截图转换，仅从 `{ ok: true, data: "…" }` 读取截图 base64，保存路径回执仍作为文本返回，图片保留原有大小上限。profile 遵从插件配置，全局管理仍在详情。
+`OpenCLI` 通过 `opencli__help` 提供指南及固定的 list、browser、cli 查询，通过 `opencli__run` 执行命令，参数为 `arguments` 原生 argv 数组，按 OpenCLI 2.0 接口执行。也可向 `opencli__run` 单独传 `{ operation: "connect" }` 连接或启动官方后台，与 `arguments` 互斥。只查状态用 `opencli__status`。外部浏览器调用使用 `browser <command> --session <name>` 和原生 `--tab`；Moon 要求已安装程序提供 `--session` 和 `--profile`，不提供旧版位置参数兼容。Moon 不注入或覆盖外部 session，不增加 context_id 或任务会话 API，不因 MCP 断连或插件停用关闭外部已有页面。Moon 内部 Pi 工具继续自动注入其原生 `--session`；聊天结束时仅释放 Moon 创建的内部会话。任务中心独立分配临时 session，按已核对的连接、原生标签页及落地地址填写，运行结束释放临时页面。仅用于打开的页面留给用户。两条入口共用执行与截图转换，仅从 `{ ok: true, data: "…" }` 读取截图 base64，保存路径回执仍作为文本返回，图片保留原有大小上限。profile 遵从插件配置，全局管理仍在详情。
 
 每个 Agent 使用独立凭据，共用全局工具授权。有效 Token 明文保存在独立的凭据登记表。列表不返回 Token，本机设置页可按身份及凭据标识查看、复制和生成客户端配置。轮换或撤销时移除失效 Token。轮换必须同时匹配当前有效的 actorId 和 credentialId。撤销后不接受新调用，已接受的操作不保证回滚。
 
