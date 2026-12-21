@@ -14,8 +14,8 @@ export type SharedTool = {
   name: string
   description: string
   inputSchema: Record<string, unknown>
-  /** Explicit author declaration; absent/false tools are never exported. */
-  shareable: true
+  /** Eligible for user authorization by default. Set false for private tools. */
+  shareable?: boolean
   annotations?: {
     readOnlyHint?: boolean
     destructiveHint?: boolean

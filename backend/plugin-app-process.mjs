@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url"
 import { bounded } from "./plugin-scope.mjs"
 import { operationError } from "./operation-issue.mjs"
-import { check } from "./plugin-primitives.mjs"
+import { check, isSharedCandidate } from "./plugin-primitives.mjs"
 import { requestContext, withRequestContext } from "./request-context.mjs"
 
 const worker = fileURLToPath(
@@ -790,7 +790,7 @@ export function createProcessApplication(build, runtime, options) {
   return {
     operations,
     sharedTools: (spec.piTools || [])
-      .filter((tool) => tool.shareable === true)
+      .filter((tool) => isSharedCandidate(spec, tool))
       .map((tool) => ({
         name: tool.sharedName || tool.name,
         commands: tool.commands ?? [],

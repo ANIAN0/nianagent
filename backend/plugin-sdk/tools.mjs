@@ -34,7 +34,7 @@ export function createToolRegistry(specs, { adapt = (spec) => spec } = {}) {
     tools,
     sharedTools: tools.filter(
       (tool, index) =>
-        specs[index].shareable === true && tool.shareable === true
+        specs[index].shareable !== false && tool.shareable !== false
     ),
   }
 }

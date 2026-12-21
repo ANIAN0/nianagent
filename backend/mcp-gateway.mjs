@@ -1,3 +1,4 @@
+import { maxSelectedTools } from "./mcp-gateway-contract.mjs"
 import { createServer } from "node:http"
 import { randomUUID } from "node:crypto"
 import { AsyncLocalStorage } from "node:async_hooks"
@@ -55,7 +56,7 @@ export async function activate(host, { startListening = true } = {}) {
     settings.port < 1024 ||
     settings.port > 65535 ||
     !Array.isArray(settings.selected) ||
-    settings.selected.length > 128 ||
+    settings.selected.length > maxSelectedTools ||
     settings.selected.some((item) => typeof item !== "string")
   )
     throw new Error("MCP 服务配置无效，原文件保留。")
@@ -649,7 +650,7 @@ export async function activate(host, { startListening = true } = {}) {
                 !settings.selected.includes(name) && !names.includes(name)
             )
           )
-            throw new Error("只能选择当前启用且作者允许共享的工具。")
+            throw new Error("只能选择已启用插件中当前可共享的工具。")
           signal?.throwIfAborted()
           const next = {
             enabled: settings.enabled === true,

@@ -3,6 +3,21 @@ import { resolve } from "node:path"
 
 export const identifier = /^[a-z][a-z0-9-]{0,63}$/
 
+export const sharedToolName = /^[a-z][a-z0-9_]{0,47}$/
+
+// Older Pi-only manifests may have chat-scoped operations or names that MCP
+// cannot authorize. Keep those tools local until the author supplies a mapping.
+export function isSharedCandidate(manifest, tool) {
+  return (
+    tool.shareable !== false &&
+    manifest.operations?.[tool.operation]?.scope !== "session" &&
+    !Object.values(manifest.sessionHooks ?? {}).includes(tool.operation) &&
+    (tool.shareable === true ||
+      tool.sharedName !== undefined ||
+      sharedToolName.test(tool.name))
+  )
+}
+
 export const samePath = (a, b) =>
   typeof a === "string" &&
   typeof b === "string" &&

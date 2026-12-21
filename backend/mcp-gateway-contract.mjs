@@ -1,3 +1,5 @@
+export const maxSelectedTools = 256
+
 const object = (properties = {}, required = Object.keys(properties)) => ({
   type: "object",
   properties,
@@ -50,7 +52,11 @@ export const mcpGatewaySchemas = {
     url: str("仅 loopback 的 /mcp 地址"),
     port: int("配置端口", 1024, 65535),
     revision: int("配置版本", 0),
-    selected: { type: "array", items: str("用户授权工具名"), maxItems: 128 },
+    selected: {
+      type: "array",
+      items: str("用户授权工具名"),
+      maxItems: maxSelectedTools,
+    },
     tools: { type: "array", items: ref("SharedToolDescriptor") },
     issue: str("监听错误"),
     logIssue: str("日志写入故障"),
@@ -133,7 +139,7 @@ export const mcpGatewayOperations = {
         items: str("授权工具名", {
           pattern: "^[a-z][a-z0-9-]{0,63}__[a-z][a-z0-9_]{0,47}$",
         }),
-        maxItems: 128,
+        maxItems: maxSelectedTools,
       },
     }),
     ref("McpGatewayStatus"),

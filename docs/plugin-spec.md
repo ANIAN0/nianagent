@@ -268,13 +268,69 @@ Web SDK 1.4 的 `context.reference` 返回草稿接收结果 `added`、`existing
 
 ## 对外共享工具与 MCP
 
-### 插件决定工具边界
+### 从业务能力设计工具
 
-Moon 内置 Agent 和外部 MCP 共用插件最终声明的工具。内置 Agent 使用 `moon.piTools[].name`，外部使用 `<plugin-id>__<sharedName 或 name>`。保留 `pi: false` 和 `shareable: false` 的可见性边界。插件决定哪些操作聚合、哪些独立，宿主只注册、授权和执行声明的工具。无需全局发现工具，也不通过会话状态改写工具列表。
+每个应用新增或修改业务功能时，同步维护内置 Agent 和外部 MCP 共用的工具契约。审查从用户实际能完成的工作开始，沿页面请求追踪到工作台路由、独立服务、原生命令和插件后台。仅有 `status`、启动或停止入口不能算完成业务接入。已有工具若能完整表达同一操作，复用现有工具。
 
-**最小授权单位是暴露的工具。** 授权一个聚合入口即允许执行它包含的全部操作，帮助工具只提供说明。不同资源、不同共享范围的操作应分别声明。需要单独授权、独立审批或客户端原生参数约束时，保留独立工具。已有工具改为更大范围的入口时使用新名称，旧授权不自动转移。升级后在共享页重新选择新入口，清理不再需要的旧授权。
+1. 能通过参数、配置和已授权资源独立完成的业务操作，默认同时提供给内置 Agent 和 MCP。覆盖查找目标、获取详情、预览、提交、查询进度、回执和失败恢复。后台只生成执行清单时，描述必须说明实际执行仍在外部完成。
+2. 业务校验、版本冲突、幂等、账号绑定和事务继续由原业务服务负责。插件适配工具参数和结果。工作台使用宿主提供的 `service.isRunning()`、`baseUrl()` 与 `requestHeaders()`。独立服务有现成的工作台代理时复用代理。固定方法和路由，限制路径变量，禁止把任意 URL、请求头或后台方法名开放为工具参数。
+3. 保留原有预览 ID、版本号、请求 ID、摘要和人工确认，不自动代填同意。超时或断连后先查询实际结果，禁止自动重放不确定的写入。
+4. 对依赖当前聊天、宿主审批、现场选择或任务中心锁定文件的步骤保留专属入口。可分离的业务部分仍需接入。例如选图器留在界面，搜索、按票据登记和上传图片可独立调用。密钥录入、登录配对、系统权限请求及原始敏感配置查看留在本机管理页。
+5. 维护插件时逐项核对工具定义、真实执行方法和清单。若要求验收，应从正式 Agent 或 MCP 入口执行真实业务请求并检查数据变化，不能只检查工具目录或服务状态。
+
+### 工具聚合原则
+
+聚合的目的是让 Agent 和 MCP 客户端用少量稳定入口覆盖完整业务，减少每轮对话加载的工具描述和参数。业务能力增加时，工具列表应保持精简。
+
+- 同一插件默认共用一套 `help`、`read`、`run`。查询走 `read`，有副作用的操作走 `run`，没有对应操作的入口省略。新增功能优先追加子命令，不按页面、资源、接口或风险等级拆分工具，也不为每个模块重复创建帮助入口。
+- 顶层描述只写可检索的业务范围和调用方式。`help({})` 给出流程和操作索引，`help({ operation })` 按需返回该操作的完整参数和调用入口。已知参数时直接调用 `read({ operation, args })` 或 `run({ operation, args })`。
+- 简单的单功能插件可直接暴露工具。多操作插件仅在确需客户端原生参数结构、专属交互或兼容既有调用时保留独立工具，同一能力只提供一条执行路径。
+
+### 工具声明与共享
+
+Moon 内置 Agent 和外部 MCP 共用插件最终声明的工具。内置 Agent 使用 `moon.piTools[].name`，外部使用 `<plugin-id>__<sharedName 或 name>`。共享候选默认开启，用户授权默认关闭。插件决定哪些操作聚合、哪些独立，宿主只注册、授权和执行声明的工具。无需全局发现工具，也不通过会话状态改写工具列表。
+
+| 工具声明 | Moon 内置 Agent | 对外 MCP 授权目录 |
+| --- | --- | --- |
+| 省略两个开关，或均为 `true` | 可用 | 可选，需用户授权 |
+| `shareable: false` | 可用 | 不出现 |
+| `pi: false` | 不出现 | 可选，需用户授权 |
+| 只声明业务 `operations` | 不出现 | 不出现 |
+
+两个开关相互独立。普通工具省略 `shareable` 即可，旧声明 `shareable: true` 继续有效。升级已有插件时逐项检查曾省略此字段的工具，依赖聊天审批、聊天文件交付、专属 UI 或当前会话的入口必须显式设置 `shareable: false`。会话钩子、任务专属操作和任务中心的内部 preflight 方法不得作为外部工具。业务自身的预览与预检保留为独立操作。独立工具使用调用参数或插件配置确定目标，外部相对路径没有聊天工作区可用。跨调用引用按可信的 `context.actorId` 和 `context.credentialId` 隔离，不能把缺失的聊天 ID 当成共享会话。
+
+对外局部名须匹配 `^[a-z][a-z0-9_]{0,47}$` 且在插件内唯一。若 Pi 名含连字符或超过长度限制，须指定合规的 `sharedName` 才能共享。为兼容旧清单，未声明共享开关且缺少合规默认名的工具仍可在 Pi 使用。显式声明的非法共享名和重复共享名会被拒绝。写工具如受插件只读配置限制，声明 `disabledWhenReadOnly: true` 并在执行端复核权限。
+
+正式工具必须返回包含 `content` 的工具结果。官方插件已有独立业务操作时，可用 `@moon/plugin-app-kit/named-tools.mjs` 的 `declareOperationTools(resource, specs)` 逐项指定 `target`、名称、说明、严格输入 Schema 和影响提示。构建时合并返回的 `operations` 并导出 `piTools`，激活时调用 `bind(application)` 绑定执行方法，原业务接口保持不变。仅选择适合 Agent 的输入和结果，必要时通过第二个参数提供专用处理方法。不得把配置密钥、工作台登录链接或内部管理接口直接交给调用方。同步更新包清单中的 `moon.operations`、`moon.piTools` 和 `moon.contributions.piTools`。
+
+MCP 共享页按顶层工具选择。选中聚合入口后，其下所有子命令随入口共享，包括后来加入的子命令。帮助入口只返回说明。
 
 按需后台可用 `sessionHooks.sharedShutdown` 指向一个 `toolOnly` 空参数操作。MCP 按插件代次、Agent 和凭据隔离，最后一次调用结束后空闲五分钟或已使用的授权被撤销时，宿主用原身份通知后台结束会话。插件在会话期间用 `keepAlive` 保活，关闭时仍须兜底释放。共享工具可声明 `summaryCommands` 固定命令名列表，可写成 `主命令 子命令` 精确匹配前两个参数，宿主只提取已声明命令、参数数量、输入方式及结果块长度，不记录参数原文。
+
+### 复用业务操作和工作台 API
+
+官方插件可从 `@moon/plugin-app-kit/business-tools.mjs` 引入 `businessTools` 和 `workbenchCommand`。它们复用下方的 `createCommandTools`。`businessTools.groups` 的键仅用于组织代码，各组按读写影响合并到 `read` 或 `run`。字符串映射复用已声明的普通操作及其输入 Schema。HTTP 映射须提供严格参数对象和固定路由，按工作台契约决定是否解包 `value`。使用 `project` 提取允许返回的字段，禁止返回服务凭据、浏览器邀请链接或登录会话。
+
+```js
+const business = businessTools({
+  id: "example",
+  label: "作品管理",
+  operations: appOperations,
+  guide: "先查作品列表，再按 ID 读取详情。",
+  groups: {
+    read: ["read", "查询作品", {
+      list: "listWorks",
+      detail: workbenchCommand("按 ID 读取作品。", detailInput, ({ id }) => ({
+        path: "/api/example/detail", method: "GET", query: { id },
+      })),
+    }],
+  },
+})
+```
+
+已有命令工具时，用同模块的 `combineTools(commands, business)` 合并，构建和激活都使用合并结果。只有业务工具时直接使用 `business`。构建时合入最终的 `operations` 和 `piTools`，激活时调用 `bind(application, service)`，纯本地操作可省略 `service`。若配置含只读策略，传入 `respectReadOnly: true`。同一入口不得混合只读和写入命令。
+
+图片工作台通过 `image-workbench__help` 提供创作、媒体库、训练和生成准备的操作目录。Social 通过 `social__help` 提供账号、订阅、下载、任务和发布目录。保存草稿与提交发布计划共用 `social__run`，提交计划时必须沿用预检的请求 ID、目标及摘要。客户端只可调用实际获得授权的入口。
 
 ### 可选的命令工具
 
@@ -288,14 +344,14 @@ export const agentTools = createCommandTools(toolContract, {
   guide: "按关键词用 search_memos，更新前用 get_memo 核对原文。",
   splitRead: true,
   scopes: { read: "检索备忘录与评论", run: "创建与编辑备忘录、评论" },
-  standalone: ["upload_attachment", "download_attachment", "delete_memo", "delete_attachment"],
+  standalone: ["delete_memo", "delete_attachment"],
 })
 ```
 
 - 在 `build-app.mjs` 合并 `agentTools.operations`，导出 `agentTools.piTools`，同步清单的 `operations`、`piTools` 和 `contributions.piTools`。在 `app-entry.mjs` 对已通过 `exposeApplicationTools` 绑定执行函数的应用调用 `agentTools.bind(application)`。交付卡片等单操作包装在绑定前完成。
 - 聚合入口的 commands 由命令路由生成，含名称、描述、读写影响及输入 Schema，供本机设置页检索和展示。它不进入 MCP 工具列表，也不增加授权层级。使用 readOnly 配置的插件可声明 respectReadOnly，生成的写工具带 disabledWhenReadOnly 标记。只读期间暂停共享并保留选择，插件仍须在执行时拒绝写入。
-- 默认生成 `help` 与 `run`。`splitRead` 把只读操作拆到 `read`。`standalone` 中的工具独立保留原生 Schema 和权限，不再由聚合入口分发。同插件多组工具可使用不同的 `prefix`。内部专用组不得混入共享组。
-- 需要按业务资源分别授权时可指定 `groups: { 入口名: [操作名, ...] }`，每个非独立操作只属于一个入口，显式分组内读写一致。可选 `includeStandaloneHelp: true` 将同一共享范围的独立操作标为直接调用，仅提供说明。独立操作仍使用自己的参数和授权。声明 `disabledWhenReadOnly` 的写工具在内置 Pi 执行时也由宿主核对只读状态。
+- 默认生成 `help` 与 `run`。`splitRead` 把只读操作拆到 `read`。`standalone` 中的工具独立保留原生 Schema 和权限，不再由聚合入口分发。
+- 底层路由支持显式指定 `groups: { 入口名: [操作名, ...] }`，每个非独立操作只属于一个入口，显式分组内读写一致。可选 `includeStandaloneHelp: true` 将同一共享范围的独立操作标为直接调用，仅提供说明。独立操作仍使用自己的参数和授权。声明 `disabledWhenReadOnly` 的写工具在内置 Pi 执行时也由宿主核对只读状态。
 - `help({})` 返回工作流、入口、操作名与必填字段。`help({ operation })` 返回指定操作的描述、原始输入 Schema、效果和入口。帮助描述能力，不授予权限。调用方应以实际可用工具为准。熟悉操作时直接调用，无须先查帮助。
 - `read({ operation, args })` 或 `run({ operation, args })` 只接受本组操作，省略 `args` 等价于空对象。插件在分发前按原 Schema 校验，不做类型转换。错误入口、未知操作和参数不符返回 `isError: true` 及修正提示，不执行操作。业务结果、调用上下文、取消信号和交付信息沿用原实现。
 - 描述应包含可检索的业务词、使用条件和影响范围。完整参数只在查询具体操作时提供。按需列出下一步、游标、版本冲突和重试规则。写入结果不明时先查询实际状态。
@@ -304,7 +360,7 @@ export const agentTools = createCommandTools(toolContract, {
 
 应用入口 `activate(host)` 可选返回 `sharedTools`；正式类型直接列在下方。它独立于 Pi 聊天工具工厂，不捕获某场聊天的工具实例，也不要求先创建聊天或运行模型。宿主按 `<plugin-id>__<name>` 提供带归属的稳定名称、描述、严格对象参数 schema，以及标准文本、图片和可选结构化结果。
 
-只有作者明确声明 `shareable: true`、插件当前启用且用户在 MCP 服务页选择共享，工具才可列出和调用。宿主在调用时再次检查授权和代次，严格校验参数及结果，持有原插件 lease，并传递取消信号；插件应等待后端工作实际结束后再结算取消或关闭。工具不得依赖某场 Moon 聊天的审批或专用 UI；客户端负责自己的逐次审批。工具描述及 annotations 必须如实说明写入影响。
+插件启用且激活后，符合条件的工具进入设置页候选目录。进程内应用显式返回的 `sharedTools` 同样默认可选，可用 `shareable: false` 排除。宿主不扫描普通业务操作或聊天工具工厂。只有用户在 MCP 服务页勾选并保存且当前可用的工具，才允许已鉴权的外部客户端列出和调用。新增候选不修改已有授权。网关最多保存 256 个已选工具名，聚合工具的子操作不单独占用名额。宿主在调用时再次检查授权和代次，严格校验参数及结果，持有原插件 lease，并传递取消信号；插件应等待后端工作实际结束后再结算取消或关闭。工具不得依赖某场 Moon 聊天的审批或专用 UI；客户端负责自己的逐次审批。工具描述及 annotations 必须如实说明写入影响。
 
 MCP 服务是核心内置功能（在设置中的“对外 MCP 共享”启用与管理），使用官方服务端 SDK 2.3.1 和 Node 适配 2.1.1：统一 `/mcp` 地址，仅监听 `127.0.0.1` 固定可配置端口，校验 Host、Origin 与独立 bearer token。现代协议由 SDK handler 处理；2025 协议沿 SDK 原生 Streamable HTTP 协议会话处理初始化、取消和工具清单变更通知。协议连接仅服务 MCP，不映射 Moon 聊天或浏览器 session。客户端未刷新工具目录时重新连接；缓存旧名称的调用仍会重新授权。
 
@@ -369,7 +425,7 @@ MCP 服务、远程访问及日志页面属于核心设置，在应用设置中�
 - 浮窗面板只接收当前提供者 ID 和代次匹配的事件。宿主在订阅及工作台状态变化时发送 `{ operation: "$workbenchModules", running: boolean, modules: string[] }`，模块名取自已启用工作台页面的路径首段。使用 `host.overlayPanel("session.open", { id })` 打开本机会话，宿主确认模块状态并交由系统浏览器处理。使用 `host.overlayPanel("main.open", { route: "project", projectId, cwd })` 定位项目。打开失败时调用拒绝，插件可通过 `host.emit("desktop.error", message)` 提示用户。
 - 桌面恢复由插件维护。启用截图贴图能力时，宿主仅检查插件数据目录下的 `desktop-restore.json` 是否存在，存在则投递 `"restore"`。插件自行校验标记并决定是否启动界面，应用负责原子更新标记，无需恢复时删除。宿主不读取业务会话。使用 `desktopActivation: "host"` 的插件可通过 `host.emit("desktop.error", message)` 报告用户需要处理的桌面操作错误，消息为不含凭据的文本，最多显示 500 个字符。
 
-- 按需后台在 `moon.operations` 声明操作的严格输入和输出 schema。在 `activate(host)` 返回的 `operations` 中实现相应 `execute(input, context, signal)`，并提供 `close()`。`host.keepAlive()` 返回释放函数。宿主可跨边界代理 JSON 存储、凭据组、短时进程，以及明确授权的工作区、项目和材料方法。`moon.piTools` 可把操作映射到稳定工具名，工具可以通过 `context.onUpdate()` 报告进度。`shareable: true` 允许该工具进入现有 MCP 授权目录。
+- 按需后台在 `moon.operations` 声明操作的严格输入和输出 schema。在 `activate(host)` 返回的 `operations` 中实现相应 `execute(input, context, signal)`，并提供 `close()`。`host.keepAlive()` 返回释放函数。宿主可跨边界代理 JSON 存储、凭据组、短时进程，以及明确授权的工作区、项目和材料方法。`moon.piTools` 可把操作映射到稳定工具名，工具可以通过 `context.onUpdate()` 报告进度。可独立执行的工具默认进入 MCP 授权目录，专属入口按[对外共享工具与 MCP](#对外共享工具与-mcp)显式排除。
 - `moon.cli` 是具名命令表。命令声明 `entry` 与 `runtime`，运行方式支持 `node` 或本机可执行文件 `native`。可设置固定 `args`、`timeoutMs` 和 `forwardArgs`。每次调用携带 `callId`，执行受理后固定构建。通过 `pluginCliStatus` 核对原始回执，丢失进程结果时返回 `unknown`。
 - 独立桌面应用用 `moon.cli["open-application"]` 声明可直接打开窗口的原生 CLI，使用固定参数，不允许转发参数。宿主复用插件列表和详情页的打开按钮，仅限本机用户操作。调用仍核对插件代次并保存 CLI 回执。启动命令应尽快退出，用户窗口可独立存活。普通 CLI 继续受进程树管理。开发包在完成标记的 `assets` 中列出生成的入口文件，路径相对该次构建目录，正式包路径相对包根。
 - 启用后的独立应用按清单 ID 发布到插件数据目录的 `native-applications.json`。宿主原子维护 `{schemaVersion:1, applications:{[id]:{executable,buildId,version}}}`，仅供本机可信后端读取。停用、卸载和切换时撤下旧入口，正常退出保留最后选择。应用 CLI 应支持 `version --json`，返回 `{schemaVersion:1,command:"version",ok:true,data:{appVersion,protocolVersion,capabilities}}`。工作台使用服务端 `resolveApplication(id)` 发现入口，不扫描插件构建目录，不向浏览器传递可执行路径。应用可独立安装，使用它的工作台模块无需声明强制依赖。

@@ -15,7 +15,12 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { workbenchDataVersion } from "./workbench-upgrade.mjs"
 import { replaceJson } from "./atomic-file.mjs"
 import { operationError } from "./operation-issue.mjs"
-import { check, identifier } from "./plugin-primitives.mjs"
+import {
+  check,
+  identifier,
+  isSharedCandidate,
+  sharedToolName,
+} from "./plugin-primitives.mjs"
 
 import {
   assertPluginPair,
@@ -411,13 +416,25 @@ async function packageMetadata(directory, allowIncompatible = false) {
           "按需 Pi 工具需要声明唯一名称、对应操作和作用范围。"
         )
         tools.add(tool.name)
-        if (tool.shareable === true) {
-          const name = tool.sharedName ?? tool.name
+        check(
+          (tool.shareable === undefined ||
+            typeof tool.shareable === "boolean") &&
+            (tool.pi === undefined || typeof tool.pi === "boolean"),
+          "工具 shareable 和 pi 必须是布尔值。"
+        )
+        const candidate = isSharedCandidate(moon, tool)
+        check(
+          tool.shareable !== true || candidate,
+          "会话专属操作或生命周期钩子不能共享，请声明 shareable: false。"
+        )
+        if (candidate) {
+          const name =
+            tool.sharedName === undefined ? tool.name : tool.sharedName
           check(
             typeof name === "string" &&
-              /^[a-z][a-z0-9_-]{0,127}$/.test(name) &&
+              sharedToolName.test(name) &&
               !sharedTools.has(name),
-            "共享工具须声明唯一的工具名称。"
+            "共享工具名须唯一且符合小写字母开头的 1–48 位小写字母、数字或下划线格式，请设置 sharedName。"
           )
           check(
             tool.disabledWhenReadOnly === undefined ||

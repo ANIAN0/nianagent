@@ -1321,8 +1321,7 @@ export function Page({
                   <EmptyHeader>
                     <EmptyTitle>没有可共享工具</EmptyTitle>
                     <EmptyDescription>
-                      先启用声明了共享工具的插件（如会话工作台、OpenCLI
-                      等），再刷新状态。
+                      请启用提供独立 Agent 工具的插件，再刷新状态。
                     </EmptyDescription>
                   </EmptyHeader>
                 </Empty>

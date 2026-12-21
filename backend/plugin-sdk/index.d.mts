@@ -16,7 +16,7 @@ export const schema: {
 export function createToolRegistry<T, U = T>(
   specs: T[],
   options?: { adapt: (spec: T) => U }
-): { tools: U[]; sharedTools: (U & { shareable: true })[] }
+): { tools: U[]; sharedTools: (U & { shareable?: true })[] }
 export function formatToolResult(
   payload: unknown,
   options?: { maxChars?: number; overflowHint?: string; overflowError?: string }

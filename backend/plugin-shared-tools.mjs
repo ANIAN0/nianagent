@@ -3,7 +3,12 @@
 // 身份由可信适配（mcp-service 认证）传入，只进日志与执行上下文；工具入参不能提供。
 import { currentTraceId } from "./request-context.mjs"
 import { randomUUID } from "node:crypto"
-import { base64Image, check, jsonValue } from "./plugin-primitives.mjs"
+import {
+  base64Image,
+  check,
+  jsonValue,
+  sharedToolName,
+} from "./plugin-primitives.mjs"
 import { safeSummary, valueSummary } from "./activity-log.mjs"
 import { publicFailure } from "./operation-issue.mjs"
 
@@ -12,8 +17,10 @@ export function validateSharedTools(tools) {
   const seen = new Set()
   for (const tool of tools) {
     check(
-      /^[a-z][a-z0-9_]{0,47}$/.test(tool.name) &&
+      typeof tool.name === "string" &&
+        sharedToolName.test(tool.name) &&
         !seen.has(tool.name) &&
+        (tool.shareable === undefined || typeof tool.shareable === "boolean") &&
         typeof tool.description === "string" &&
         tool.description.length <= 8000 &&
         typeof tool.execute === "function" &&
@@ -128,7 +135,7 @@ export function createSharedToolGateway({ entries, logs, lease }) {
       .filter((entry) => entry.enabled && entry.state === "active")
       .flatMap((entry) =>
         (entry.application?.sharedTools || [])
-          .filter((tool) => tool.shareable === true)
+          .filter((tool) => tool.shareable !== false)
           .map((tool) => ({
             name: `${entry.id}__${tool.name}`,
             plugin: entry.id,
@@ -214,7 +221,7 @@ export function createSharedToolGateway({ entries, logs, lease }) {
     let inputSummary = ""
     try {
       check(
-        descriptor?.available && definition?.shareable === true,
+        descriptor?.available && definition && definition.shareable !== false,
         "共享工具已停用或未声明。"
       )
       check(allowed?.(name) === true, "共享工具未获用户授权。")
