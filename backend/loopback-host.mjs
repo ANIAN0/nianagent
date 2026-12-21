@@ -172,7 +172,80 @@ export function createWorkbenchSupervisor(
   let childRpc = null
   let developmentRpc = null
 
+  let managedDev = null
+
+  async function stopDevelopment(service) {
+    await killTree(service.proc)
+    await unlink(service.key).catch(() => {})
+  }
+
+  async function launchDevelopment(repository, port) {
+    check(await portIsFree(port), "开发端口已占用，请连接已有服务或释放端口。")
+    const cwd = join(repository, "apps", "workbench")
+    const identity = `workbench-dev-${randomBytes(16).toString("hex")}`
+    const key = join(homedir(), ".moon", "workbench-dev", identity + ".key")
+    const launcher =
+      process.platform === "win32" && process.env.MOON_DESKTOP_EXECUTABLE
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([name]) => !/^(?:MOON_|NODE_OPTIONS$)/i.test(name)
+      )
+    )
+    const args = [join(cwd, "dev.mjs")]
+    const proc = spawn(
+      launcher || process.execPath,
+      launcher
+        ? [
+            "--moon-managed-child",
+            "--stdin-mode=null",
+            "--",
+            process.execPath,
+            ...args,
+          ]
+        : args,
+      {
+        cwd,
+        windowsHide: true,
+        detached: process.platform !== "win32",
+        stdio: ["pipe", "ignore", "ignore"],
+        env: {
+          ...env,
+          NODE_ENV: "development",
+          PORT: String(port),
+          MOON_DESKTOP_PID: process.env.MOON_DESKTOP_PID,
+          MOON_BACKEND_PID: String(process.pid),
+          MOON_MANAGED_DEV_ID: identity,
+          MOON_DATA_DIR: resolve(plugins, ".."),
+        },
+      }
+    )
+    let failed = false
+    proc.once("error", () => {
+      failed = true
+    })
+    const service = { proc, key, identity, repository }
+    try {
+      const until = Date.now() + 45000
+      while (!closed && Date.now() < until) {
+        check(
+          !failed && proc.exitCode === null && !proc.signalCode,
+          "开发服务启动失败，请检查仓库依赖和 Next.js 开发锁。"
+        )
+        if (!(await portIsFree(port)) && (await exists(key))) return service
+        await pause(200)
+      }
+      throw new Error("开发工作台启动超时，请检查依赖和 dev.mjs 版本。")
+    } catch (error) {
+      await stopDevelopment(service)
+      throw error
+    }
+  }
+
   async function detachDevelopmentRpc() {
+    if (managedDev) {
+      await stopDevelopment(managedDev)
+      managedDev = null
+    }
     if (!developmentRpc) return
     const { file, rpc } = developmentRpc
     developmentRpc = null
@@ -860,105 +933,136 @@ export function createWorkbenchSupervisor(
           developmentId: candidate.identity,
           developmentPort: candidate.port,
         }),
+        ...(managedDev && { managedRepository: managedDev.repository }),
         developmentConnected,
         running: candidate ? developmentConnected : running,
         statusLabel: snapshot?.statusLabel ?? "已停止",
       }
     },
-    async connectDevelopment(port, expectedInstance) {
+    async connectDevelopment(
+      port,
+      expectedInstance = undefined,
+      repository = undefined
+    ) {
       return change(async () => {
-        if (expectedInstance !== undefined)
-          check(
-            development?.identity === expectedInstance,
-            "工作台连接已变化，请刷新。"
-          )
-        if (!port && !development) return
-        check(!recovery && !unverifiedData, "请先完成共享工作台迁移恢复。")
-        let candidate = null
-        if (port) {
-          const result = await developmentHealth(port, 30000, null).catch(
-            (error) => {
-              if (error.code === "ENOENT")
-                throw new Error(
-                  "未找到当前用户的工作台实例，请重启工作台开发服务。"
-                )
-              if (
-                error instanceof TypeError ||
-                error instanceof SyntaxError ||
-                error.name === "TimeoutError"
-              )
-                throw new Error(
-                  "无法连接工作台，请检查启动命令和本机地址后重试。"
-                )
-              throw error
-            }
-          )
-          check(
-            matchingProcess(result.body, port, result.candidate, null),
-            "工作台数据目录或模块与当前 Moon 不匹配，请检查开发服务的数据目录。"
-          )
-          await checkCompatibleData(null)
-          check(
-            result.body.activeWrites === 0,
-            "开发工作台仍有写请求或后台任务，请稍后重试。"
-          )
-          candidate = result.candidate
-        }
-        if (candidate && candidate.token === development?.token) return
-        const file =
-          candidate &&
-          join(
-            invitations,
-            `rpc-${createHash("sha256").update(candidate.token).digest("hex")}.json`
-          )
-        // Freeze the incoming standalone server before switching its data roots.
-        if (file) await replaceJson(file + ".pending", { pid: process.pid })
+        if (
+          repository &&
+          managedDev?.repository === repository &&
+          development &&
+          (await probeInstance(development.port, 5000, development))
+        )
+          return
+        check(
+          !port || !development || (!repository && !managedDev),
+          "请先断开当前工作台开发服务。"
+        )
+        let launched = null
         try {
-          if (candidate) {
-            const { body } = await developmentHealth(port, 5000, candidate)
-            check(body.activeWrites === 0, "开发工作台仍有任务，请稍后重试。")
+          if (repository) {
+            check(!recovery && !unverifiedData, "请先完成共享工作台迁移恢复。")
+            launched = await launchDevelopment(repository, port)
           }
-          if (child) await stopIdleChild()
-          if (development && !(await portIsFree(development.port)))
-            await withIdle("*", detachDevelopmentRpc)
-          else await detachDevelopmentRpc()
-          development = null
-          external = false
-          running = false
-          if (candidate) {
-            const nonce = randomBytes(32).toString("base64url")
-            const sign = (text) =>
-              createHmac("sha256", candidate.token)
-                .update(text)
-                .digest("base64url")
-            const rpc = await startWorkbenchRpc(
-              callPlugin,
-              sign(`rpc:${nonce}`)
+          if (expectedInstance !== undefined)
+            check(
+              development?.identity === expectedInstance,
+              "工作台连接已变化，请刷新。"
             )
-            try {
-              // The paired dev server has the link token. Never persist its RPC credential.
-              const url = rpc.env.MOON_CORE_RPC_URL
-              const signature = sign(`endpoint:${nonce}:${url}`)
-              await publishRuntime()
-              await replaceJson(file, {
-                url,
-                nonce,
-                signature,
-                pid: process.pid,
-              })
-              developmentRpc = { file, rpc }
-            } catch (error) {
-              rpc.close()
-              throw error
-            }
+          if (!port && !development) return
+          check(!recovery && !unverifiedData, "请先完成共享工作台迁移恢复。")
+          let candidate = null
+          if (port) {
+            const result = await developmentHealth(port, 30000, null).catch(
+              (error) => {
+                if (error.code === "ENOENT")
+                  throw new Error(
+                    "未找到当前用户的工作台实例，请重启工作台开发服务。"
+                  )
+                if (
+                  error instanceof TypeError ||
+                  error instanceof SyntaxError ||
+                  error.name === "TimeoutError"
+                )
+                  throw new Error(
+                    "无法连接工作台，请检查启动命令和本机地址后重试。"
+                  )
+                throw error
+              }
+            )
+            check(
+              matchingProcess(result.body, port, result.candidate, null),
+              "工作台数据目录或模块与当前 Moon 不匹配，请检查开发服务的数据目录。"
+            )
+            await checkCompatibleData(null)
+            check(
+              result.body.activeWrites === 0,
+              "开发工作台仍有写请求或后台任务，请稍后重试。"
+            )
+            check(
+              !launched || result.candidate.identity === launched.identity,
+              "工作台实例不匹配，请更新插件仓库的 dev.mjs 后重试。"
+            )
+            candidate = result.candidate
           }
-          development = candidate
-          external = Boolean(candidate)
-          running = Boolean(candidate)
-          attempted = false
-          issue = ""
+          if (candidate && candidate.token === development?.token) return
+          const file =
+            candidate &&
+            join(
+              invitations,
+              `rpc-${createHash("sha256").update(candidate.token).digest("hex")}.json`
+            )
+          // Freeze the incoming standalone server before switching its data roots.
+          if (file) await replaceJson(file + ".pending", { pid: process.pid })
+          try {
+            if (candidate) {
+              const { body } = await developmentHealth(port, 5000, candidate)
+              check(body.activeWrites === 0, "开发工作台仍有任务，请稍后重试。")
+            }
+            if (child) await stopIdleChild()
+            if (development && !(await portIsFree(development.port)))
+              await withIdle("*", detachDevelopmentRpc)
+            else await detachDevelopmentRpc()
+            development = null
+            external = false
+            running = false
+            if (candidate) {
+              const nonce = randomBytes(32).toString("base64url")
+              const sign = (text) =>
+                createHmac("sha256", candidate.token)
+                  .update(text)
+                  .digest("base64url")
+              const rpc = await startWorkbenchRpc(
+                callPlugin,
+                sign(`rpc:${nonce}`)
+              )
+              try {
+                // The paired dev server has the link token. Never persist its RPC credential.
+                const url = rpc.env.MOON_CORE_RPC_URL
+                const signature = sign(`endpoint:${nonce}:${url}`)
+                await publishRuntime()
+                await replaceJson(file, {
+                  url,
+                  nonce,
+                  signature,
+                  pid: process.pid,
+                })
+                developmentRpc = { file, rpc }
+              } catch (error) {
+                rpc.close()
+                throw error
+              }
+            }
+            development = candidate
+            managedDev = launched
+            external = Boolean(candidate)
+            running = Boolean(candidate)
+            attempted = false
+            issue = ""
+          } finally {
+            if (file) await unlink(file + ".pending")
+          }
         } finally {
-          if (file) await unlink(file + ".pending")
+          if (launched && launched !== managedDev)
+            await stopDevelopment(launched)
         }
       })
     },

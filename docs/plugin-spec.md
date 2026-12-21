@@ -436,7 +436,7 @@ MCP 服务、远程访问及日志页面属于核心设置，在应用设置中�
 - 共享 Next standalone 作为 ID 为 `moon-workbench` 的产物发布，`moon.services.workbench` 声明包内 `entry` 和 `protocol: 1`。`buildId` 与 `.next/BUILD_ID` 一致，同时携带 `.next/static`、运行依赖及站点使用的 `public`。数据格式只支持当前版本，发布包声明 `dataSchemaVersion: 4`、`readableDataRange: [4, 4]` 和 `writableDataRange: [4, 4]`，不接受迁移入口。笔记存放于笔记数据目录下的 `v4/workbench.db`，首次使用创建新库，不读取或迁移旧目录。安装、启动和回退都要检查当前库的 `user_version`。笔记、Skill、会话分别启停并共享工作台进程。
 - Moon 按已启用应用的工作台页面声明登记依赖，首次使用时才启动服务。托管和已连接的开发工作台通过宿主进程对应的运行快照读取实际生效的数据目录，禁止根据保存的开发关联自行推断。独立运行继续使用环境变量和默认目录。
 - 工作台变更期间暂停接收受影响模块的新业务请求。`/api/health` 的 `activeWrites` 统计全局写请求和后台写任务，`moduleWrites` 按工作台模块标识统计。应用重载检查对应模块，停止或切换服务检查全局。后台写任务需登记所属模块，直至任务结束。
-- 在插件仓库运行 `pnpm --filter @moon/workbench dev` 即可独立开发。需要宿主能力时，在 Moon「开发者 → 工作台开发服务」连接 `http://127.0.0.1:19831`。只填写本机地址，实例识别和凭据校验由程序自动完成。数据目录须一致。断开连接或退出 Moon 不停止开发进程。
+- 在插件仓库运行 `pnpm --filter @moon/workbench dev` 即可独立开发。需要宿主能力时，在 Moon「开发者 → 工作台开发服务」连接 `http://127.0.0.1:19831`。只填写本机地址，实例识别和凭据校验由程序自动完成。数据目录须一致。手动启动的服务在断开连接或退出 Moon 后继续运行。也可登记可信的插件仓库，点击「启动托管」。Moon 使用当前数据目录执行仓库 apps/workbench/dev.mjs，按 MOON_MANAGED_DEV_ID 核对实例，断开、关闭开发者模式或退出时回收托管进程。托管仅对当前会话生效。
 
 前端工厂返回 `PluginWebModule`，身份必须使用 `sdk.pluginId`。页面、标签和交付类型必须与清单的 kind/id/version 匹配；不允许重复注册。`connectSession` 只用于无界面的会话订阅，返回同步清理函数，所有异步任务必须响应 signal。
 

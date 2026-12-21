@@ -1183,13 +1183,25 @@ export function PluginWorkbench({ active }: { active: boolean }) {
                 <label className="flex h-8 cursor-pointer items-center gap-2 text-xs text-muted-foreground select-none hover:text-foreground">
                   <Switch
                     checked={development}
-                    onCheckedChange={(enabled) =>
+                    onCheckedChange={async (enabled) => {
+                      if (!enabled) {
+                        try {
+                          await rpcCall("pluginWorkbenchDevelopment", {
+                            action: "stopManaged",
+                          })
+                        } catch (error) {
+                          notifyToast(feedbackFromError(error).message, {
+                            tone: "error",
+                          })
+                          return
+                        }
+                      }
                       changePluginView({
                         developerMode: enabled,
                         tab:
                           !enabled && tab === "developer" ? "installed" : tab,
                       })
-                    }
+                    }}
                   />
                   开发者模式
                 </label>

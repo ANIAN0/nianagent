@@ -405,7 +405,12 @@ export function PluginDeveloper({ plugins }: { plugins: PluginDescriptor[] }) {
     })
   return (
     <div className="grid min-w-0 gap-4">
-      <PluginWorkbenchLink dependency={dependency} />
+      <PluginWorkbenchLink
+        dependency={dependency}
+        repositories={repositories
+          ?.filter((repo) => !repo.error)
+          .map((repo) => repo.directory)}
+      />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-medium">本地开发仓库</h2>
         <Button size="sm" variant="ghost" onClick={refresh} disabled={busy}>

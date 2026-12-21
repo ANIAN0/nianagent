@@ -595,6 +595,8 @@ export type WorkbenchDependency = {
   developmentPort?: number
   /**  */
   developmentConnected: boolean
+  /** 当前由 Moon 托管的开发仓库 */
+  managedRepository?: string
   /**  */
   running: boolean
   /** 共享进程的当前状态 */
@@ -2632,8 +2634,10 @@ export type RpcRequests = {
   }
   pluginWorkbenchDependency: Record<string, never>
   pluginWorkbenchDevelopment: {
-    /** 连接或断开开发者自启的 Next 服务 */
-    action: "connect" | "disconnect"
+    /** 启动托管工作台、连接外部服务或断开 */
+    action: "start" | "connect" | "disconnect" | "stopManaged"
+    /** 启动托管时指定已登记的本地仓库 */
+    repository?: string
     /** 本机工作台 HTTP 地址，连接时必填 */
     address?: string
   }

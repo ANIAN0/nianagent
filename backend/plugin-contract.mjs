@@ -320,6 +320,7 @@ export const pluginSchemas = {
       developmentId: id,
       developmentPort: { type: "integer", description: "开发服务监听端口" },
       developmentConnected: { type: "boolean" },
+      managedRepository: s("当前由 Moon 托管的开发仓库"),
       running: { type: "boolean" },
       statusLabel: s("共享进程的当前状态"),
     },
@@ -1018,12 +1019,13 @@ export const pluginOperations = {
   ),
   pluginWorkbenchDevelopment: op(
     "plugins.workbenchDevelopment",
-    ["action", "address"],
+    ["action", "address", "repository"],
     o(
       {
-        action: s("连接或断开开发者自启的 Next 服务", {
-          enum: ["connect", "disconnect"],
+        action: s("启动托管工作台、连接外部服务或断开", {
+          enum: ["start", "connect", "disconnect", "stopManaged"],
         }),
+        repository: s("启动托管时指定已登记的本地仓库", { maxLength: 4096 }),
         address: s("本机工作台 HTTP 地址，连接时必填", { maxLength: 128 }),
       },
       ["action"]

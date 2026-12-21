@@ -55,7 +55,9 @@ const startupCommand = "pnpm --filter @moon/workbench dev"
 
 export function PluginWorkbenchLink({
   dependency,
+  repositories,
 }: {
+  repositories?: string[]
   dependency: ReturnType<typeof useWorkbenchDependency>
 }) {
   const { status, error: readError, refresh } = dependency
@@ -91,14 +93,16 @@ export function PluginWorkbenchLink({
     }
   }
 
-  const setConnection = async (connect: boolean) => {
+  const setConnection = async (connect: boolean, repository?: string) => {
     setBusy(true)
     try {
       await rpcCall(
         "pluginWorkbenchDevelopment",
-        connect
-          ? { action: "connect", address: address.trim() }
-          : { action: "disconnect" }
+        repository
+          ? { action: "start", repository }
+          : connect
+            ? { action: "connect", address: address.trim() }
+            : { action: "disconnect" }
       )
       setDraft(connect ? undefined : address)
       refresh()
@@ -137,12 +141,51 @@ export function PluginWorkbenchLink({
             disabled={busy}
             onClick={() => void setConnection(false)}
           >
-            断开
+            {status.managedRepository ? "停止托管" : "断开"}
           </Button>
         )}
       </div>
       {readError && <NotificationToast message={readError} tone="error" />}
-      {!status?.developmentConnected && (
+      {status?.managedRepository && (
+        <p className="text-xs break-all text-muted-foreground">
+          {status.managedRepository}
+        </p>
+      )}
+      {status && !status.developmentPort && (
+        <div className="grid gap-2">
+          {repositories?.length ? (
+            <>
+              <p className="text-xs break-all text-muted-foreground">
+                托管会执行仓库代码，读写当前数据目录 {status.dataRoot}
+              </p>
+              {repositories.map((repository) => (
+                <div
+                  key={repository}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <span className="min-w-0 flex-1 text-sm break-all">
+                    {repository}
+                  </span>
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => void setConnection(true, repository)}
+                  >
+                    启动托管
+                  </Button>
+                </div>
+              ))}
+            </>
+          ) : (
+            repositories && (
+              <p className="text-xs text-muted-foreground">
+                添加包含共享工作台的可信仓库后可启动托管。
+              </p>
+            )
+          )}
+        </div>
+      )}
+      {!status?.developmentConnected && !status?.managedRepository && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/45 px-3 py-2">
             <code className="text-xs break-all select-all">

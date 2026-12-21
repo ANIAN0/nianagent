@@ -1735,10 +1735,27 @@ export class PluginHost {
     return this.workbench.dependencyStatus()
   }
 
-  async workbenchDevelopment(action, address) {
+  async workbenchDevelopment(action, address, repository) {
     this.assertLocalManagement()
     await this.discover()
-    if (action === "connect") {
+    if (action === "start") {
+      const roots = (await this.document()).repositories
+      check(
+        typeof repository === "string" &&
+          isAbsolute(repository) &&
+          roots.includes(repository),
+        "请先添加可信的本地开发仓库。"
+      )
+      const directory = join(repository, "apps", "workbench")
+      const entry = join(directory, "dev.mjs")
+      check(
+        samePath(await realpath(entry), entry) &&
+          JSON.parse(await readFile(join(directory, "package.json"), "utf8"))
+            .name === "@moon/workbench",
+        "请选择包含共享工作台源码的仓库。"
+      )
+      await this.workbench.connectDevelopment(19831, undefined, repository)
+    } else if (action === "connect") {
       const match =
         typeof address === "string" &&
         /^http:\/\/(?:127\.0\.0\.1|localhost):([1-9]\d{3,4})\/?$/i.exec(
@@ -1750,6 +1767,10 @@ export class PluginHost {
         "请输入本机工作台地址，例如 http://127.0.0.1:19831。"
       )
       await this.workbench.connectDevelopment(port)
+    } else if (action === "stopManaged") {
+      const status = await this.workbench.dependencyStatus()
+      if (!status.managedRepository) return this.workbench.runtimeSnapshot()
+      await this.workbench.connectDevelopment(null, status.developmentId)
     } else {
       check(action === "disconnect", "未知的工作台连接操作。")
       await this.workbench.connectDevelopment(null)
@@ -1782,6 +1803,21 @@ export class PluginHost {
             buildId: build.buildId,
           })
           continue
+        }
+        if (build.standalone) {
+          const marker = await readFile(
+            join(this.builds.inbox, delivery + ".ready.json"),
+            "utf8"
+          )
+          const expected = JSON.parse(marker.trim() || "{}")?.expectedBuildId
+          if (expected !== undefined) {
+            const active =
+              this.entries.get(build.id)?.publishedBuild?.buildId ?? ""
+            check(
+              active === expected || active === build.buildId,
+              "工作台正式版本已经变化，请重新确认发布范围。"
+            )
+          }
         }
         await this.applyPublication(build)
         await this.builds.record(delivery, {
