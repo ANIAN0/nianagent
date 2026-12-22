@@ -147,7 +147,63 @@ if(typeof window.WebSocket==="function"){
     }
   });
 }
-var f=window.fetch;if(typeof f==="function"){window.fetch=function(i,n){if(typeof i==="string"||(typeof URL!=="undefined"&&i instanceof URL)){i=p(i);}else if(typeof Request!=="undefined"&&i instanceof Request){var r=p(i.url);if(r!==i.url){i=new Request(r,i);}}return f.call(this,i,n);};}if(typeof XMLHttpRequest!=="undefined"){var xo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){var a=Array.prototype.slice.call(arguments);if(a.length>1)a[1]=p(u);return xo.apply(this,a);};}if(typeof history!=="undefined"){["pushState","replaceState"].forEach(function(k){var orig=history[k];if(typeof orig==="function"){history[k]=function(s,t,u){return orig.call(this,s,t,p(u));};}});}if(typeof Element!=="undefined"){var sa=Element.prototype.setAttribute;Element.prototype.setAttribute=function(k,v){if(typeof k==="string"&&typeof v==="string"&&/^(src|href|action|poster|formaction)$/i.test(k)){v=p(v);}return sa.call(this,k,v);};}[["HTMLImageElement","src"],["HTMLMediaElement","src"],["HTMLSourceElement","src"],["HTMLScriptElement","src"],["HTMLIFrameElement","src"],["HTMLTrackElement","src"],["HTMLInputElement","src"],["HTMLVideoElement","poster"],["HTMLLinkElement","href"],["HTMLAnchorElement","href"],["HTMLAreaElement","href"],["HTMLFormElement","action"],["HTMLInputElement","formAction"],["HTMLButtonElement","formAction"]].forEach(function(pair){var C=window[pair[0]],k=pair[1];if(!C||!C.prototype)return;var d=Object.getOwnPropertyDescriptor(C.prototype,k);if(d&&d.set&&d.configurable){Object.defineProperty(C.prototype,k,{configurable:true,enumerable:d.enumerable,get:d.get,set:function(v){return d.set.call(this,p(v));}});}});if(typeof EventSource!=="undefined"){var ES=window.EventSource;window.EventSource=function(u,c){return new ES(p(u),c);};window.EventSource.prototype=ES.prototype;}if(typeof window.open==="function"){var wo=window.open;window.open=function(){var a=Array.prototype.slice.call(arguments);if(a.length>0)a[0]=p(a[0]);return wo.apply(this,a);};}if(typeof navigator!=="undefined"&&typeof navigator.sendBeacon==="function"){var sb=navigator.sendBeacon;navigator.sendBeacon=function(u,d){return sb.call(this,p(u),d);};}})();`
+var f=window.fetch;if(typeof f==="function"){window.fetch=function(i,n){if(typeof i==="string"||(typeof URL!=="undefined"&&i instanceof URL)){i=p(i);}else if(typeof Request!=="undefined"&&i instanceof Request){var r=p(i.url);if(r!==i.url){i=new Request(r,i);}}return f.call(this,i,n);};}if(typeof XMLHttpRequest!=="undefined"){var xo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){var a=Array.prototype.slice.call(arguments);if(a.length>1)a[1]=p(u);return xo.apply(this,a);};}if(typeof history!=="undefined"){["pushState","replaceState"].forEach(function(k){var orig=history[k];if(typeof orig==="function"){history[k]=function(s,t,u){return orig.call(this,s,t,p(u));};}});}
+// Webpack assigns a TrustedScriptURL to script.src. Keep the policy private
+// and never upgrade a caller-provided string to a trusted value.
+var scriptPolicy;
+function scriptSource(value){
+  if(typeof value==="string" || value instanceof URL)return p(value);
+  var tt=window.trustedTypes;
+  if(!tt || typeof tt.isScriptURL!=="function" || !tt.isScriptURL(value))return value;
+  try{
+    var raw=window.TrustedScriptURL.prototype.toString.call(value);
+    var mapped=p(raw);
+    if(mapped===raw)return value;
+    if(scriptPolicy===undefined){
+      scriptPolicy=null;
+      scriptPolicy=tt.createPolicy("moon-tunnel-script-url",{
+        createScriptURL:function(path){
+          var url=new URL(path,window.location.href);
+          if(url.origin!==window.location.origin || !mounted(url.pathname,B)){
+            throw new TypeError("Script URL outside tunnel mount");
+          }
+          return url.href;
+        }
+      });
+    }
+    if(scriptPolicy)return scriptPolicy.createScriptURL(mapped);
+  }catch(e){
+    // A page's CSP may disallow the tunnel policy. Preserve the original type.
+  }
+  return value;
+}
+if(typeof Element!=="undefined"){
+  var sa=Element.prototype.setAttribute;
+  Element.prototype.setAttribute=function(k,v){
+    if(typeof k==="string" && /^(src|href|action|poster|formaction)$/i.test(k)){
+      if(/^src$/i.test(k) && typeof HTMLScriptElement!=="undefined" && this instanceof HTMLScriptElement){
+        v=scriptSource(v);
+      }else if(typeof v==="string")v=p(v);
+    }
+    return sa.call(this,k,v);
+  };
+}
+function patchUrlProperty(name,key,rewrite){
+  var C=window[name];
+  if(!C || !C.prototype)return;
+  var d=Object.getOwnPropertyDescriptor(C.prototype,key);
+  if(d && d.set && d.configurable){
+    Object.defineProperty(C.prototype,key,{
+      configurable:true,enumerable:d.enumerable,get:d.get,
+      set:function(v){return d.set.call(this,rewrite(v));}
+    });
+  }
+}
+patchUrlProperty("HTMLScriptElement","src",scriptSource);
+[["HTMLImageElement","src"],["HTMLMediaElement","src"],["HTMLSourceElement","src"],["HTMLIFrameElement","src"],["HTMLTrackElement","src"],["HTMLInputElement","src"],["HTMLVideoElement","poster"],["HTMLLinkElement","href"],["HTMLAnchorElement","href"],["HTMLAreaElement","href"],["HTMLFormElement","action"],["HTMLInputElement","formAction"],["HTMLButtonElement","formAction"]].forEach(function(pair){
+  patchUrlProperty(pair[0],pair[1],p);
+});
+if(typeof EventSource!=="undefined"){var ES=window.EventSource;window.EventSource=function(u,c){return new ES(p(u),c);};window.EventSource.prototype=ES.prototype;}if(typeof window.open==="function"){var wo=window.open;window.open=function(){var a=Array.prototype.slice.call(arguments);if(a.length>0)a[0]=p(a[0]);return wo.apply(this,a);};}if(typeof navigator!=="undefined"&&typeof navigator.sendBeacon==="function"){var sb=navigator.sendBeacon;navigator.sendBeacon=function(u,d){return sb.call(this,p(u),d);};}})();`
   return `<script data-moon-tunnel-shim="1">${script}</script>`
 }
 
