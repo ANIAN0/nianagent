@@ -69,6 +69,18 @@ Moon 与工作台共享以下五个 `@moon/plugin-sdk` 子路径的定义。独�
 - `ResourceRef` v1 包含 `provider`、`kind`、`id` 和可选的 `revision`、`snapshot`。提供者按 `preview`、`read`、`attach` 或 `open` 解析，调用方根据返回状态判断可用性。
 - **Git 仓库关联**（`git-repos`）使用可选的 `projectId` 关联项目并对外返回，`workspaceId` 仅兼容读取旧数据。深链通过 `repoId` 定位仓库，`ResourceRef` 的 `kind` 使用 `git-repo` 或 `project`。
 
+### Pi 宿主兼容桥接
+
+工作台业务工具优先通过独立的 `/api/mcp` 接入。Moon 的通用生态桥接默认关闭，不影响插件各自声明的 Pi 工具和共享工具网关。
+
+宿主可为单个会话显式传入 `scope.includeEcosystemBridge: true`。管理员也可在启动 Moon 时设置 `MOON_ENABLE_ECOSYSTEM_BRIDGE=1`，为整个进程开启兼容模式。会话显式指定 `false` 时拒绝注入，`MOON_DISABLE_ECOSYSTEM_BRIDGE=1` 优先于所有开启选项。项目配置和历史工具选择不会开启桥接。
+
+启用后仍受会话工具选择和权限审批约束。
+
+- `moon_discover_capabilities` 查询宿主能力，仅在 `includeSharedTools` 为真时附带共享工具摘要。
+- `moon_resolve_resource` 仅支持 `preview`、`read` 和 `attach`。从 `ref`、`refs`、`material`、`delivery` 中指定一项，批量上限为 256。
+- `moon_dispatch_intent` 按写操作处理，必须提供 `capability` 和 `action`，可用 `targetPluginId` 选择提供者。禁止通过该入口调用 `openPage` 获取页面凭据。
+
 ## 范围与版本
 
 Moon 是本地 agent 应用。插件运行扩展主要沿用 Pi；Moon 核心掌握页面结构，插件通过有限入口提供功能。

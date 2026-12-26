@@ -49,6 +49,12 @@ import { createCapabilityRegistry } from "./plugin-capability-registry.mjs"
 import { createResourceResolver } from "./plugin-resource-resolver.mjs"
 import { createPluginObserver } from "./plugin-observer.mjs"
 import {
+  ECOSYSTEM_BRIDGE_ORIGIN,
+  createPluginAgentBridge,
+  describeBridgeTool,
+  shouldEnableEcosystemBridge,
+} from "./plugin-agent-bridge.mjs"
+import {
   attachWorkbenchPageContext,
   createIntentRouter,
 } from "./plugin-intent-router.mjs"
@@ -4521,7 +4527,7 @@ export class PluginHost {
   }
   async factories(cwd, scope) {
     await this.initialize()
-    return [...this.entries.values()]
+    const factories = [...this.entries.values()]
       .filter(
         (entry) =>
           entry.state === "active" &&
@@ -4655,6 +4661,15 @@ export class PluginHost {
           })
         },
       }))
+    if (shouldEnableEcosystemBridge(scope)) {
+      this.agentBridge ??= createPluginAgentBridge({
+        resourceResolver: this.resourceResolver,
+        intentRouter: this.intentRouter,
+        sharedToolGateway: this.sharedToolGateway,
+      })
+      factories.push(this.agentBridge.piExtension())
+    }
+    return factories
   }
   prepareNative(result, scope = {}) {
     for (const extension of result.extensions) {
@@ -4816,6 +4831,11 @@ export class PluginHost {
   currentTool(tool, definition) {
     if (!tool || tool.sourceInfo?.source === "builtin") return
     const origin = tool.sourceInfo?.path
+    if (origin === ECOSYSTEM_BRIDGE_ORIGIN) {
+      const policy = describeBridgeTool(tool.name)
+      if (!policy) return
+      return { definition, external: false, origin, ...policy }
+    }
     const entry = [...this.entries.values()].find(
       (candidate) =>
         candidate.paths?.some((path) => samePath(path, origin)) ||
@@ -4830,7 +4850,10 @@ export class PluginHost {
       ...entry?.policies?.get(tool.name),
     }
   }
-  toolEffect(name) {
+  toolEffect(name, scope) {
+    const bridge = describeBridgeTool(name)
+    if (bridge && !this.toolOwners.has(name))
+      return { ...bridge, available: shouldEnableEcosystemBridge(scope) }
     const entry = this.toolOwners.get(name)
     if (entry)
       return {
