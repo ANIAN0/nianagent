@@ -69,6 +69,14 @@ Moon 与工作台共享以下五个 `@moon/plugin-sdk` 子路径的定义。独�
 - `ResourceRef` v1 包含 `provider`、`kind`、`id` 和可选的 `revision`、`snapshot`。提供者按 `preview`、`read`、`attach` 或 `open` 解析，调用方根据返回状态判断可用性。
 - **Git 仓库关联**（`git-repos`）使用可选的 `projectId` 关联项目并对外返回，`workspaceId` 仅兼容读取旧数据。深链通过 `repoId` 定位仓库，`ResourceRef` 的 `kind` 使用 `git-repo` 或 `project`。
 
+### 项目信任与授权
+
+- 主 Bot 由 Moon 宿主显式标记 `orchestratorRole: "main"`，或由本机 `MOON_ORCHESTRATOR_SESSION_IDS` 按逗号分隔的完整会话 ID 指定。项目 `role` 仅表达意图。勾选工具和 `MOON_ENABLE_ORCHESTRATOR=1` 均不授予身份。委托子会话和递归编排一律拒绝。
+- 编排工具注册与调用均须核验本机来源和主 Bot 身份。缺失认证上下文、历史无来源队列和远程来源均不得列项目、提交委托、查状态、取消或管理调度。相同请求重放也需鉴权。
+- 目标须已登记、可用且真实目录与工作区一致。权限按请求、父会话、项目上限 `maxPermissionMode` 和复用会话权限取最低值。父权限或复用会话权限无法确认时拒绝。项目配置损坏须显式报错。未创建配置文件时沿用全局上下文，已创建时仅显式开启 `inheritGlobal.mcp` 才继承全局 MCP。
+- `projectTrust(cwd, decision)` 省略决定时读取批准状态，仅认证本机可批准当前配置或撤销。Moon 在 `agent/project-mcp-trust.json` 按真实目录保存 MCP 配置指纹和批准时间，另核验 Pi 目录信任。指纹覆盖项目服务、覆盖项合并后的定义及有效的 `autoEnableCodemode`。旧目录信任和工具发现缓存不能替代批准。配置变化后须重新核验，撤销不会删除服务配置。
+- 普通会话只使用核验通过的项目快照，未获批时仅加载允许继承的全局配置。委托和无人值守执行前须调用 `authorizeProjectExecution`，以 `verifyProjectMcpTrust` 的 `ok` 判定。目录或配置异常时拒绝执行，无启用的项目服务且配置有效时免于 MCP 批准。
+
 ### Pi 宿主兼容桥接
 
 工作台业务工具优先通过独立的 `/api/mcp` 接入。Moon 的通用生态桥接默认关闭，不影响插件各自声明的 Pi 工具和共享工具网关。

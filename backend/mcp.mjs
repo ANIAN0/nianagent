@@ -10,6 +10,11 @@ import lockfile from "proper-lockfile"
 import { assertSchema, schemas } from "./schema.mjs"
 import { operationError } from "./operation-issue.mjs"
 import { recordedWrite, validateWriteReceipts } from "./write-receipts.mjs"
+import {
+  readMoonProjectMeta,
+  projectDirectory,
+} from "./project-authorization.mjs"
+import { requestContext } from "./request-context.mjs"
 
 const check = (value, message) => {
   if (!value) throw new Error(message)
@@ -668,11 +673,42 @@ export class McpService {
     return name
   }
   async projectTrust(cwd, decision) {
-    const { ProjectTrustStore } = await loadPiSdk()
-    const store = new ProjectTrustStore(this.directory)
-    const canonical = await realpath(cwd)
-    if (typeof decision === "boolean") store.set(canonical, decision)
-    return store.get(canonical) === true
+    if (typeof decision !== "boolean")
+      return (await this.verifyProjectMcpTrust(cwd)).trusted
+    const context = requestContext()
+    check(
+      context.source === "local" && !context.legacyQueue,
+      "仅本机可更改项目 MCP 信任。"
+    )
+    const canonical = await projectDirectory(cwd)
+    await mkdir(this.directory, { recursive: true, mode: 0o700 })
+    const file = trustFile(this.directory)
+    const release = await lockfile.lock(file, {
+      realpath: false,
+      retries: { retries: 30, minTimeout: 30, maxTimeout: 300 },
+    })
+    return withAcquiredLock(release, async (committed) => {
+      const grants = await readGrants(this.directory)
+      const { ProjectTrustStore } = await loadPiSdk()
+      const store = new ProjectTrustStore(this.directory)
+      if (decision) {
+        const snapshot = await projectSnapshot(this.directory, canonical)
+        check(!snapshot.loaded.errors.length, "MCP 配置无效，无法批准。")
+        grants[canonical] = {
+          fingerprint: snapshot.hash,
+          approvedAt: new Date().toISOString(),
+        }
+      } else delete grants[canonical]
+      // A partially completed update must never revive a previous approval.
+      store.set(canonical, false)
+      await replaceJson(file, grants)
+      if (decision) store.set(canonical, true)
+      committed()
+      return decision
+    })
+  }
+  async verifyProjectMcpTrust(cwd) {
+    return verifyProjectMcpTrust(this.directory, cwd)
   }
   async effective(cwd) {
     if (!cwd)
@@ -681,17 +717,25 @@ export class McpService {
         errors: [],
         autoEnableCodemode: true,
       }
-    const canonical = await realpath(cwd)
-    const trusted = await this.projectTrust(canonical)
-    const loaded = await loadPiMcpConfig({
-      agentDir: this.directory,
-      cwd: canonical,
-      projectTrusted: trusted,
-    })
+    const canonical = await projectDirectory(cwd)
+    const [{ inheritGlobal }, snapshot] = await Promise.all([
+      readMoonProjectMeta(canonical),
+      inspectProjectMcp(this.directory, canonical),
+    ])
+    // Only use the exact snapshot checked against the grant. Reloading global
+    // alone restores original entries shadowed by unapproved project overrides.
+    const loaded = snapshot.status.trusted
+      ? snapshot.loaded
+      : await loadPiMcpConfig({
+          agentDir: this.directory,
+          cwd: canonical,
+          projectTrusted: false,
+        })
     const document = await this.document()
     const records = []
     for (const entry of loaded.servers) {
       if (entry.scope === "global" && !entry.override) {
+        if (!inheritGlobal.mcp) continue
         const raw = document.mcpServers[entry.name]
         if (raw)
           records.push({ ...this.record(entry.name, raw, document), entry })
@@ -716,7 +760,12 @@ export class McpService {
     }
     return {
       records,
-      errors: loaded.errors.map(() => "MCP 配置无效，请检查服务定义。"),
+      errors: [
+        ...new Set([
+          ...loaded.errors.map(() => "MCP 配置无效，请检查服务定义。"),
+          ...(!snapshot.status.ok ? [snapshot.status.reason] : []),
+        ]),
+      ],
       autoEnableCodemode: loaded.autoEnableCodemode,
     }
   }
@@ -838,6 +887,92 @@ export class McpService {
       strict
     )
     this.clients.clear()
+  }
+}
+
+const trustFile = (agentDir) => join(agentDir, "project-mcp-trust.json")
+
+async function readGrants(agentDir) {
+  try {
+    const grants = JSON.parse(await readFile(trustFile(agentDir), "utf8"))
+    check(
+      grants && typeof grants === "object" && !Array.isArray(grants),
+      "项目 MCP 授权记录损坏。"
+    )
+    return grants
+  } catch (error) {
+    if (error.code === "ENOENT") return {}
+    throw error
+  }
+}
+
+async function projectSnapshot(agentDir, canonical) {
+  const loaded = await loadPiMcpConfig({
+    agentDir,
+    cwd: canonical,
+    projectTrusted: true,
+  })
+  const entries = loaded.servers
+    .filter((entry) => entry.scope === "project" || entry.override)
+    .map(({ name, scope, source, override, config }) => ({
+      name,
+      scope,
+      source,
+      override,
+      config,
+    }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  return {
+    loaded,
+    hasProjectMcp: entries.some((entry) => entry.config.enabled !== false),
+    hash: fingerprint({
+      entries,
+      autoEnableCodemode: loaded.autoEnableCodemode,
+    }),
+  }
+}
+
+async function inspectProjectMcp(agentDir, canonical) {
+  const { loaded, hash, hasProjectMcp } = await projectSnapshot(
+    agentDir,
+    canonical
+  )
+  const valid = loaded.errors.length === 0
+  const grant = (await readGrants(agentDir))[canonical]
+  let trusted = false
+  if (valid && grant?.fingerprint === hash) {
+    const { ProjectTrustStore } = await loadPiSdk()
+    trusted = new ProjectTrustStore(agentDir).get(canonical) === true
+  }
+  const ok = valid && (!hasProjectMcp || trusted)
+  return {
+    loaded,
+    status: {
+      ok,
+      trusted,
+      hasProjectMcp,
+      fingerprint: valid ? hash : null,
+      reason: !valid
+        ? "MCP 配置无效，请检查服务定义。"
+        : ok
+          ? ""
+          : "项目 MCP 配置未批准或已变更，请在 Moon 本机核验后重新信任。",
+    },
+  }
+}
+
+export async function verifyProjectMcpTrust(agentDir, cwd) {
+  try {
+    const canonical = await projectDirectory(cwd)
+    return (await inspectProjectMcp(agentDir, canonical)).status
+  } catch {
+    return {
+      ok: false,
+      trusted: false,
+      hasProjectMcp: false,
+      fingerprint: null,
+      reason: "无法核验项目目录、MCP 配置或本机授权记录。",
+    }
   }
 }
 

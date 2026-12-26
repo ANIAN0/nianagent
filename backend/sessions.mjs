@@ -1,3 +1,7 @@
+import {
+  projectInstructions,
+  readMoonProjectMeta,
+} from "./project-authorization.mjs"
 import { loadPiSdk } from "./pi-sdk.mjs"
 import { currentTraceId } from "./request-context.mjs"
 import { settleResources } from "./close-resources.mjs"
@@ -679,7 +683,11 @@ export class SessionService {
                 .filter((tool) => tool.available)
                 .map((tool) => tool.id)
             )
-            resource.files = instructions
+            resource.files = projectInstructions(
+              cwd,
+              instructions,
+              (await readMoonProjectMeta(cwd)).inheritGlobal
+            )
             await live.session.reload()
             live.session.setActiveToolsByName([
               ...toolIds.filter((name) => !name.startsWith("mcp__")),

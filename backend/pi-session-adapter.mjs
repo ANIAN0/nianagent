@@ -3,6 +3,11 @@ import { loadPiSdk } from "./pi-sdk.mjs"
 import { closePiResources, bindPiResourceScope } from "./pi-resource-scope.mjs"
 
 import { join } from "node:path"
+import {
+  readMoonProjectMeta,
+  withinProject,
+  projectInstructions,
+} from "./project-authorization.mjs"
 
 import { randomUUID } from "node:crypto"
 
@@ -163,9 +168,10 @@ export async function createPiSession(
   const mcpTools = mcp
     ? await ports.measure("create.mcpCatalog", () => mcp.catalog(cwd))
     : []
+  const { inheritGlobal } = await readMoonProjectMeta(cwd)
   const instructionState = {
     cwd,
-    files: instructions,
+    files: projectInstructions(cwd, instructions, inheritGlobal),
     toolIds: toolIds ? [...toolIds] : undefined,
     mcpSnapshot,
     mcpEnabled,
@@ -311,6 +317,18 @@ export async function createPiSession(
           content,
         })),
       }),
+      ...(!inheritGlobal.skills
+        ? {
+            skillsOverride: ({ skills, diagnostics }) => ({
+              skills: skills.filter((skill) => {
+                const candidate = skill?.filePath || skill?.baseDir || ""
+                const allowRoot = !skill?.filePath && Boolean(skill?.baseDir)
+                return withinProject(cwd, candidate, allowRoot)
+              }),
+              diagnostics,
+            }),
+          }
+        : {}),
     })
   /** @type {import("@earendil-works/pi-coding-agent").DefaultResourceLoader | undefined} */
   let loadedResources
