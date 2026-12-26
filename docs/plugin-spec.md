@@ -67,6 +67,7 @@ Moon 与工作台共享以下五个 `@moon/plugin-sdk` 子路径的定义。独�
 - `projects.json` 保持 v1，支持可选的 `workspaceMeta` 映射。`readRegisteredProjects` 只读合并登记信息，不初始化宿主目录或默认工作区。写入方为 `createProjectRegistry` 注入文件锁和原子写入方法。
 - `readMoonProjectConfig` 在文件缺失时返回 `exists: false`，默认继承全局指令和技能，默认不继承 MCP。解析错误和其他读取错误向调用方传递。`mergeMoonProjectConfig` 只接受 `purpose` 和 `inheritGlobal` 中的已知选项，保留顶层及嵌套扩展字段，原子替换文件。`exists` 仅用于返回值。
 - `ResourceRef` v1 包含 `provider`、`kind`、`id` 和可选的 `revision`、`snapshot`。提供者按 `preview`、`read`、`attach` 或 `open` 解析，调用方根据返回状态判断可用性。
+- **Git 仓库关联**（`git-repos`）使用可选的 `projectId` 关联项目并对外返回，`workspaceId` 仅兼容读取旧数据。深链通过 `repoId` 定位仓库，`ResourceRef` 的 `kind` 使用 `git-repo` 或 `project`。
 
 ## 范围与版本
 
