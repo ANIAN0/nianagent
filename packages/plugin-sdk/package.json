@@ -1,12 +1,22 @@
 {
   "name": "@moon/plugin-sdk",
-  "version": "1.4.0",
+  "version": "1.4.3",
   "files": [
     "web.d.ts",
     "vite.mjs",
     "vite.d.mts",
     "host-types.d.ts",
-    "theme.css"
+    "theme.css",
+    "project-registry.mjs",
+    "project-registry.d.mts",
+    "project-config.mjs",
+    "project-config.d.mts",
+    "resource-ref.mjs",
+    "resource-ref.d.mts",
+    "capabilities.mjs",
+    "capabilities.d.mts",
+    "observe.mjs",
+    "observe.d.mts"
   ],
   "type": "module",
   "exports": {
@@ -17,11 +27,42 @@
       "types": "./vite.d.mts",
       "default": "./vite.mjs"
     },
+    "./project-registry": {
+      "types": "./project-registry.d.mts",
+      "default": "./project-registry.mjs"
+    },
+    "./project-config": {
+      "types": "./project-config.d.mts",
+      "default": "./project-config.mjs"
+    },
+    "./resource-ref": {
+      "types": "./resource-ref.d.mts",
+      "default": "./resource-ref.mjs"
+    },
+    "./capabilities": {
+      "types": "./capabilities.d.mts",
+      "default": "./capabilities.mjs"
+    },
+    "./observe": {
+      "types": "./observe.d.mts",
+      "default": "./observe.mjs"
+    },
     "./theme.css": "./theme.css"
   },
   "peerDependencies": {
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "vite": "^8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    },
+    "vite": {
+      "optional": true
+    }
   }
 }

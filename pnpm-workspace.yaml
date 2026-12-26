@@ -1,5 +1,6 @@
 packages:
   - backend
+  - packages/plugin-sdk
 
 injectWorkspacePackages: true
 

@@ -48,6 +48,26 @@ Rust 核心壳的设计预算为 30–50 MiB，轻量原生监听预算低于 2 
 
 运行管理中的停止保留启用状态，下次调用可重新启动。批量停止仅处理空闲后台。活动任务需确认，共享基座停止前展示受影响模块，外部工作台只能断开。停用和卸载始终释放受管资源。后台服务无需为进程存活申请 `keepAlive()`，仅宿主无法感知的工作需要显式保活。独立引擎可用 `host.reportActivity(count)` 上报当前活动任务数，任务结束后上报 0，供空闲回收和运行管理使用。
 
+## 公共 SDK 与宿主扩展边界
+
+Moon 与工作台共享以下五个 `@moon/plugin-sdk` 子路径的定义。独立工具按需使用前三项，通过本地 CLI、HTTP 或 MCP 直接互联，运行时无需启动 Moon。
+
+| 子路径 | 适用范围 | 职责 |
+| --- | --- | --- |
+| `./project-registry` | 跨仓共享 | 合并项目登记与工作区，按目录匹配项目。对外以项目登记的 `id` 作为 `projectId`，按需关联 Moon 的 `workspaceId`。 |
+| `./project-config` | 跨仓共享 | 读取、规范化及合并项目根目录的 `.moon-project.json`，保留未知扩展字段。 |
+| `./resource-ref` | 跨仓共享 | 定义和校验资源引用、解析用途与结果，实际访问由资源提供者负责。 |
+| `./capabilities` | 仅限 Moon 宿主内扩展，冻结扩张 | 维护已有的能力声明、提供者排序和能力清单读取。 |
+| `./observe` | 仅限 Moon 宿主内扩展，冻结扩张 | 维护已有的观察主题、事件和点对点订阅协议。 |
+
+独立工具不得新增对 `./capabilities`、`./observe`、宿主意图路由或宿主资源解析服务的依赖。共享 `ResourceRef` 数据格式无需接入宿主总线。
+
+### 跨仓数据兼容
+
+- `projects.json` 保持 v1，支持可选的 `workspaceMeta` 映射。`readRegisteredProjects` 只读合并登记信息，不初始化宿主目录或默认工作区。写入方为 `createProjectRegistry` 注入文件锁和原子写入方法。
+- `readMoonProjectConfig` 在文件缺失时返回 `exists: false`，默认继承全局指令和技能，默认不继承 MCP。解析错误和其他读取错误向调用方传递。`mergeMoonProjectConfig` 只接受 `purpose` 和 `inheritGlobal` 中的已知选项，保留顶层及嵌套扩展字段，原子替换文件。`exists` 仅用于返回值。
+- `ResourceRef` v1 包含 `provider`、`kind`、`id` 和可选的 `revision`、`snapshot`。提供者按 `preview`、`read`、`attach` 或 `open` 解析，调用方根据返回状态判断可用性。
+
 ## 范围与版本
 
 Moon 是本地 agent 应用。插件运行扩展主要沿用 Pi；Moon 核心掌握页面结构，插件通过有限入口提供功能。
