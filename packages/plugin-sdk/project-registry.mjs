@@ -25,6 +25,13 @@ function validate(items) {
   return items
 }
 
+function legacyProjects(state) {
+  // v2 moved project registration out of the template library.
+  if (state === undefined || (state?.version === 2 && state.customProjects === undefined))
+    return []
+  return validate(state?.customProjects)
+}
+
 const isRecord = (value) =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value)
 
@@ -154,7 +161,7 @@ export async function readRegisteredProjects(
   if (!projects && !workspaces && !legacy)
     throw Object.assign(new Error("Moon 项目登记尚未初始化。"), { status: 503 })
   return mergeProjects(
-    validate(projects ? projects.items : legacy ? legacy.customProjects : []),
+    projects ? validate(projects.items) : legacyProjects(legacy),
     validate(workspaces ? workspaces.items : []),
     signal,
     projects?.identities,
@@ -189,7 +196,7 @@ export function createProjectRegistry(directory, workspaces, io) {
         )
         doc = {
           version: 1,
-          items: legacy === undefined ? [] : validate(legacy?.customProjects),
+          items: legacyProjects(legacy),
         }
         await replaceJson(file, doc, { signal })
         committed()
