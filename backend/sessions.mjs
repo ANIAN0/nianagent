@@ -8,6 +8,7 @@ import { settleResources } from "./close-resources.mjs"
 import { withAcquiredLock, withCleanup, stageJson } from "./atomic-file.mjs"
 import {
   createPiSession,
+  orchestrationTools,
   readPiToolDefinitions,
 } from "./pi-session-adapter.mjs"
 import { names, descriptions, check } from "./session-core.mjs"
@@ -409,6 +410,9 @@ export class SessionService {
     if (session.isIdle) {
       const active = session.getActiveToolNames()
       const next = [
+        ...orchestrationTools(session).filter(
+          (name) => !available.includes(name)
+        ),
         ...available.filter((name) => !name.startsWith("mcp__")),
         // Preserve Pi's current direct/promoted MCP loadout. Reading a snapshot
         // must not promote every deferred or codemode tool into active tools.
@@ -690,6 +694,9 @@ export class SessionService {
             )
             await live.session.reload()
             live.session.setActiveToolsByName([
+              ...orchestrationTools(live.session).filter(
+                (name) => !toolIds.includes(name)
+              ),
               ...toolIds.filter((name) => !name.startsWith("mcp__")),
               ...(toolIds.some((name) => name.startsWith("mcp__"))
                 ? ["codemode", "tool_search"]
@@ -785,6 +792,9 @@ export class SessionService {
         signal?.throwIfAborted()
         const unavailable = unavailableTools()
         live.session.setActiveToolsByName([
+          ...orchestrationTools(live.session).filter(
+            (name) => !resource.toolIds?.includes(name)
+          ),
           ...(resource.toolIds || []).filter(
             (name) => !name.startsWith("mcp__") && !unavailable.includes(name)
           ),

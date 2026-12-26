@@ -442,6 +442,8 @@ export class ConversationService {
         thinking: selected.thinking,
         pluginScope: {
           sessionId: record.id,
+          workspaceId: record.workspaceId,
+          permissionMode: () => state.permission?.mode,
           uiFor: (id) => this.permissions.ui(state, id),
           clientContext: () => state.clientContext || requestContext(),
           runId: () => state.record.runId,
@@ -851,12 +853,19 @@ export class ConversationService {
     const { sessionId, clientRequestId, definition } = run
     let startError
     try {
-      await this.permissions.set(
-        sessionId,
-        definition.permissionMode,
-        0,
-        signal
-      )
+      const currentPermission = run.projectRun
+        ? await this.permissions.read(sessionId, signal)
+        : { mode: undefined, revision: 0 }
+      if (run.projectRun && currentPermission.mode === "read-only")
+        definition.permissionMode = "read-only"
+      if (currentPermission.mode !== definition.permissionMode) {
+        await this.permissions.set(
+          sessionId,
+          definition.permissionMode,
+          currentPermission.revision,
+          signal
+        )
+      }
       const snapshot = await this.start(
         {
           sessionId,
@@ -867,14 +876,34 @@ export class ConversationService {
           modelId: definition.modelId,
           thinking: definition.thinking,
           scheduledTitle: definition.name,
+          ...(run.projectRun
+            ? {
+                projectRun: {
+                  permissionMode: definition.permissionMode,
+                  onStart: (conversationRunId) =>
+                    onProgress({
+                      status: "running",
+                      sessionAvailable: true,
+                      conversationRunId,
+                      permissionMode: definition.permissionMode,
+                    }),
+                },
+              }
+            : {}),
           mode: "send",
-          materials: [],
+          materials: Array.isArray(definition.materials)
+            ? definition.materials
+            : [],
         },
         signal
       )
       const state = this.active.get(sessionId)
       const task = state?.record.runId === snapshot.runId ? state : undefined
-      if (task && (task.inputAccepted || task.inputDisposition === "handled"))
+      if (
+        !run.projectRun &&
+        task &&
+        (task.inputAccepted || task.inputDisposition === "handled")
+      )
         onProgress({
           status: "running",
           sessionAvailable: true,
@@ -884,7 +913,14 @@ export class ConversationService {
     } catch (error) {
       startError = error
       const task = this.active.get(sessionId)
-      await task?.run
+      if (run.projectRun && task?.record.lastRequestId !== clientRequestId) {
+        const receipt = await this.store.request(sessionId, clientRequestId)
+        if (!receipt && error?.issue?.code !== "result_unknown")
+          return {
+            status: signal.aborted ? "interrupted" : "failed",
+            issue: publicFailure(error, "conversationSend").issue,
+          }
+      } else await task?.run
     }
     return this.scheduledOutcome(run, startError, signal.aborted)
   }

@@ -25,7 +25,7 @@ export class ConversationRun {
   constructor(ports) {
     this.ports = ports
   }
-  /** @param {Omit<import("../src/contracts/rpc.generated.ts").RpcRequests["conversationSend"], "workspaceId"> & {workspaceId?:string, mode:"send"|"retry"|"queue", scheduledTitle?:string, preparedMaterials?: Awaited<ReturnType<import("./materials.mjs").MaterialService["resolveForPrompt"]>>}} input @param {AbortSignal} [signal] */
+  /** @param {Omit<import("../src/contracts/rpc.generated.ts").RpcRequests["conversationSend"], "workspaceId"> & {workspaceId?:string, mode:"send"|"retry"|"queue", scheduledTitle?:string, projectRun?:{permissionMode:string,onStart:(id:string)=>void}, preparedMaterials?: Awaited<ReturnType<import("./materials.mjs").MaterialService["resolveForPrompt"]>>}} input @param {AbortSignal} [signal] */
   async start(input, signal) {
     const state = await this.ports.sessions.exclusive(
       input.sessionId,
@@ -78,6 +78,11 @@ export class ConversationRun {
               "已有会话不能更换工作区。"
             )
             const restored = await this.ports.restore(record, undefined, signal)
+            if (input.projectRun)
+              requireValue(
+                !restored.entry.busy && !this.ports.queuePending(restored),
+                "委托会话正在执行或有待处理消息。"
+              )
             const storedReceipt = await this.ports.store.request(
               record.id,
               input.clientRequestId,
@@ -322,6 +327,11 @@ export class ConversationRun {
           )
           signal?.throwIfAborted()
           this.ports.ensureOpen()
+          if (input.projectRun)
+            requireValue(
+              state.permission.mode === input.projectRun.permissionMode,
+              "委托权限已变化，请重新提交。"
+            )
           // Reserve the existing execution slot without yielding after the
           // plugin gate. Plugin mutations observe this slot during the commit.
           this.ports.models.plugins?.assertRunAllowed()
@@ -453,6 +463,7 @@ export class ConversationRun {
               resolve?.()
             })
           reserved = undefined
+          input.projectRun?.onStart(runId)
           return state
         } catch (error) {
           if (reserved) reserved.entry.busy = false

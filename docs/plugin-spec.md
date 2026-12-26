@@ -77,6 +77,14 @@ Moon 与工作台共享以下五个 `@moon/plugin-sdk` 子路径的定义。独�
 - `projectTrust(cwd, decision)` 省略决定时读取批准状态，仅认证本机可批准当前配置或撤销。Moon 在 `agent/project-mcp-trust.json` 按真实目录保存 MCP 配置指纹和批准时间，另核验 Pi 目录信任。指纹覆盖项目服务、覆盖项合并后的定义及有效的 `autoEnableCodemode`。旧目录信任和工具发现缓存不能替代批准。配置变化后须重新核验，撤销不会删除服务配置。
 - 普通会话只使用核验通过的项目快照，未获批时仅加载允许继承的全局配置。委托和无人值守执行前须调用 `authorizeProjectExecution`，以 `verifyProjectMcpTrust` 的 `ok` 判定。目录或配置异常时拒绝执行，无启用的项目服务且配置有效时免于 MCP 批准。
 
+### Project Run 即时委托
+
+- 本机授权主会话在运行时获得 `projects_list`、`project_run`、`project_run_status`、`project_run_cancel`。子会话不继承编排身份。查询、取消和复用均限原主会话。
+- `project_run` 需要已登记的 `projectId` 和非空 `prompt`。默认新建子会话，可用 `sessionId` 复用同项目空闲子会话。默认权限为 `workspace`，可请求 `read-only`。使用配置顺序中首个含模型的连接及其首个模型，思考等级为 `off`。排队结束时再次核验项目、工作区、MCP 和权限。
+- 调用方可提供 `requestId`。同一标识在索引保留期内只接受一次，执行参数或归属变化会拒绝重放。原子保存到 `project-orchestrator/runs.json` 后才发布任务。默认异步返回 `requestId`、`runId`、`sessionId` 与状态。每个调用可独立选择 `mode: "sync"`，等待默认 120 秒，至多 300 秒。等待超时或需要审批时返回当前状态，任务继续保留。
+- 查询和取消传 `runId`。排队任务可直接撤下，运行中以 `cancelRequested` 表示已请求停止，`stopError` 表示停止未确认。最终状态按会话回执判断。重启后按需读取回执，结果不明时保留 `unknown` 供核对，不自动重发。状态保存失败会返回 `persistWarning`。默认并发 3 个，索引保留最近 200 条，另保留超出上限的活跃任务及子会话归属。
+- `artifacts` 接收至多 32 个 ResourceRef v1，每项至多 8192 字符。文件由材料服务准备，跨项目文件须匹配同一主会话已完成任务的交付记录，真实路径须在来源项目内。非文件引用以结构化 JSON 随提示传入。完成后按对应会话轮次提取 `summary` 和 `artifacts`，提取异常见 `artifactWarning`。
+
 ### Pi 宿主兼容桥接
 
 工作台业务工具优先通过独立的 `/api/mcp` 接入。Moon 的通用生态桥接默认关闭，不影响插件各自声明的 Pi 工具和共享工具网关。

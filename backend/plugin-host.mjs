@@ -55,6 +55,10 @@ import {
   shouldEnableEcosystemBridge,
 } from "./plugin-agent-bridge.mjs"
 import {
+  ORCHESTRATOR_EXTENSION_ORIGIN,
+  describeOrchestratorTool,
+} from "./project-orchestrator.mjs"
+import {
   attachWorkbenchPageContext,
   createIntentRouter,
 } from "./plugin-intent-router.mjs"
@@ -4669,7 +4673,12 @@ export class PluginHost {
       })
       factories.push(this.agentBridge.piExtension())
     }
+    if (this.projectOrchestrator)
+      factories.push(this.projectOrchestrator.piExtension(cwd, scope))
     return factories
+  }
+  setProjectOrchestrator(orchestrator) {
+    this.projectOrchestrator = orchestrator
   }
   prepareNative(result, scope = {}) {
     for (const extension of result.extensions) {
@@ -4836,6 +4845,11 @@ export class PluginHost {
       if (!policy) return
       return { definition, external: false, origin, ...policy }
     }
+    if (origin === ORCHESTRATOR_EXTENSION_ORIGIN) {
+      const policy = describeOrchestratorTool(tool.name)
+      if (!policy) return
+      return { definition, external: false, origin, ...policy }
+    }
     const entry = [...this.entries.values()].find(
       (candidate) =>
         candidate.paths?.some((path) => samePath(path, origin)) ||
@@ -4854,6 +4868,12 @@ export class PluginHost {
     const bridge = describeBridgeTool(name)
     if (bridge && !this.toolOwners.has(name))
       return { ...bridge, available: shouldEnableEcosystemBridge(scope) }
+    const orchestrator = describeOrchestratorTool(name)
+    if (orchestrator && !this.toolOwners.has(name))
+      return {
+        ...orchestrator,
+        available: !!this.projectOrchestrator?.allowed(scope),
+      }
     const entry = this.toolOwners.get(name)
     if (entry)
       return {

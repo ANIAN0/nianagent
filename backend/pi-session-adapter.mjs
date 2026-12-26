@@ -16,7 +16,24 @@ import {
   recordNestedMcpResult,
   safeMcpError,
 } from "./mcp.mjs"
+import {
+  ORCHESTRATOR_EXTENSION_ORIGIN,
+  describeOrchestratorTool,
+} from "./project-orchestrator.mjs"
 import { check } from "./session-core.mjs"
+
+// These inline tools are registered only for an authorized host session.
+// Recompute after reload and never persist them as user tool selections.
+export function orchestrationTools(session) {
+  return session
+    .getAllTools()
+    .filter(
+      (tool) =>
+        tool.sourceInfo?.path === ORCHESTRATOR_EXTENSION_ORIGIN &&
+        describeOrchestratorTool(tool.name)
+    )
+    .map((tool) => tool.name)
+}
 
 function annotateBuiltinFileDelivery(pi, event) {
   if (
@@ -192,6 +209,7 @@ export async function createPiSession(
       if (!selected) return
       const indirect = ["codemode", "tool_search"].includes(event.toolName)
       if (indirect && selected.some((id) => id.startsWith("mcp__"))) return
+      if (orchestrationTools(pi).includes(event.toolName)) return
       if (!selected.includes(event.toolName))
         return { block: true, reason: "此工具未在当前会话中启用。" }
     })
@@ -467,6 +485,11 @@ export async function createPiSession(
           ...session.getActiveToolNames(),
           "codemode",
           "tool_search",
+        ])
+      const runtime = orchestrationTools(session)
+      if (runtime.length)
+        session.setActiveToolsByName([
+          ...new Set([...session.getActiveToolNames(), ...runtime]),
         ])
       const effective = session.getActiveToolNames()
       check(

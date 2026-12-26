@@ -28,6 +28,8 @@ import { ScheduleService } from "./schedules.mjs"
 import { createCoreLogsService } from "./core-logs.mjs"
 import { createMcpGatewayService } from "./mcp-gateway.mjs"
 import { createRemoteAccessService } from "./remote-access/host.mjs"
+import { createProjectRegistry } from "./project-registry.mjs"
+import { createProjectOrchestrator } from "./project-orchestrator.mjs"
 
 /** 服务装配根：业务服务不再创建其他领域；就绪失败只阻断真实依赖它的操作。 */
 export class MoonServices {
@@ -311,6 +313,25 @@ export class MoonServices {
       },
     })
     recordStep("schedules")
+    this.projects = createProjectRegistry(directory, {
+      list: (signal) => this.workspaces.list(signal),
+    })
+    this.projectOrchestrator = createProjectOrchestrator({
+      directory,
+      projects: this.projects,
+      workspaces: this.workspaces,
+      conversations: this.conversations,
+      conversationStore: this.conversationStore,
+      models: this.models,
+      materials: this.materials,
+      mcp: this.mcp,
+      ensureConversationsReady: () =>
+        this.initializeOnce("conversations", () =>
+          this.conversationStore.initialize({ recoverInterrupted: true })
+        ),
+    })
+    this.plugins.setProjectOrchestrator(this.projectOrchestrator)
+    recordStep("projectOrchestrator")
     this.jobs = this.models.jobs
     this.boot = new BootService(directory, this.storageReaders())
     this.telemetry = new TelemetryService({ diagnostics: options.diagnostics })
@@ -452,11 +473,13 @@ export class MoonServices {
     this.closed = true
     this.schedules.setFrozen(true)
     this.schedules.stopPreparations()
+    this.projectOrchestrator.beginClose()
     this.workspaces.close()
     // 先结束执行/会话持有者，再释放共享资源；关闭期间不再创建新依赖。
     const failures = []
     for (const resource of [
       this.conversations,
+      this.projectOrchestrator,
       this.schedules,
       this.sessions,
       this.models,
