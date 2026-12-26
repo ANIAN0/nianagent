@@ -1,5 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import { gunzipSync } from "node:zlib"
 import { createServer } from "node:http"
 import { WebSocketServer } from "ws"
 import {
@@ -37,29 +38,104 @@ function createMemoryStorage() {
   }
 }
 
+async function createBroker(t) {
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, "http://localhost")
+    const id = url.pathname.split("/").at(-1)
+    if (
+      req.method !== "POST" ||
+      url.pathname !== "/moon/tunnel/v1/response/" + id ||
+      req.headers.authorization !== "Bearer upload-" + id
+    ) {
+      res.writeHead(403).end()
+      return
+    }
+    const peer = [...wss.clients].find(
+      (socket) => socket.serverId === url.searchParams.get("serverId")
+    )
+    if (!peer) return res.writeHead(404).end()
+    const chunks = []
+    try {
+      for await (const data of req) {
+        if (!chunks.length) peer.emit("uploadStart", id)
+        chunks.push(data)
+      }
+    } catch {
+      res.destroy()
+      return
+    }
+    peer.emit("upload", id, Buffer.concat(chunks))
+    res.writeHead(204).end()
+  })
+  const wss = new WebSocketServer({ server })
+  wss.on("connection", (peer, req) => {
+    peer.serverId = new URL(req.url, "http://localhost").searchParams.get(
+      "serverId"
+    )
+  })
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
+  t.after(() => {
+    for (const peer of wss.clients) peer.terminate()
+    wss.close()
+    server.close()
+    server.closeAllConnections()
+  })
+  return wss
+}
+
 async function sendTunnelRequest(ws, frame) {
   const id = frame.id || "req-1"
-  const result = new Promise((resolve) => {
+  const result = new Promise((resolve, reject) => {
     let start
     const chunks = []
+    let uploaded
+    const timer = setTimeout(() => finish("timeout: " + id), 10000)
+    const closed = () => finish("broker disconnected")
+    const finish = (error) => {
+      clearTimeout(timer)
+      ws.off("close", closed)
+      ws.off("message", onMessage)
+      ws.off("upload", onUpload)
+      if (error) return reject(new Error(error))
+      const bytes = uploaded ?? Buffer.concat(chunks)
+      resolve({
+        stream: Boolean(start?.stream),
+        bytes,
+        status: start?.status ?? 0,
+        headers: start?.headers ?? {},
+        body: bytes.toString("utf8"),
+      })
+    }
+    const onUpload = (requestId, data) => {
+      if (requestId !== id) return
+      uploaded = data
+      if (start?.stream) finish()
+    }
     const onMessage = (raw) => {
       const msg = JSON.parse(raw.toString("utf8"))
       if (msg.id !== id) return
-      if (msg.type === "res_start") start = msg
-      else if (msg.type === "res_chunk")
+      if (msg.type === "res_start") {
+        start = msg
+        if (msg.stream && uploaded) finish()
+      } else if (msg.type === "res_chunk")
         chunks.push(Buffer.from(msg.data, "base64"))
-      else if (msg.type === "res_end") {
-        ws.off("message", onMessage)
-        resolve({
-          status: start?.status ?? 0,
-          headers: start?.headers ?? {},
-          body: Buffer.concat(chunks).toString("utf8"),
-        })
-      }
+      else if (msg.type === "res_end")
+        finish(
+          msg.error || (start?.stream ? "unexpected stream end" : undefined)
+        )
     }
+    ws.once("close", closed)
+    ws.on("upload", onUpload)
     ws.on("message", onMessage)
   })
-  ws.send(JSON.stringify({ type: "req_start", ...frame, id }))
+  ws.send(
+    JSON.stringify({
+      type: "req_start",
+      uploadToken: "upload-" + id,
+      ...frame,
+      id,
+    })
+  )
   if (frame.body) {
     ws.send(
       JSON.stringify({
@@ -114,11 +190,8 @@ test("tunnel closed loop: web share-key unlock, HMAC cookie, redirect rewrite, a
   const localPort = localApp.address().port
   t.after(() => localApp.close())
 
-  // 2. Mock cloud WebSocket broker.
-  const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 })
-  await new Promise((resolve) => wss.once("listening", resolve))
+  const wss = await createBroker(t)
   const wsPort = wss.address().port
-  t.after(() => wss.close())
 
   let serverSideSocket
   const connected = new Promise((resolve) => {
@@ -424,7 +497,39 @@ test("late or malformed maps cannot suppress the early fallback", () => {
 })
 
 test("tunnel rewrites proxied 2xx text/html and text/css responses", async (t) => {
+  const cancelled = Promise.withResolvers()
+  const large = "x".repeat(128 * 1024 + 1)
+  const html = '<img src="/asset">'
   const local = createServer((req, res) => {
+    if (req.url === "/cancel") {
+      res.once("close", () => cancelled.resolve())
+      res.write("pending")
+      return
+    }
+    if (req.url === "/large") {
+      res.setHeader("Content-Type", "text/plain")
+      res.setHeader("Vary", "Origin")
+      res.setHeader("Content-Length", large.length)
+      return res.end(large)
+    }
+    if (req.url === "/unknown" || req.url === "/events") {
+      if (req.url === "/events")
+        res.setHeader("Content-Type", "text/event-stream")
+      res.write("data: ok")
+      return res.end("\n\n")
+    }
+    if (req.url === "/overflow") {
+      res.setHeader("Content-Type", "text/html")
+      res.write(html)
+      for (let i = 0; i < 64; i++) res.write(large)
+      return res.end("tail")
+    }
+    if (req.url === "/original" || req.url === "/protected") {
+      res.setHeader("Content-Type", "text/html")
+      if (req.url === "/protected")
+        res.setHeader("Cache-Control", "no-transform")
+      return res.end(html + large)
+    }
     if (req.url === "/app.css") {
       res.writeHead(200, { "content-type": "text/css; charset=utf-8" })
       res.end(`.hero{background:url(/img/hero.png)}`)
@@ -441,9 +546,7 @@ test("tunnel rewrites proxied 2xx text/html and text/css responses", async (t) =
     local.address()
   ).port
 
-  const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" })
-  await new Promise((resolve) => wss.once("listening", resolve))
-  t.after(() => wss.close())
+  const wss = await createBroker(t)
   const wssPort = /** @type {import("node:net").AddressInfo} */ (wss.address())
     .port
 
@@ -514,4 +617,79 @@ test("tunnel rewrites proxied 2xx text/html and text/css responses", async (t) =
   })
   assert.equal(cssRes.status, 200)
   assert.equal(cssRes.body, `.hero{background:url(${basePath}/img/hero.png)}`)
+
+  assert.equal(cssRes.stream, false)
+  let seq = 0
+  const request = (path, options = {}) =>
+    sendTunnelRequest(serverSideSocket, {
+      id: path.slice(1) + ++seq,
+      service: "spa",
+      method: "GET",
+      path,
+      ...options,
+    })
+  const gzip = { "Accept-Encoding": ["gzip"] }
+  const compressed = await request("/large", { headers: gzip })
+  assert.equal(compressed.stream, true)
+  assert.equal(compressed.headers["content-encoding"][0], "gzip")
+  assert.equal(gunzipSync(compressed.bytes).toString(), large)
+  for (const value of ["gzip;q=0", "gzip;q=bad", "gzip;level=1;q=0"]) {
+    const plain = await request("/large", {
+      headers: { "accept-encoding": [value] },
+    })
+    assert.equal(plain.stream, true)
+    assert.equal(plain.headers["content-encoding"], undefined)
+    assert.deepEqual(plain.headers.vary, ["Origin", "Accept-Encoding"])
+    assert.equal(plain.body, large)
+  }
+  const legacy = await request("/large", { uploadToken: undefined })
+  assert.equal(legacy.stream, false)
+  assert.equal(legacy.body, large)
+  const unknown = await request("/unknown")
+  assert.equal(unknown.stream, true)
+  assert.equal(unknown.body, "data: ok\n\n")
+  const events = await request("/events", { headers: gzip })
+  assert.equal(events.stream, false)
+  assert.equal(events.body, unknown.body)
+  for (const path of ["/original", "/protected"]) {
+    const headers =
+      path === "/original"
+        ? { ...gzip, "Cache-Control": ["no-transform"] }
+        : gzip
+    const original = await request(path, { headers })
+    assert.equal(original.headers["content-encoding"], undefined)
+    assert.equal(original.body, html + large)
+  }
+  const overflow = await request("/overflow")
+  assert.equal(overflow.stream, true)
+  assert.equal(overflow.body, html + large.repeat(64) + "tail")
+  await assert.rejects(
+    request("/large", { uploadToken: "invalid", id: "rejected" }),
+    /上游响应中断/
+  )
+  const abortUpload = (id) => {
+    if (id === "cancel")
+      serverSideSocket.send(JSON.stringify({ type: "abort", id }))
+  }
+  serverSideSocket.on("uploadStart", abortUpload)
+  const timer = setTimeout(
+    () => cancelled.reject(new Error("upstream still open")),
+    5000
+  )
+  try {
+    serverSideSocket.send(
+      JSON.stringify({
+        type: "req_start",
+        id: "cancel",
+        service: "spa",
+        path: "/cancel",
+        uploadToken: "upload-cancel",
+      })
+    )
+    serverSideSocket.send(JSON.stringify({ type: "req_end", id: "cancel" }))
+    await cancelled.promise
+  } finally {
+    clearTimeout(timer)
+    serverSideSocket.off("uploadStart", abortUpload)
+  }
 })

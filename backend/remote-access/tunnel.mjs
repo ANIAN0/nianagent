@@ -6,9 +6,12 @@ import {
   randomBytes,
   timingSafeEqual,
 } from "node:crypto"
+import { setTimeout as delay } from "node:timers/promises"
 import { Buffer } from "node:buffer"
 
 const SERVICE_NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/
+const INLINE_LIMIT = 16 * 1024
+const INLINE_QUEUE_LIMIT = 256 * 1024
 const MAX_CHUNK_BYTES = 64 * 1024
 // Keep base64 messages within the cloud's 1 MiB tunnel frame.
 const WS_MESSAGE_LIMIT = 512 * 1024
@@ -366,6 +369,69 @@ export function tunnelConnectUrl(origin, serverId) {
 }
 
 /**
+ * Buffer only documents that need URL rewriting. On overflow replay the
+ * original prefix once, then pull directly from the upstream reader.
+ * @param {ReadableStream<Uint8Array<ArrayBuffer>>} body
+ * @param {Record<string,string[]>} headers
+ * @param {(text: string) => string} rewrite
+ * @param {AbortSignal} signal
+ * @returns {Promise<ReadableStream<Uint8Array<ArrayBuffer>>>}
+ */
+async function rewriteDocument(body, headers, rewrite, signal) {
+  const reader = body.getReader()
+  /** @type {Uint8Array<ArrayBuffer>[]} */
+  const chunks = []
+  let size = 0
+  try {
+    while (size <= MAX_REWRITE_BYTES) {
+      signal.throwIfAborted()
+      const { done, value } = await reader.read()
+      if (done) break
+      chunks.push(value)
+      size += value.length
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  signal.throwIfAborted()
+  if (size > MAX_REWRITE_BYTES) {
+    // Hand the unlocked remainder to pipeThrough. It owns cancellation,
+    // backpressure and lock release after the buffered prefix.
+    return body.pipeThrough(
+      new TransformStream({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(chunk)
+          chunks.length = 0
+        },
+      }),
+      { signal }
+    )
+  }
+  const output = Buffer.from(rewrite(Buffer.concat(chunks).toString("utf8")))
+  delete headers.etag
+  delete headers["last-modified"]
+  delete headers["content-md5"]
+  delete headers["content-digest"]
+  headers["content-length"] = [String(output.length)]
+  return new Blob([output]).stream()
+}
+
+/** @param {string} value */
+function acceptsGzip(value) {
+  return value.split(",").some((item) => {
+    const [coding, ...params] = item
+      .trim()
+      .toLowerCase()
+      .split(/\s*;\s*/)
+    if (coding !== "gzip") return false
+    return params.every((param) => {
+      const quality = /^q\s*=\s*(\d+(?:\.\d+)?)$/.exec(param)
+      return quality && Number(quality[1]) > 0 && Number(quality[1]) <= 1
+    })
+  })
+}
+
+/**
  * @param {string} origin
  * @param {string} serverId
  * @param {string} serviceName
@@ -667,7 +733,7 @@ export function createTunnelManager(deps) {
   const blocked = new Set()
   let online = false
   let issue = ""
-  /** @typedef {{ size:number, started:boolean, chunks: Buffer[], headers: Record<string, string[]>, method: string, path: string, service: string, abort: AbortController, websocket:boolean, peer?: WebSocket }} RequestEntry */
+  /** @typedef {{ relayOrigin:string, uploadToken?:string, size:number, started:boolean, chunks: Buffer[], headers: Record<string, string[]>, method: string, path: string, service: string, abort: AbortController, websocket:boolean, peer?: WebSocket }} RequestEntry */
   /** @type {Map<string,RequestEntry>} */
   const activeRequests = new Map()
 
@@ -889,6 +955,154 @@ export function createTunnelManager(deps) {
     else peer.send(bytes, { binary: frame.binary === true })
   }
 
+  /**
+   * @param {string} reqId
+   * @param {RequestEntry} entry
+   * @param {Response} response
+   * @param {Record<string,string[]>} resHeaders
+   * @param {ReadableStream<Uint8Array<ArrayBuffer>> | null} body
+   * @param {boolean} canTransform
+   */
+  async function sendResponse(
+    reqId,
+    entry,
+    response,
+    resHeaders,
+    body,
+    canTransform
+  ) {
+    const contentType = response.headers.get("content-type") || ""
+    const length = Number(resHeaders["content-length"]?.[0])
+    const events = /^text\/event-stream\b/i.test(contentType)
+    const canStream = Boolean(entry.uploadToken)
+    const stream = Boolean(
+      canStream &&
+      body &&
+      !events &&
+      (!Number.isSafeInteger(length) ||
+        length < 0 ||
+        length > INLINE_LIMIT ||
+        ws?.bufferedAmount > INLINE_QUEUE_LIMIT)
+    )
+    const compressible =
+      /^(?:text\/|application\/(?:javascript|json|xml|wasm)\b|image\/svg\+xml\b)/i.test(
+        contentType
+      )
+    if (
+      canStream &&
+      body &&
+      !events &&
+      canTransform &&
+      compressible &&
+      response.status === 200
+    ) {
+      const vary = resHeaders.vary || []
+      if (
+        !vary.some((line) =>
+          line
+            .split(",")
+            .some((name) =>
+              ["*", "accept-encoding"].includes(name.trim().toLowerCase())
+            )
+        )
+      )
+        resHeaders.vary = [...vary, "Accept-Encoding"]
+      if (stream && acceptsGzip(getHeader(entry.headers, "accept-encoding"))) {
+        body = body.pipeThrough(new CompressionStream("gzip"), {
+          signal: entry.abort.signal,
+        })
+        resHeaders["content-encoding"] = ["gzip"]
+        delete resHeaders["content-length"]
+        delete resHeaders["content-md5"]
+        delete resHeaders["content-digest"]
+        if (resHeaders.etag?.[0]?.startsWith('"'))
+          resHeaders.etag = ["W/" + resHeaders.etag[0]]
+      }
+    }
+    if (
+      !sendFrame({
+        type: "res_start",
+        id: reqId,
+        status: response.status,
+        headers: resHeaders,
+        stream,
+      })
+    ) {
+      entry.abort.abort()
+      return
+    }
+    try {
+      if (stream && body) {
+        const url = new URL(
+          "/moon/tunnel/v1/response/" + encodeURIComponent(reqId),
+          entry.relayOrigin
+        )
+        url.searchParams.set("serverId", tunnelId)
+        const upload = {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + entry.uploadToken,
+            "Content-Type": "application/octet-stream",
+          },
+          redirect: /** @type {const} */ ("error"),
+          signal: entry.abort.signal,
+          duplex: /** @type {const} */ ("half"),
+          body,
+        }
+        const result = await fetch(url, upload)
+        if (result.status !== 204) {
+          await result.body?.cancel()
+          throw new Error("隧道回传失败")
+        }
+        // The authenticated upload EOF is the end marker.
+        return
+      }
+      if (body) {
+        const reader = body.getReader()
+        let size = 0
+        try {
+          while (true) {
+            const { done, value } = await reader.read()
+            if (done) break
+            size += value.length
+            if (canStream && !events && size > INLINE_LIMIT)
+              throw new Error("短响应超限")
+            for (
+              let offset = 0;
+              offset < value.length;
+              offset += MAX_CHUNK_BYTES
+            ) {
+              const { signal } = entry.abort
+              const deadline = Date.now() + 15000
+              while (ws?.bufferedAmount > INLINE_QUEUE_LIMIT) {
+                if (Date.now() >= deadline) throw new Error("隧道发送超时")
+                await delay(15, undefined, { signal })
+              }
+              signal.throwIfAborted()
+              if (
+                !sendFrame({
+                  type: "res_chunk",
+                  id: reqId,
+                  data: Buffer.from(
+                    value.subarray(offset, offset + MAX_CHUNK_BYTES)
+                  ).toString("base64"),
+                })
+              )
+                throw new Error("隧道已断开")
+            }
+          }
+        } finally {
+          reader.releaseLock()
+        }
+      }
+      if (!entry.abort.signal.aborted) sendFrame({ type: "res_end", id: reqId })
+    } catch {
+      if (entry.abort.signal.aborted) return
+      entry.abort.abort()
+      sendFrame({ type: "res_end", id: reqId, error: "上游响应中断" })
+    }
+  }
+
   async function handleIncomingRequest(reqId) {
     const entry = activeRequests.get(reqId)
     if (!entry) return
@@ -915,7 +1129,7 @@ export function createTunnelManager(deps) {
       mount.targetUrl = gateway.url
     }
 
-    const relay = new URL(deps.getContext().origin)
+    const relay = new URL(entry.relayOrigin)
     const isHttps = relay.protocol === "https:"
     const mountBasePath = `/moon/t/${tunnelId}/${mount.name}`
     const accept = getHeader(entry.headers, "accept")
@@ -923,6 +1137,8 @@ export function createTunnelManager(deps) {
     const methodUpper = entry.method.toUpperCase()
     const bodyBuf =
       entry.chunks.length > 0 ? Buffer.concat(entry.chunks) : Buffer.alloc(0)
+
+    entry.chunks.length = 0
 
     // Custom mount share-key authentication (Header / Cookie / Unlock Form).
     const { effectivePath, queryKey } = splitMountQuery(
@@ -1105,7 +1321,6 @@ export function createTunnelManager(deps) {
       )
     }
 
-    let responseStarted = false
     const hasBody = !["GET", "HEAD"].includes(methodUpper) && bodyBuf.length > 0
     try {
       const response = await fetch(targetUrl, {
@@ -1116,16 +1331,31 @@ export function createTunnelManager(deps) {
         signal: entry.abort.signal,
       })
 
+      const encoding = response.headers.get("content-encoding")
+      // fetch decodes supported encodings but retains the wire headers.
+      const decoded =
+        response.body &&
+        encoding &&
+        encoding
+          .split(",")
+          .every((name) =>
+            /^(?:gzip|x-gzip|deflate|x-deflate|br|zstd)$/i.test(name.trim())
+          )
       /** @type {Record<string, string[]>} */
       const resHeaders = {}
       response.headers.forEach((value, key) => {
         if (
-          key === "content-encoding" ||
-          (key === "content-length" &&
-            response.headers.has("content-encoding") &&
-            response.body)
+          decoded &&
+          [
+            "content-encoding",
+            "content-length",
+            "content-md5",
+            "content-digest",
+          ].includes(key)
         )
           return
+        if (decoded && key === "etag" && value.startsWith('"'))
+          value = "W/" + value
         const lower = key.toLowerCase()
         if (lower === "set-cookie") return
         if (lower === "location" && !mount.builtIn) {
@@ -1165,123 +1395,49 @@ export function createTunnelManager(deps) {
       const contentLengthHeader = Number(
         response.headers.get("content-length") || "0"
       )
+      const canTransform =
+        methodUpper !== "HEAD" &&
+        response.status !== 206 &&
+        !response.headers.has("content-range") &&
+        (!encoding || decoded || encoding.toLowerCase() === "identity") &&
+        !/\bno-transform\b/i.test(forwardHeaders["cache-control"] || "") &&
+        !/\bno-transform\b/i.test(response.headers.get("cache-control") || "")
       const shouldRewrite =
+        canTransform &&
         !mount.builtIn &&
         Boolean(mountBasePath) &&
         response.status >= 200 &&
         response.status < 300 &&
-        response.status !== 206 &&
-        !response.headers.has("content-range") &&
         !/charset\s*=\s*["']?(?!utf-?8\b|us-ascii\b)[a-z0-9_-]+/i.test(
           contentType
         ) &&
-        methodUpper !== "HEAD" &&
         Boolean(response.body) &&
         (isHtml || isCss) &&
         (!Number.isFinite(contentLengthHeader) ||
           contentLengthHeader <= MAX_REWRITE_BYTES)
 
-      const sendChunks = (/** @type {Uint8Array} */ buf) => {
-        for (let offset = 0; offset < buf.length; offset += MAX_CHUNK_BYTES) {
-          const slice = buf.subarray(offset, offset + MAX_CHUNK_BYTES)
-          sendFrame({
-            type: "res_chunk",
-            id: reqId,
-            data: Buffer.from(slice).toString("base64"),
-          })
-        }
+      let body = response.body
+      if (shouldRewrite && body) {
+        const rewrite = isHtml ? rewriteHtmlText : rewriteCssText
+        body = await rewriteDocument(
+          body,
+          resHeaders,
+          (text) => rewrite(text, mountBasePath, target),
+          entry.abort.signal
+        )
       }
+      if (entry.abort.signal.aborted) return
 
-      if (shouldRewrite && response.body) {
-        const reader = response.body.getReader()
-        /** @type {Buffer[]} */
-        const buffered = []
-        let totalBytes = 0
-        let overflowed = false
-        try {
-          while (true) {
-            const { done, value } = await reader.read()
-            if (done) break
-            if (entry.abort.signal.aborted) break
-            if (!overflowed) {
-              totalBytes += value.length
-              if (totalBytes > MAX_REWRITE_BYTES) {
-                overflowed = true
-                sendFrame({
-                  type: "res_start",
-                  id: reqId,
-                  status: response.status,
-                  headers: resHeaders,
-                })
-                responseStarted = true
-                for (const prev of buffered) sendChunks(prev)
-                buffered.length = 0
-                sendChunks(value)
-              } else {
-                buffered.push(Buffer.from(value))
-              }
-            } else {
-              sendChunks(value)
-            }
-          }
-        } finally {
-          reader.releaseLock()
-        }
-
-        if (!entry.abort.signal.aborted && !overflowed) {
-          const rawText = Buffer.concat(buffered).toString("utf8")
-          const rewritten = isHtml
-            ? rewriteHtmlText(rawText, mountBasePath, target)
-            : rewriteCssText(rawText, mountBasePath, target)
-          const outBuf = Buffer.from(rewritten, "utf8")
-          delete resHeaders.etag
-          delete resHeaders["content-md5"]
-          delete resHeaders["content-digest"]
-          resHeaders["content-length"] = [String(outBuf.length)]
-          sendFrame({
-            type: "res_start",
-            id: reqId,
-            status: response.status,
-            headers: resHeaders,
-          })
-          responseStarted = true
-          sendChunks(outBuf)
-        }
-      } else {
-        sendFrame({
-          type: "res_start",
-          id: reqId,
-          status: response.status,
-          headers: resHeaders,
-        })
-
-        responseStarted = true
-        if (response.body) {
-          const reader = response.body.getReader()
-          try {
-            while (true) {
-              const { done, value } = await reader.read()
-              if (done) break
-              if (entry.abort.signal.aborted) break
-              sendChunks(value)
-            }
-          } finally {
-            reader.releaseLock()
-          }
-        }
-      }
-      if (!entry.abort.signal.aborted) sendFrame({ type: "res_end", id: reqId })
+      await sendResponse(reqId, entry, response, resHeaders, body, canTransform)
     } catch {
       if (entry.abort.signal.aborted) return
-      if (responseStarted)
-        sendFrame({ type: "res_end", id: reqId, error: "上游响应中断" })
-      else
-        sendImmediate(
-          reqId,
-          502,
-          { "content-type": ["text/plain; charset=utf-8"] },
-          "无法连接本地服务。"
-        )
+      entry.abort.abort()
+      sendImmediate(
+        reqId,
+        502,
+        { "content-type": ["text/plain; charset=utf-8"] },
+        "无法连接本地服务。"
+      )
     }
   }
 
@@ -1394,6 +1550,11 @@ export function createTunnelManager(deps) {
         case "req_start": {
           if (activeRequests.has(frame.id)) break
           activeRequests.set(frame.id, {
+            relayOrigin: ctx.origin,
+            uploadToken:
+              typeof frame.uploadToken === "string"
+                ? frame.uploadToken.trim()
+                : undefined,
             websocket: frame.websocket === true,
             size: 0,
             started: false,
