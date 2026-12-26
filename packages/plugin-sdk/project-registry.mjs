@@ -1,4 +1,4 @@
-import { mkdir, readFile, realpath, stat } from "node:fs/promises"
+import { access, constants, mkdir, readFile, realpath, stat } from "node:fs/promises"
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { randomUUID } from "node:crypto"
 
@@ -237,6 +237,44 @@ export function createProjectRegistry(directory, workspaces, io) {
     return canonical
   }
 
+  // Only manual registrations own a path. Workspaces and directory trust
+  // remain under the host's control.
+  async function relocate(id, newPath, { expectedOldPath } = {}, signal) {
+    if (!isAbsolute(newPath)) throw new Error("请选择绝对目录路径。")
+    return locked(async (doc, save) => {
+      const item = doc.items.find((row) => row.id === id)
+      if (!item) throw new Error("只能重新关联手动登记的项目。")
+      if (expectedOldPath !== undefined &&
+          (!isAbsolute(expectedOldPath) || key(expectedOldPath) !== key(item.path))) {
+        throw new Error("项目路径已变化，请刷新后重试。")
+      }
+      const canonical = await realpath(newPath)
+      if (!(await stat(canonical)).isDirectory()) throw new Error("请选择目录。")
+      await access(canonical, constants.R_OK | constants.X_OK)
+      const oldPath = key(item.path)
+      if (oldPath === key(canonical)) return canonical
+      for (const other of [...doc.items, ...(await workspaces.list(signal)).items]) {
+        if (other === item) continue
+        const path = await realpath(other.path).catch(() => other.path)
+        if (key(path) === key(canonical))
+          throw new Error("目标目录已登记，请选择其他目录。")
+      }
+      if (item.name === basename(item.path)) item.name = basename(canonical) || canonical
+      item.path = canonical
+      delete item.workspaceId
+      if (isRecord(item.metadata)) delete item.metadata.workspaceId
+      if (isRecord(doc.workspaceMeta?.[id])) delete doc.workspaceMeta[id].workspaceId
+      if (doc.identities) {
+        doc.identities = doc.identities.filter(
+          (row) => row.id !== id && key(row.path) !== oldPath && key(row.path) !== key(canonical)
+        )
+      }
+      signal?.throwIfAborted()
+      await save()
+      return canonical
+    }, signal)
+  }
+
   async function unregister(id, signal) {
     await locked(async (doc, save) => {
       const item = doc.items.find((row) => row.id === id)
@@ -285,6 +323,8 @@ export function createProjectRegistry(directory, workspaces, io) {
       throw new Error("请提供有效的项目或工作区标识。")
     if (!isRecord(patch))
       throw new Error("工作区元数据更新内容必须是对象。")
+    if (Object.hasOwn(patch, "workspaceId"))
+      throw new Error("工作区关联由 Moon 按实际目录管理。")
     return locked(async (doc, save) => {
       const current = validateWorkspaceMeta(doc.workspaceMeta)
       const prev = current[id] ?? {}
@@ -305,5 +345,5 @@ export function createProjectRegistry(directory, workspaces, io) {
     }, signal)
   }
 
-  return { list, register, unregister, match, updateMetadata }
+  return { list, register, relocate, unregister, match, updateMetadata }
 }

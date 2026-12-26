@@ -373,7 +373,7 @@ export interface PluginHostContext<TConfig = Record<string, unknown>> {
   projects?: Partial<
     Pick<
       ReturnType<typeof import("./project-registry.mjs").createProjectRegistry>,
-      "list" | "register" | "unregister"
+      "list" | "register" | "unregister" | "relocate" | "updateMetadata"
     >
   >
   capabilities?: {

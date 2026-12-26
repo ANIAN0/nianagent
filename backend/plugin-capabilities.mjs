@@ -68,6 +68,8 @@ export function createPluginRuntime(entry, common, privileged) {
             ...(has("projects.write") && {
               register: privileged.projects.register,
               unregister: privileged.projects.unregister,
+              relocate: privileged.projects.relocate,
+              updateMetadata: privileged.projects.updateMetadata,
             }),
           },
         }

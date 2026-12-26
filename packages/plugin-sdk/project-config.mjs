@@ -1,7 +1,3 @@
-import { randomUUID } from "node:crypto"
-import { readFile, rename, unlink, writeFile } from "node:fs/promises"
-import { join } from "node:path"
-
 export const MOON_PROJECT_CONFIG_FILE = ".moon-project.json"
 
 function isPlainObject(value) {
@@ -23,7 +19,8 @@ export function normalizeMoonProjectConfig(raw) {
       mcp: false,
     },
   }
-  if (!isPlainObject(raw)) return defaults
+  if (raw == null) return defaults
+  validateConfig(raw)
   const inherit = isPlainObject(raw.inheritGlobal) ? raw.inheritGlobal : {}
   return {
     ...raw,
@@ -41,14 +38,41 @@ export function normalizeMoonProjectConfig(raw) {
   }
 }
 
+function validateConfig(raw) {
+  if (!isPlainObject(raw) ||
+      (raw.version !== undefined && (!Number.isInteger(raw.version) || raw.version < 1)) ||
+      (raw.purpose !== undefined && typeof raw.purpose !== "string") ||
+      (raw.inheritGlobal !== undefined && (!isPlainObject(raw.inheritGlobal) ||
+        ["instructions", "skills", "mcp"].some((key) =>
+          raw.inheritGlobal[key] !== undefined && typeof raw.inheritGlobal[key] !== "boolean"
+        )))) {
+    throw new TypeError(".moon-project.json 格式无效，请修复后重试。")
+  }
+}
+
+// Keep this pure projection usable by the browser without importing Node modules.
+export function resolveEffectiveProjectContext(config) {
+  validateConfig(config)
+  if (typeof config.exists !== "boolean") throw new TypeError("项目配置缺少存在状态。")
+  const inherit = config.inheritGlobal
+  return {
+    instructions: !config.exists || inherit?.instructions !== false,
+    skills: !config.exists || inherit?.skills !== false,
+    mcp: !config.exists || inherit?.mcp === true,
+  }
+}
+
 /**
  * Read `<projectDir>/.moon-project.json` and return normalized config with
  * unknown extension fields preserved.
  */
 export async function readMoonProjectConfig(projectDir) {
+  const { join } = process.getBuiltinModule("node:path")
   const file = join(projectDir, MOON_PROJECT_CONFIG_FILE)
+  const { readFile } = process.getBuiltinModule("node:fs/promises")
   try {
     const raw = JSON.parse(await readFile(file, "utf8"))
+    validateConfig(raw)
     return normalizeMoonProjectConfig(raw)
   } catch (error) {
     if (error?.code === "ENOENT") return normalizeMoonProjectConfig(null)
@@ -62,23 +86,25 @@ export async function readMoonProjectConfig(projectDir) {
  * `role` or `maxPermissionMode`), and atomically write back.
  */
 export async function mergeMoonProjectConfig(projectDir, patch = {}) {
+  const { join } = process.getBuiltinModule("node:path")
   const file = join(projectDir, MOON_PROJECT_CONFIG_FILE)
-  let raw = {}
+  const { readFile, rename, unlink, writeFile } = process.getBuiltinModule("node:fs/promises")
+  const { randomUUID } = process.getBuiltinModule("node:crypto")
+  let raw = null
   try {
     const parsed = JSON.parse(await readFile(file, "utf8"))
-    if (isPlainObject(parsed)) raw = parsed
+    validateConfig(parsed)
+    raw = parsed
   } catch (error) {
     if (error?.code !== "ENOENT") throw error
   }
   const current = normalizeMoonProjectConfig(raw)
-  const { exists: _ignoredExists, ...preserved } = raw
-  const existingInherit = isPlainObject(raw.inheritGlobal)
-    ? raw.inheritGlobal
-    : {}
+  const defaults = resolveEffectiveProjectContext(current)
+  const { exists: _ignoredExists, ...preserved } = raw ?? {}
+  const existingInherit = raw?.inheritGlobal ?? {}
   const next = {
     ...preserved,
-    version:
-      Number.isInteger(raw.version) && raw.version >= 1 ? raw.version : 1,
+    version: current.version,
     purpose:
       typeof patch?.purpose === "string"
         ? patch.purpose.trim().slice(0, 500)
@@ -88,15 +114,15 @@ export async function mergeMoonProjectConfig(projectDir, patch = {}) {
       instructions:
         typeof patch?.inheritGlobal?.instructions === "boolean"
           ? patch.inheritGlobal.instructions
-          : current.inheritGlobal.instructions,
+          : defaults.instructions,
       skills:
         typeof patch?.inheritGlobal?.skills === "boolean"
           ? patch.inheritGlobal.skills
-          : current.inheritGlobal.skills,
+          : defaults.skills,
       mcp:
         typeof patch?.inheritGlobal?.mcp === "boolean"
           ? patch.inheritGlobal.mcp
-          : current.inheritGlobal.mcp,
+          : defaults.mcp,
     },
   }
   const temp = `${file}.${randomUUID()}.tmp`

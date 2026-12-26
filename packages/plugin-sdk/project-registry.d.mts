@@ -55,6 +55,12 @@ export interface ProjectRegistryIO {
 export interface ProjectRegistry {
   list(signal?: AbortSignal): Promise<RegisteredProject[]>
   register(path: string, signal?: AbortSignal): Promise<string>
+  relocate(
+    id: string,
+    newPath: string,
+    options?: { expectedOldPath?: string },
+    signal?: AbortSignal
+  ): Promise<string>
   unregister(id: string, signal?: AbortSignal): Promise<void>
   match(
     directory: string,
@@ -62,7 +68,7 @@ export interface ProjectRegistry {
   ): Promise<{ id: string; name: string } | undefined>
   updateMetadata(
     id: string,
-    patch: Partial<WorkspaceProjectMetadata>,
+    patch: Omit<WorkspaceProjectMetadata, "workspaceId">,
     signal?: AbortSignal
   ): Promise<WorkspaceProjectMetadata>
 }

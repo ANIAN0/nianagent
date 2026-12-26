@@ -208,6 +208,9 @@ importers:
       '@modelcontextprotocol/server':
         specifier: 2.3.1
         version: 2.3.1
+      '@moon/plugin-sdk':
+        specifier: workspace:*
+        version: link:../packages/plugin-sdk
       cross-spawn:
         specifier: 7.0.6
         version: 7.0.6

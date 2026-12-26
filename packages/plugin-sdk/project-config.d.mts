@@ -21,6 +21,10 @@ export interface MoonProjectConfigPatch {
 
 export declare function normalizeMoonProjectConfig(raw: unknown): MoonProjectConfig
 
+export declare function resolveEffectiveProjectContext(
+  config: Pick<MoonProjectConfig, "exists" | "inheritGlobal">
+): MoonProjectInheritance
+
 export declare function readMoonProjectConfig(
   projectDir: string
 ): Promise<MoonProjectConfig>
