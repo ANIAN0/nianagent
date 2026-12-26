@@ -398,21 +398,7 @@ export class TaskActions {
             ...identity,
             definition: { ...args, name: run.definition.name },
           }
-          let activeId
-          const stop = () => {
-            if (activeId)
-              void ports.stopAgent(identity.sessionId, activeId).catch(() => {})
-          }
-          signal.addEventListener("abort", stop, { once: true })
-          try {
-            agentResult = await ports.execute(child, signal, (value) => {
-              activeId = value.conversationRunId
-              progress(value)
-              if (signal.aborted) stop()
-            })
-          } finally {
-            signal.removeEventListener("abort", stop)
-          }
+          agentResult = await ports.execute(child, signal, progress)
           if (agentResult.status !== "completed") {
             current.status = agentResult.status
             current.finishedAt = new Date().toISOString()

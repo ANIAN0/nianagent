@@ -1,7 +1,10 @@
 // Moon owns delegation and its durable index. ConversationService owns execution and receipts.
+import { scheduleOperations, scheduleSchemas } from "./schedule-contract.mjs"
+import { assertSchema } from "./schema.mjs"
+import { operationError } from "./operation-issue.mjs"
 import { identity } from "./conversation-core.mjs"
 import { assertLocalPath } from "./local-path.mjs"
-import { withRequestContext } from "./request-context.mjs"
+import { requestContext, withRequestContext } from "./request-context.mjs"
 import { createHash, randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { realpath, stat, mkdir } from "node:fs/promises"
@@ -54,6 +57,13 @@ const ORCHESTRATOR_TOOL_POLICIES = Object.freeze({
     idempotent: true,
     source: "Moon 项目编排",
   },
+  schedule_manage: {
+    effect: "write",
+    readOnly: false,
+    destructive: false,
+    idempotent: false,
+    source: "Moon 项目编排",
+  },
 })
 
 export function describeOrchestratorTool(name) {
@@ -75,6 +85,56 @@ async function resolveDefaultModel(models) {
   const connection = connections.find((item) => item.models?.length)
   if (!connection) throw new Error("请先配置可用模型。")
   return { connectionId: connection.id, modelId: connection.models[0].id }
+}
+
+const scheduleListFields = scheduleOperations.scheduleList.request.properties
+const { limit, cursor, query } = scheduleListFields
+const scheduleFields = scheduleSchemas.ScheduleDefinition.properties
+const { requestId, runId } =
+  scheduleOperations.scheduleCancel.request.properties
+const taskId = scheduleOperations.scheduleRuns.request.properties.id
+const scheduleActions = {
+  list: {
+    fields: { state: scheduleListFields.state, query, limit, cursor },
+    required: [],
+  },
+  runs: { fields: { taskId, limit, cursor }, required: ["taskId"] },
+  cancel: { fields: { runId, requestId }, required: ["runId"] },
+  delete: {
+    fields: {
+      taskId,
+      requestId,
+      revision:
+        scheduleOperations.scheduleRemove.request.properties.expectedRevision,
+    },
+    required: ["taskId", "revision"],
+  },
+  create: {
+    fields: {
+      projectId: { type: "string", minLength: 1, maxLength: 128 },
+      requestId,
+      name: scheduleFields.name,
+      prompt: scheduleFields.prompt,
+      timing: scheduleSchemas.ScheduleTiming,
+      permissionMode: scheduleFields.permissionMode,
+      state: scheduleOperations.scheduleCreate.request.properties.state,
+    },
+    required: ["projectId", "prompt", "timing"],
+  },
+}
+const scheduleParameters = {
+  type: "object",
+  properties: {
+    action: { type: "string", enum: Object.keys(scheduleActions) },
+    ...Object.assign(
+      {},
+      ...Object.values(scheduleActions).map((item) => item.fields)
+    ),
+    state: scheduleListFields.state,
+    limit: { ...limit, maximum: 100 },
+  },
+  required: ["action"],
+  additionalProperties: false,
 }
 
 const MAX_ARTIFACTS = 32
@@ -285,6 +345,7 @@ export function createProjectOrchestrator({
   conversationStore,
   models,
   materials,
+  schedules,
   mcp,
   ensureConversationsReady,
   maxConcurrentRuns = DEFAULT_MAX_CONCURRENT_RUNS,
@@ -1055,6 +1116,184 @@ export function createProjectOrchestrator({
       throw new Error("项目执行状态保存未确认。")
   }
 
+  // ScheduleService has already claimed this occurrence. Keep its identity
+  // and receipt instead of submitting a second, independently queued run.
+  async function validateScheduledAgent(definition, signal, seals) {
+    const workspace = await workspaces.get(definition.workspaceId, signal)
+    if (!workspace?.available)
+      throw operationError(
+        "schedule_workspace",
+        "工作区已移除或不可访问，请重新选择。",
+        "reload"
+      )
+    const { connections } = await models.store.read()
+    if (
+      !connections
+        .find((c) => c.id === definition.connectionId)
+        ?.models.some((m) => m.id === definition.modelId)
+    )
+      throw operationError(
+        "schedule_model",
+        "所选模型已移除，请重新选择模型。",
+        "settings"
+      )
+    const ctx = requestContext()
+    if (ctx.source !== "local" || ctx.legacyQueue)
+      throw operationError(
+        "schedule_authorization",
+        "仅本机可授权定时任务。",
+        "none"
+      )
+    try {
+      const { canonical, maxPermissionMode } = await authorizeProjectExecution(
+        mcp,
+        workspace.path
+      )
+      await assertProjectWorkspace(canonical, workspace)
+      const registered = await projects.list(signal)
+      const target = registered.find(
+        (p) =>
+          p.available &&
+          p.path === canonical &&
+          (p.workspaceId === workspace.id || p.aliases?.includes(workspace.id))
+      )
+      if (
+        !target ||
+        (seals &&
+          (seals.projectId !== target.id ||
+            seals.canonicalPath !== canonical ||
+            !seals.orchestratorParentSessionId))
+      )
+        throw new Error("项目绑定已变化。")
+      const parentMode = seals
+        ? (
+            await conversations.permissions.read(
+              seals.orchestratorParentSessionId,
+              signal
+            )
+          ).mode
+        : definition.permissionMode
+      return intersectPermissionMode({
+        requested: definition.permissionMode,
+        parentMode,
+        projectMaxMode: maxPermissionMode,
+        source: ctx.source,
+      })
+    } catch {
+      signal?.throwIfAborted()
+      throw operationError(
+        "schedule_authorization",
+        "项目执行授权未通过，请核对项目绑定、权限上限及本机 MCP 批准状态。",
+        "check"
+      )
+    }
+  }
+
+  async function executeScheduledAgent(run, signal, onProgress) {
+    let permissionMode
+    try {
+      await ensureConversationsReady()
+      permissionMode = await validateScheduledAgent(
+        run.definition,
+        signal,
+        run.seals
+      )
+      signal.throwIfAborted()
+    } catch (error) {
+      if (signal.aborted) return { status: "interrupted" }
+      return {
+        status: "failed",
+        issue:
+          error.issue ??
+          operationError(
+            "schedule_preflight",
+            "无法完成定时任务执行前检查，请重新核对。",
+            "check"
+          ).issue,
+      }
+    }
+    return conversations.runScheduled(
+      {
+        projectRun: true,
+        sessionId: run.sessionId,
+        clientRequestId: run.clientRequestId,
+        definition: { ...run.definition, permissionMode },
+      },
+      signal,
+      onProgress
+    )
+  }
+
+  async function scheduleManage(input, signal, callerScope = {}) {
+    hydrateFromDiskSync()
+    const ctx = requireOrchestrator(callerScope, orchestratedSessions)
+    const owner = callerScope.sessionId
+    assertSchema(scheduleParameters, input)
+    const { action, limit, cursor } = input
+    const { fields, required } = scheduleActions[action]
+    assertSchema(
+      {
+        type: "object",
+        properties: { action: scheduleParameters.properties.action, ...fields },
+        required,
+        additionalProperties: false,
+      },
+      input
+    )
+    if (limit > 100) throw new Error("每页最多 100 项。")
+    if (action === "list")
+      return schedules.list(
+        input.state,
+        input.query,
+        limit,
+        cursor,
+        undefined,
+        signal,
+        owner
+      )
+    if (action === "runs")
+      return schedules.runs(input.taskId, limit, cursor, signal, owner)
+    const requestId = input.requestId ?? randomUUID()
+    if (action === "cancel")
+      return schedules.cancel(input.runId, requestId, signal, owner)
+    if (action === "delete")
+      return schedules.remove(
+        input.taskId,
+        input.revision,
+        requestId,
+        signal,
+        owner
+      )
+    const { project, permissionMode } = await authorizedTarget(
+      input.projectId,
+      signal,
+      callerScope,
+      input.permissionMode,
+      ctx.source
+    )
+    const workspace = await ensureWorkspaceForProject(project, signal)
+    const definition = {
+      name: input.name ?? (project.name + " 定时任务").slice(0, 120),
+      prompt: input.prompt,
+      workspaceId: workspace.id,
+      ...(await resolveDefaultModel(models)),
+      thinking: "off",
+      permissionMode,
+      timing: input.timing,
+    }
+    const state = input.state ?? "active"
+    assertSchema(scheduleOperations.scheduleCreate.request, {
+      requestId,
+      definition,
+      state,
+    })
+    return schedules.create(requestId, definition, state, signal, {
+      orchestratorParentSessionId: owner,
+      projectId: project.id,
+      canonicalPath: project.path,
+    })
+  }
+
   function piExtension(cwd, scope = {}) {
     return {
       name: ORCHESTRATOR_EXTENSION_NAME,
@@ -1187,6 +1426,26 @@ export function createProjectOrchestrator({
             }
           },
         })
+
+        pi.registerTool({
+          name: "schedule_manage",
+          label: "管理项目定时任务",
+          description:
+            "管理本主会话创建的项目定时任务。list 列表，runs 需 taskId，cancel 需 runId，delete 需 taskId 和 revision，create 需 projectId、prompt、timing，可选 active 或 paused。写操作可传 requestId 重试。",
+          parameters: scheduleParameters,
+          async execute(_toolCallId, params, signal) {
+            try {
+              return formatJsonResult(
+                await scheduleManage(params, signal, scope)
+              )
+            } catch (error) {
+              return formatJsonResult(
+                { ok: false, error: error.message || String(error) },
+                true
+              )
+            }
+          },
+        })
       },
     }
   }
@@ -1199,6 +1458,9 @@ export function createProjectOrchestrator({
     submitProjectRun,
     getProjectRunStatus,
     cancelProjectRun,
+    scheduleManage,
+    validateScheduledAgent,
+    executeScheduledAgent,
     piExtension,
     isOrchestratedSession: (sessionId) => {
       hydrateFromDiskSync()

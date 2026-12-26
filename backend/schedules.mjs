@@ -105,8 +105,30 @@ function reviewFingerprint({ steps, timing, skipMissed = true }) {
 }
 
 function requireLocal() {
-  if (requestContext().source !== "local")
+  const ctx = requestContext()
+  if (
+    ctx.source !== "local" ||
+    ctx.legacyQueue ||
+    ctx.clientId === "historical-queue"
+  )
     throw scheduleError("forbidden", "请在 Moon 桌面管理定时任务。", "none")
+}
+
+// The optional owner is supplied by the host tool only, never by an RPC payload.
+function ownsTask(task, owner) {
+  return (
+    owner === undefined || task?.seals?.orchestratorParentSessionId === owner
+  )
+}
+function requireOwner(task, owner) {
+  if (!ownsTask(task, owner))
+    throw scheduleError("not_found", "未找到本会话的定时任务。")
+}
+function scopedRequest(owner, requestId) {
+  if (owner === undefined) return requestId
+  return createHash("sha256")
+    .update(JSON.stringify([owner, requestId]))
+    .digest("hex")
 }
 
 export class ScheduleService {
@@ -190,21 +212,23 @@ export class ScheduleService {
     )
   }
 
-  async cancel(runId, requestId, signal) {
+  async cancel(runId, requestId, signal, owner) {
     const result = await this.write(
       "scheduleCancel",
-      requestId,
-      { runId },
+      scopedRequest(owner, requestId),
+      owner === undefined ? { runId } : { runId, owner },
       signal,
       (data) => {
         this.ensureOwner()
         const run = data.runs.find((item) => item.id === runId)
+        requireOwner(run, owner)
         if (
-          !run?.definition?.steps ||
+          !run ||
+          data.ownerEpoch !== this.epoch ||
           run.epoch !== this.epoch ||
           !inFlightScheduleRun(run)
         )
-          throw scheduleError("not_running", "运行已结束或需要在会话中停止。")
+          throw scheduleError("not_running", "运行已结束或执行权已变更。")
         run.cancelRequested = true
         return { runId }
       }
@@ -228,7 +252,9 @@ export class ScheduleService {
   projectRun(run) {
     const result = {
       ...savedScheduleRun(run),
-      ...this.jobs.get(run.id)?.progress,
+      ...(inFlightScheduleRun(run)
+        ? this.jobs.get(run.id)?.progress
+        : undefined),
     }
     if (
       inFlightScheduleRun(run) &&
@@ -251,12 +277,13 @@ export class ScheduleService {
     }
   }
 
-  async list(state, query, limit, cursor, favorites) {
+  async list(state, query, limit, cursor, favorites, _signal, owner) {
     requireLocal()
     const data = await this.store.read()
     const search = query?.trim().toLocaleLowerCase()
     const filtered = data.tasks.filter(
       (item) =>
+        ownsTask(item, owner) &&
         (!state || item.state === state) &&
         (!search || item.name.toLocaleLowerCase().includes(search))
     )
@@ -304,10 +331,10 @@ export class ScheduleService {
     return this.projectTask(taskFor(data, id), data.runs)
   }
 
-  async runs(id, limit, cursor) {
+  async runs(id, limit, cursor, _signal, owner) {
     requireLocal()
     const data = await this.store.read()
-    taskFor(data, id)
+    requireOwner(taskFor(data, id), owner)
     const paged = page(
       data.runs.filter((item) => item.taskId === id).reverse(),
       limit,
@@ -410,7 +437,7 @@ export class ScheduleService {
     return receipt.result
   }
 
-  async definition(input, signal) {
+  async definition(input, signal, seals) {
     const name = input.name.trim()
     if (name && input.steps) {
       const review = this.reviews.get(input.approval)
@@ -454,23 +481,28 @@ export class ScheduleService {
         "请填写任务名称和执行指令。",
         "none"
       )
-    await this.ports.validate(input, signal)
-    return { ...input, name }
+    const permissionMode = await this.ports.validate(input, signal, seals)
+    return {
+      ...input,
+      name,
+      permissionMode: permissionMode ?? input.permissionMode,
+    }
   }
 
-  create(requestId, definition, state, signal) {
+  create(requestId, definition, state, signal, seals) {
     return this.write(
       "scheduleCreate",
-      requestId,
-      { definition, state },
+      scopedRequest(seals?.orchestratorParentSessionId, requestId),
+      { definition, state, seals },
       signal,
       async (data, now) => {
         const rule = prepareScheduleTiming(definition.timing, now)
-        const config = await this.definition(definition, signal)
+        const config = await this.definition(definition, signal, seals)
         const task = {
           id: randomUUID(),
           revision: 1,
           ...config,
+          seals,
           ...rule,
           state: rule.timing.kind === "manual" ? "manual" : state,
           nextRunAt:
@@ -501,7 +533,8 @@ export class ScheduleService {
           : previous
         const definition = await this.definition(
           { ...defOf(previous), ...patch },
-          signal
+          signal,
+          previous.seals
         )
         const current = {
           ...previous,
@@ -556,13 +589,14 @@ export class ScheduleService {
     )
   }
 
-  remove(id, expectedRevision, requestId, signal) {
+  remove(id, expectedRevision, requestId, signal, owner) {
     return this.write(
       "scheduleRemove",
-      requestId,
-      { id, expectedRevision },
+      scopedRequest(owner, requestId),
+      { id, expectedRevision, owner },
       signal,
       (data) => {
+        if (owner !== undefined) requireOwner(taskFor(data, id), owner)
         const task = taskFor(data, id, expectedRevision)
         if (
           data.runs.some((run) => run.taskId === id && inFlightScheduleRun(run))
@@ -586,6 +620,7 @@ export class ScheduleService {
       id: randomUUID(),
       taskId: task.id,
       taskRevision: task.revision,
+      seals: task.seals,
       trigger,
       scheduledAt,
       startedAt: iso(now),
@@ -769,6 +804,14 @@ export class ScheduleService {
         return this.frozen || this.closed ? clockCheckMs : delay
       }
     }
+    // An uncertain write acknowledgement may have skipped cancel()'s local abort.
+    for (const run of document.runs)
+      if (
+        run.epoch === this.epoch &&
+        run.cancelRequested &&
+        inFlightScheduleRun(run)
+      )
+        this.jobs.get(run.id)?.controller.abort()
     for (const run of document.runs.filter(
       (run) => inFlightScheduleRun(run) && run.epoch !== this.epoch
     ))
@@ -839,6 +882,8 @@ export class ScheduleService {
 
   finish(data, run, result, now) {
     Object.assign(run, result, { finishedAt: iso(now) })
+    if (run.cancelRequested && run.status === "interrupted")
+      run.status = "cancelled"
     if (run.progress?.at(-1)?.status === "running") {
       Object.assign(run.progress.at(-1), {
         status: run.status,
@@ -857,15 +902,19 @@ export class ScheduleService {
       }
     }
     if (
-      run.progress &&
-      (run.status === "unknown" ||
-        (run.status === "failed" && run.trigger !== "manual"))
+      run.status === "unknown" ||
+      (run.status === "failed" &&
+        run.trigger !== "manual" &&
+        (run.progress ||
+          [
+            "schedule_authorization",
+            "schedule_workspace",
+            "schedule_model",
+            "schedule_preflight",
+          ].includes(run.issue?.code)))
     ) {
       const task = data.tasks.find((t) => t.id === run.taskId)
-      if (
-        task?.state === "active" &&
-        (run.status === "unknown" || task.revision === run.taskRevision)
-      ) {
+      if (task?.state === "active" && task.revision === run.taskRevision) {
         if (run.issue)
           run.issue = {
             ...run.issue,
@@ -924,6 +973,45 @@ export class ScheduleService {
     })
   }
 
+  // The stop target belongs to this invocation, never to the previous step.
+  async executeAgent(job, child, signal, progress) {
+    let target, stopping
+    const stop = () => {
+      if (!target || stopping) return
+      stopping = Promise.resolve()
+        .then(() => this.ports.stopAgent(child.sessionId, target))
+        .catch(() => {
+          job.stopIssue = scheduleError(
+            "stop_unconfirmed",
+            "会话停止未确认，请核对本轮会话结果。",
+            "check"
+          ).issue
+          job.progress = { ...job.progress, issue: job.stopIssue }
+        })
+    }
+    signal.addEventListener("abort", stop, { once: true })
+    try {
+      if (signal.aborted) return { status: "interrupted" }
+      return await this.ports.execute(
+        child,
+        signal,
+        ({ conversationRunId }) => {
+          if (!conversationRunId || target) return
+          target = conversationRunId
+          progress({
+            status: "running",
+            sessionAvailable: true,
+            conversationRunId,
+          })
+          if (signal.aborted) stop()
+        }
+      )
+    } finally {
+      signal.removeEventListener("abort", stop)
+      await stopping
+    }
+  }
+
   launch(run) {
     const controller = new AbortController()
     const job = { run, controller }
@@ -932,28 +1020,45 @@ export class ScheduleService {
       { source: "local", clientId: "scheduler", foreground: false },
       async () => {
         job.result = await this.settle(async () => {
-          if (!this.ownershipReady || this.frozen || this.closed)
-            return { status: "interrupted" }
           const data = await this.store.read()
-          if (data.ownerEpoch !== this.epoch || this.frozen || this.closed)
+          const current = data.runs.find((item) => item.id === run.id)
+          if (
+            !this.ownershipReady ||
+            this.closed ||
+            this.frozen ||
+            data.ownerEpoch !== this.epoch ||
+            current?.epoch !== this.epoch ||
+            !inFlightScheduleRun(current)
+          )
             return { status: "interrupted" }
-          if (run.definition.steps) {
-            if (data.runs.find((r) => r.id === run.id)?.cancelRequested)
-              return { status: "cancelled" }
+          if (current.cancelRequested) return { status: "cancelled" }
+          if (controller.signal.aborted) return { status: "interrupted" }
+          const progress = (value) => {
+            job.progress = value
+          }
+          const execute = (child, signal, report) =>
+            this.executeAgent(job, child, signal, report)
+          if (current.definition.steps) {
             return this.actionsService.execute(
-              run,
-              this.ports,
+              current,
+              { ...this.ports, execute },
               controller.signal,
-              (step, identity) => this.checkpoint(run.id, step, identity),
-              (progress) => {
-                job.progress = progress
-              }
+              (step, identity) => this.checkpoint(current.id, step, identity),
+              progress
             )
           }
-          return this.ports.execute(run, controller.signal, (progress) => {
-            job.progress = progress
-          })
+          return execute(current, controller.signal, progress)
         })
+        if (job.stopIssue)
+          job.result.issue = job.result.issue
+            ? {
+                ...job.result.issue,
+                summary:
+                  job.result.issue.summary.slice(0, 400) +
+                  " " +
+                  job.stopIssue.summary,
+              }
+            : job.stopIssue
         this.wake()
       }
     )

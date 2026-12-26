@@ -23,7 +23,6 @@ import {
 } from "./service-registry.mjs"
 import { settleResources } from "./close-resources.mjs"
 import { requestContext, withRequestContext } from "./request-context.mjs"
-import { operationError } from "./operation-issue.mjs"
 import { ScheduleService } from "./schedules.mjs"
 import { createCoreLogsService } from "./core-logs.mjs"
 import { createMcpGatewayService } from "./mcp-gateway.mjs"
@@ -265,11 +264,27 @@ export class MoonServices {
             e.data?.runId === runId
         )
         if (end < 0) throw new Error("未找到会话结果")
-        const answer = entries
+        const start = entries
           .slice(0, end)
-          .findLast(
-            (e) => e.type === "message" && e.message.role === "assistant"
+          .findLastIndex(
+            (e) =>
+              e.type === "custom" &&
+              e.customType === "moon-request" &&
+              e.data?.runId === runId
           )
+        if (start < 0) throw new Error("未找到本轮会话输入。")
+        const turn = entries.slice(start + 1, end)
+        if (
+          turn.some(
+            (e) =>
+              e.type === "custom" &&
+              ["moon-request", "moon-run-result"].includes(e.customType)
+          )
+        )
+          throw new Error("本轮会话边界不明确。")
+        const answer = turn.findLast(
+          (e) => e.type === "message" && e.message.role === "assistant"
+        )
         return (
           answer?.message.content
             .filter((item) => item.type === "text")
@@ -277,40 +292,22 @@ export class MoonServices {
             .join("\n") ?? ""
         )
       },
-      validate: async (definition, signal) => {
-        const workspace = await this.workspaces.get(
-          definition.workspaceId,
-          signal
-        )
-        if (!workspace || workspace.available === false)
-          throw operationError(
-            "schedule_workspace",
-            "工作区已移除或不可访问，请重新选择。",
-            "reload"
-          )
-        const { connections } = await this.models.store.read()
-        const connection = connections.find(
-          (item) => item.id === definition.connectionId
-        )
-        if (
-          !connection?.models.some((model) => model.id === definition.modelId)
-        )
-          throw operationError(
-            "schedule_model",
-            "所选模型已移除，请重新选择模型。",
-            "settings"
-          )
-      },
+      validate: (definition, signal, seals) =>
+        this.projectOrchestrator.validateScheduledAgent(
+          definition,
+          signal,
+          seals
+        ),
       pending: (sessionId) =>
         this.conversations.permissions.pendingFor(sessionId).length > 0,
-      recover: (run) => this.conversations.scheduledOutcome(run),
-      execute: async (run, signal, progress) => {
+      recover: async (run) => {
         await this.initializeOnce("conversations", () =>
           this.conversationStore.initialize({ recoverInterrupted: true })
         )
-        signal.throwIfAborted()
-        return this.conversations.runScheduled(run, signal, progress)
+        return this.conversations.scheduledOutcome(run)
       },
+      execute: (run, signal, progress) =>
+        this.projectOrchestrator.executeScheduledAgent(run, signal, progress),
     })
     recordStep("schedules")
     this.projects = createProjectRegistry(directory, {
@@ -324,6 +321,7 @@ export class MoonServices {
       conversationStore: this.conversationStore,
       models: this.models,
       materials: this.materials,
+      schedules: this.schedules,
       mcp: this.mcp,
       ensureConversationsReady: () =>
         this.initializeOnce("conversations", () =>
