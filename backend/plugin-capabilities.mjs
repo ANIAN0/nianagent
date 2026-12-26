@@ -11,6 +11,7 @@ export const capabilityPolicy = Object.freeze({
   "processes.closeExec": ["backend", "privileged"],
   "projects.read": ["backend", "standard"],
   "projects.write": ["backend", "privileged"],
+  capabilities: ["backend", "standard"],
   "workspaces.pickDirectory": ["backend", "standard"],
   materials: ["backend", "standard"],
   "mcp.manage": ["backend", "privileged"],
@@ -47,6 +48,7 @@ export function createPluginRuntime(entry, common, privileged) {
   const declared = new Set(entry.manifest?.capabilities?.backend)
   const has = (name) => declared.has(name)
   const interPluginCall = new Set(entry.manifest?.capabilities?.interPluginCall)
+  const consumes = new Set(entry.manifest?.capabilities?.consumes)
   const { directory, configuration, generation, emit } = common
   const storage = createPluginStorage(directory)
   const capabilities = {
@@ -68,6 +70,52 @@ export function createPluginRuntime(entry, common, privileged) {
               unregister: privileged.projects.unregister,
             }),
           },
+        }
+      : {}),
+    ...((consumes.size > 0 || has("capabilities")) && common.capabilityRegistry
+      ? {
+          capabilities: {
+            providers: (capability, options) =>
+              common.capabilityRegistry.providers(capability, {
+                includeInactive: options?.includeInactive === true,
+              }),
+            defaultProvider: (capability, options) =>
+              common.capabilityRegistry.defaultProvider(capability, {
+                includeInactive: options?.includeInactive === true,
+              }),
+          },
+          intents: {
+            dispatch: (intent, signal) =>
+              common.intentRouter.dispatch(
+                { ...intent, callerId: entry.id },
+                signal
+              ),
+          },
+          resources: {
+            resolve: (ref, options, signal) =>
+              common.resourceResolver.resolve(
+                ref,
+                { ...options, callerId: entry.id },
+                signal
+              ),
+            resolveMany: (refs, options, signal) =>
+              common.resourceResolver.resolveMany(
+                refs,
+                { ...options, callerId: entry.id },
+                signal
+              ),
+          },
+          ...(common.pluginObserver
+            ? {
+                observe: (topic, params, options) =>
+                  common.pluginObserver.observe(
+                    entry.id,
+                    topic,
+                    params,
+                    options
+                  ),
+              }
+            : {}),
         }
       : {}),
     ...(has("mcp.manage") && { mcp: privileged.mcp }),

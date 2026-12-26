@@ -1,3 +1,8 @@
+type PublicCapabilityProvider = Omit<
+  import("../packages/plugin-sdk/capabilities.mjs").CapabilityProviderDescriptor,
+  "executable"
+>
+
 /** Optional application activation result, independent of Pi chat tool factories. */
 export type SharedToolResult = {
   /** Host accepts at most 16 MiB of encoded JSON; image data must be base64. */
@@ -65,6 +70,7 @@ export type PluginApplication = {
   operations?: Record<string, PluginOperation>
   status?(): string
   sharedTools?: SharedTool[]
+  observe?: import("../packages/plugin-sdk/observe.mjs").ObserveProviderHandler
   close(): Promise<void> | void
   quiesce?(): Promise<void> | void
   resume?(): Promise<void> | void
@@ -370,6 +376,59 @@ export interface PluginHostContext<TConfig = Record<string, unknown>> {
       "list" | "register" | "unregister"
     >
   >
+  capabilities?: {
+    providers(
+      capability?: string,
+      options?: { includeInactive?: boolean }
+    ): PublicCapabilityProvider[]
+    defaultProvider(
+      capability: string,
+      options?: { includeInactive?: boolean }
+    ): PublicCapabilityProvider | null
+  }
+  intents?: {
+    dispatch(
+      intent: {
+        capability?: string
+        action?: string
+        targetPluginId?: string
+        payload?: Record<string, unknown>
+        context?: Record<string, unknown>
+        openPage?: { pageId?: string; context?: Record<string, unknown> }
+      },
+      signal?: AbortSignal
+    ): Promise<{
+      ok: boolean
+      status: string
+      capability: string
+      provider: string | null
+      operation?: string
+      data?: unknown
+      message?: string
+    }>
+  }
+  resources?: {
+    resolve(
+      ref: import("../packages/plugin-sdk/resource-ref.mjs").ResourceRef,
+      options: import("../packages/plugin-sdk/resource-ref.mjs").ResourceResolveOptions,
+      signal?: AbortSignal
+    ): Promise<
+      import("../packages/plugin-sdk/resource-ref.mjs").ResourceResolveResult
+    >
+    resolveMany(
+      refs: import("../packages/plugin-sdk/resource-ref.mjs").ResourceRef[],
+      options: import("../packages/plugin-sdk/resource-ref.mjs").ResourceResolveOptions,
+      signal?: AbortSignal
+    ): Promise<
+      import("../packages/plugin-sdk/resource-ref.mjs").ResourceResolveResult[]
+    >
+  }
+  /** 受控点对点观察原语：只在存在活跃消费者时建连，消费者取消/关闭后立即释放。 */
+  observe?(
+    topic: string,
+    params: Record<string, unknown>,
+    options: import("../packages/plugin-sdk/observe.mjs").ObserveOptions
+  ): Promise<import("../packages/plugin-sdk/observe.mjs").ObserveSubscription>
   workspaces?: {
     pickDirectory(signal?: AbortSignal): Promise<string | null>
   }

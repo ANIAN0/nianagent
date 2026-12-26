@@ -45,6 +45,13 @@ import { ActivityLog } from "./activity-log.mjs"
 import { operationError } from "./operation-issue.mjs"
 import { check, identifier, safeError, samePath } from "./plugin-primitives.mjs"
 import { createSharedToolGateway } from "./plugin-shared-tools.mjs"
+import { createCapabilityRegistry } from "./plugin-capability-registry.mjs"
+import { createResourceResolver } from "./plugin-resource-resolver.mjs"
+import { createPluginObserver } from "./plugin-observer.mjs"
+import {
+  attachWorkbenchPageContext,
+  createIntentRouter,
+} from "./plugin-intent-router.mjs"
 import { PublishedPlugins } from "./plugin-published.mjs"
 import { prepareDevelopment } from "./plugin-development-build.mjs"
 import { PluginCli } from "./plugin-cli.mjs"
@@ -101,6 +108,15 @@ export class PluginHost {
       async (id, operation, payload, signal) => {
         await this.initialize()
         signal.throwIfAborted()
+        if (id === "moon-host") {
+          const input = JSON.parse(payload || "{}")
+          const value = await this.handleWorkbenchHostRpc(
+            operation,
+            input,
+            signal
+          )
+          return { payload: JSON.stringify({ value }) }
+        }
         const entry = this.entryForIdentity(id)
         if (
           entry?.enabled &&
@@ -151,11 +167,81 @@ export class PluginHost {
               entry.state !== "failed",
           }))
     )
-    // G16 拆分：共享工具网关（②）独立模块；宿主仅保留薄委托
+    // Phase 2 拆分：能力注册表、资源解析调度器、点对点意图路由器（独立模块，宿主仅做薄装配）
+    this.capabilityDefaults = {}
+    this.capabilityRegistry = createCapabilityRegistry({
+      entries: this.entries,
+      directory: this.directory,
+      getDefaults: () => this.capabilityDefaults,
+      setDefaults: async (next) => {
+        await this.mutate(
+          (doc) => {
+            doc.capabilityDefaults = next
+          },
+          undefined,
+          false
+        )
+        this.capabilityDefaults = next
+      },
+      logs: this.logs,
+    })
+    // G16 拆分：共享工具网关（②）独立模块；宿主仅保留薄委托，注入 capabilityRegistry 做声明式能力投影
     this.sharedToolGateway = createSharedToolGateway({
       entries: this.entries,
       logs: this.logs,
       lease: (entry, action) => this.lease(entry, action),
+      capabilityRegistry: this.capabilityRegistry,
+    })
+    const wakeAndCall = async (targetId, operation, input, signal) => {
+      const target = this.entryForIdentity(targetId)
+      check(target?.enabled && target.state === "active", "目标插件未启用。")
+      const reply = await this.call(
+        target.id,
+        operation,
+        JSON.stringify(input ?? {}),
+        undefined,
+        target.generation,
+        target.webGeneration,
+        signal
+      )
+      return JSON.parse(reply.payload)
+    }
+    this.resourceResolver = createResourceResolver({
+      entries: this.entries,
+      capabilityRegistry: this.capabilityRegistry,
+      wakeAndCall,
+    })
+    this.intentRouter = createIntentRouter({
+      entries: this.entries,
+      capabilityRegistry: this.capabilityRegistry,
+      wakeAndCall,
+      openWorkbenchPage: (pluginId, pageId, signal, expected, expectedWeb, context) =>
+        this.openWorkbenchPage(
+          pluginId,
+          pageId,
+          signal,
+          expected,
+          expectedWeb,
+          context
+        ),
+    })
+    this.pluginObserver = createPluginObserver({
+      entries: this.entries,
+      capabilityRegistry: this.capabilityRegistry,
+      getApplication: async (targetId, signal) => {
+        const target = this.entryForIdentity(targetId)
+        check(target?.enabled && target.state === "active", "观察提供者未启用。")
+        if (!target.application && target.starting) {
+          signal?.throwIfAborted()
+          await target.starting
+        }
+        check(
+          target.enabled && target.state === "active" && target.application,
+          "观察提供者未就绪。"
+        )
+        return target.application
+      },
+      logs: this.logs,
     })
   }
   async document() {
@@ -179,6 +265,14 @@ export class PluginHost {
       )
       value.development ??= {}
       value.aliases ??= {}
+      value.capabilityDefaults ??= {}
+      if (
+        value.capabilityDefaults &&
+        typeof value.capabilityDefaults === "object" &&
+        !Array.isArray(value.capabilityDefaults)
+      ) {
+        this.capabilityDefaults = value.capabilityDefaults
+      }
       check(
         Array.isArray(value.imports) &&
           value.imports.every(
@@ -371,8 +465,74 @@ export class PluginHost {
 
   notifyBuildChange(event = "plugins-changed") {
     void this.publishApplications()
+    void this.capabilityRegistry.publish()
     this.ports.notify?.({ operation: "$notify", event })
     this.ports.onPluginChange?.()
+  }
+
+  async listCapabilities(capability, includeInactive = false) {
+    return this.#capabilityList(capability, includeInactive, false)
+  }
+
+  async #capabilityList(capability, includeInactive, includeInternal) {
+    await this.initialize()
+    return {
+      defaults: { ...this.capabilityDefaults },
+      providers: this.capabilityRegistry.providers(capability, {
+        includeInactive,
+        includeInternal,
+      }),
+    }
+  }
+
+  async setDefaultCapabilityProvider(capability, pluginId) {
+    this.assertLocalManagement()
+    await this.initialize()
+    return this.capabilityRegistry.setDefaultProvider(capability, pluginId)
+  }
+
+  async dispatchIntent(intent, signal) {
+    await this.initialize()
+    return this.intentRouter.dispatch(intent, signal)
+  }
+
+  async resolveResource(ref, options, signal) {
+    await this.initialize()
+    return this.resourceResolver.resolve(ref, options, signal)
+  }
+
+  async resolveResources(refs, options, signal) {
+    await this.initialize()
+    return this.resourceResolver.resolveMany(refs, options, signal)
+  }
+
+  async handleWorkbenchHostRpc(operation, input, signal) {
+    if (operation === "capabilities")
+      // Trusted local backend compatibility until groups 05/06 migrate.
+      return this.#capabilityList(input?.capability, input?.includeInactive, true)
+    if (operation === "setDefaultCapability")
+      return this.setDefaultCapabilityProvider(
+        input?.capability,
+        input?.pluginId
+      )
+    if (operation === "dispatchIntent")
+      return this.dispatchIntent(
+        { ...(input?.intent ?? input), callerId: "workbench" },
+        signal
+      )
+    if (operation === "resolveResource")
+      return this.resolveResource(
+        input?.ref,
+        { ...input?.options, callerId: "workbench" },
+        signal
+      )
+    if (operation === "resolveResources")
+      return this.resolveResources(
+        input?.refs,
+        { ...input?.options, callerId: "workbench" },
+        signal
+      )
+    throw new Error(`未知的宿主能力 RPC 操作：${String(operation)}。`)
   }
 
   managedEntry(id) {
@@ -1643,7 +1803,14 @@ export class PluginHost {
     return { url, buildId: build.buildId }
   }
 
-  async openWorkbenchPage(pluginId, pageId, signal, expected, expectedWeb) {
+  async openWorkbenchPage(
+    pluginId,
+    pageId,
+    signal,
+    expected,
+    expectedWeb,
+    context
+  ) {
     this.assertLocalManagement()
     await this.initialize()
     signal?.throwIfAborted()
@@ -1656,7 +1823,10 @@ export class PluginHost {
       !entry?.backendBuild?.standalone
     ) {
       check(await this.workbenchAvailable(), "请先安装工作台或连接开发服务。")
-      return this.workbench.openPage("/")
+      const result = await this.workbench.openPage("/")
+      return context
+        ? { ...result, url: attachWorkbenchPageContext(result.url, context) }
+        : result
     }
     const page =
       entry?.backendBuild?.standalone && pageId === "home"
@@ -1692,7 +1862,9 @@ export class PluginHost {
         entry.generation === generation,
       "插件状态已变化，请重试。"
     )
-    return result
+    return context
+      ? { ...result, url: attachWorkbenchPageContext(result.url, context) }
+      : result
   }
 
   async workbenchService(action, port, revision, signal) {
@@ -2547,6 +2719,10 @@ export class PluginHost {
               this.dispatchFromPlugin(operation, input, signal),
             materials: this.ports.materials,
             workspaces: this.ports.workspaces,
+            capabilityRegistry: this.capabilityRegistry,
+            intentRouter: this.intentRouter,
+            resourceResolver: this.resourceResolver,
+            pluginObserver: this.pluginObserver,
             emit: (event, payload) => {
               if (
                 typeof event !== "string" ||
@@ -4072,6 +4248,11 @@ export class PluginHost {
     entry.webGeneration = ++this.webGeneration
     for (const controller of entry.operationCalls) controller.abort()
     for (const controller of entry.sharedCalls) controller.abort()
+    void this.pluginObserver.closeForCaller(entry.id)
+    void this.pluginObserver.closeForProvider(
+      entry.id,
+      `插件「${entry.id}」已停止。`
+    )
     this.sharedChanged()
     const stopping = (async () => {
       if (entry.backendBuild?.cli?.["open-application"])
@@ -4716,6 +4897,7 @@ export class PluginHost {
   async close({ strict = false } = {}) {
     this.closed = true
     this.buildLifetime.abort()
+    await this.pluginObserver.closeAll("宿主已关闭。")
     await this.applicationWrite
     this.published.cancel(this.published.install?.taskId)
     await this.published.installFinished
@@ -4746,6 +4928,7 @@ export class PluginHost {
     this.frozen = true
     this.published.cancel(this.published.install?.taskId)
     await this.published.installFinished
+    await this.pluginObserver.closeAll("宿主进入维护冻结。")
     for (const entry of this.entries.values()) entry.runtime?.beginFreeze()
     for (const entry of this.entries.values())
       for (const controller of entry.sharedCalls) controller.abort()

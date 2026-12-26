@@ -1,6 +1,10 @@
 import semver from "semver"
 import { check, identifier } from "./plugin-primitives.mjs"
 import { operationError } from "./operation-issue.mjs"
+import {
+  normalizeConsumedCapabilities,
+  normalizeProvidedCapabilities,
+} from "@moon/plugin-sdk/capabilities"
 
 export const unsupportedPluginSchema = "schema_v1_unsupported"
 const upgradeMessage = "版本不兼容，请更新或重新安装"
@@ -60,6 +64,8 @@ export function validatePluginManifest(moon, metadata) {
     stableId,
     "capabilities.interPluginCall"
   )
+  normalizeProvidedCapabilities(capabilities?.provides)
+  normalizeConsumedCapabilities(capabilities?.consumes)
   uniqueList(
     moon.dependencies,
     (id) => stableId(id) && id !== moon.id,
@@ -404,6 +410,28 @@ export const pluginSchemas = {
           backend: a(s("后台能力")),
           web: a(s("前端能力")),
           interPluginCall: a(id),
+          provides: {
+            type: "array",
+            maxItems: 64,
+            items: {
+              anyOf: [
+                s("声明提供的能力标识"),
+                o(
+                  {
+                    capability: s("声明提供的能力标识"),
+                    priority: { type: "integer", minimum: -1000, maximum: 1000 },
+                    kinds: a(s("支持的资源类型")),
+                    operations: {
+                      type: "object",
+                      additionalProperties: s("目标操作名"),
+                    },
+                  },
+                  ["capability"]
+                ),
+              ],
+            },
+          },
+          consumes: a(s("声明消费的能力标识")),
         },
         []
       ),
@@ -656,19 +684,92 @@ export const pluginOperations = {
   ),
   pluginOpenWorkbenchPage: op(
     "plugins.openWorkbenchPage",
-    ["pluginId", "pageId", "$signal", "generation", "webGeneration"],
+    ["pluginId", "pageId", "$signal", "generation", "webGeneration", "context"],
     o(
       {
         pluginId: id,
         pageId: id,
         generation: { type: "integer", minimum: 0 },
         webGeneration: { type: "integer", minimum: 0 },
+        context: {
+          type: "object",
+          additionalProperties: true,
+          description: "可选上下文载荷（如 workspaceId、intent、resourceRef）",
+        },
       },
       ["pluginId", "pageId"]
     ),
     o({ url: s("工作台本机页面的一次性链接") }),
-    "启动共享工作台并获取页面链接",
+    "启动共享工作台并获取页面链接（支持可选上下文传递）",
     { pluginId: "plugin-id", pageId: "workbench" },
+    "retry"
+  ),
+  pluginCapabilities: op(
+    "plugins.listCapabilities",
+    ["capability", "includeInactive"],
+    o(
+      {
+        capability: s("按能力标识筛选，省略则返回全部"),
+        includeInactive: { type: "boolean" },
+      },
+      []
+    ),
+    o(
+      {
+        defaults: { type: "object", additionalProperties: id },
+        providers: { type: "array", items: { type: "object" } },
+      },
+      ["defaults", "providers"]
+    ),
+    "查询能力提供者目录及多提供者默认归属",
+    { capability: "media.library" }
+  ),
+  pluginDispatchIntent: op(
+    "plugins.dispatchIntent",
+    ["intent", "$signal"],
+    o(
+      {
+        intent: {
+          type: "object",
+          additionalProperties: true,
+          description: "点对点意图请求（capability/action/targetPluginId/payload/context/openPage）",
+        },
+      },
+      ["intent"]
+    ),
+    { type: "object", additionalProperties: true },
+    "通过点对点 Intent Router 按需唤醒目标能力提供者",
+    { intent: { capability: "media.library", action: "pick", payload: {} } },
+    "none"
+  ),
+  pluginResolveResource: op(
+    "plugins.resolveResource",
+    ["ref", "options", "$signal"],
+    o(
+      {
+        ref: {
+          type: "object",
+          additionalProperties: true,
+          description: "稳定名片 ResourceRef",
+        },
+        options: o(
+          {
+            purpose: s("资源解析用途", {
+              enum: ["preview", "read", "attach", "open"],
+            }),
+            maxEdge: { type: "integer", minimum: 16, maximum: 4096 },
+          },
+          ["purpose"]
+        ),
+      },
+      ["ref", "options"]
+    ),
+    { type: "object", additionalProperties: true },
+    "按 purpose 解析 ResourceRef 并返回明确状态",
+    {
+      ref: { version: 1, provider: "media-library", kind: "image", id: "demo" },
+      options: { purpose: "read" },
+    },
     "retry"
   ),
   pluginConfigure: op(

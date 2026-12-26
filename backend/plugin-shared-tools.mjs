@@ -49,7 +49,12 @@ export function validateSharedTools(tools) {
 }
 
 /** 共享工具网关：目录与调用全部经本对象；变更通知由 subscribe 注册。 */
-export function createSharedToolGateway({ entries, logs, lease }) {
+export function createSharedToolGateway({
+  entries,
+  logs,
+  lease,
+  capabilityRegistry,
+}) {
   const sharedListeners = new Set()
   // Only opt-in applications have a credential-scoped session. Never retain tokens or arguments.
   const sessions = new Map()
@@ -130,11 +135,24 @@ export function createSharedToolGateway({ entries, logs, lease }) {
     }
   }
 
+  const pluginCapabilityMeta = (pluginId) => {
+    if (!capabilityRegistry) return { capabilities: [], resourceKinds: [] }
+    const provided = capabilityRegistry
+      .providers(undefined, { includeInactive: true })
+      .filter((item) => item.pluginId === pluginId)
+    const capabilities = [...new Set(provided.map((item) => item.capability))]
+    const resourceKinds = [
+      ...new Set(provided.flatMap((item) => item.kinds || [])),
+    ]
+    return { capabilities, resourceKinds }
+  }
+
   const catalog = () => {
     return [...entries.values()]
       .filter((entry) => entry.enabled && entry.state === "active")
-      .flatMap((entry) =>
-        (entry.application?.sharedTools || [])
+      .flatMap((entry) => {
+        const meta = pluginCapabilityMeta(entry.id)
+        return (entry.application?.sharedTools || [])
           .filter((tool) => tool.shareable !== false)
           .map((tool) => ({
             name: `${entry.id}__${tool.name}`,
@@ -147,8 +165,44 @@ export function createSharedToolGateway({ entries, logs, lease }) {
               !JSON.parse(entry.configuration)?.readOnly,
             inputSchema: tool.inputSchema,
             annotations: tool.annotations || {},
+            ...(meta.capabilities.length
+              ? { capabilities: meta.capabilities }
+              : {}),
+            ...(meta.resourceKinds.length
+              ? { resourceKinds: meta.resourceKinds }
+              : {}),
           }))
-      )
+      })
+  }
+
+  const toolsForCapability = (capability) => {
+    if (!capabilityRegistry) return []
+    const pluginIds = new Set(
+      capabilityRegistry.providers(capability).map((item) => item.pluginId)
+    )
+    return catalog().filter((tool) => pluginIds.has(tool.plugin))
+  }
+
+  const discoverCapabilities = (capability, options = {}) => {
+    if (!capabilityRegistry) {
+      return { defaults: {}, providers: [] }
+    }
+    const providers = capabilityRegistry.providers(capability, {
+      includeInactive: options?.includeInactive === true,
+    })
+    const toolsByPlugin = new Map()
+    for (const tool of catalog()) {
+      const list = toolsByPlugin.get(tool.plugin) ?? []
+      list.push(tool)
+      toolsByPlugin.set(tool.plugin, list)
+    }
+    return {
+      defaults: capabilityRegistry.snapshot().defaults,
+      providers: providers.map((provider) => ({
+        ...provider,
+        sharedTools: toolsByPlugin.get(provider.pluginId) ?? [],
+      })),
+    }
   }
 
   const call = (name, ...args) => {
@@ -356,6 +410,8 @@ export function createSharedToolGateway({ entries, logs, lease }) {
     validateSharedTools,
     changed,
     catalog,
+    toolsForCapability,
+    discoverCapabilities,
     call,
     executeSharedTool,
     subscribe: (listener) => {

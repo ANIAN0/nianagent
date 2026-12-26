@@ -12,6 +12,17 @@ const scope = createPluginScope()
 const requests = new Map()
 const hostCalls = new Map()
 const hostEvents = new Map()
+const consumerObservers = new Map()
+const providerObservers = new Map()
+async function stopProvider(id, record) {
+  if (!record) return
+  if (providerObservers.get(id) === record) providerObservers.delete(id)
+  record.controller.abort()
+  if (!record.cleanup || record.cleaned) return
+  record.cleaned = true
+  await record.cleanup()
+}
+
 const hostProcesses = new Map()
 const earlyExit = new Map()
 const context = new AsyncLocalStorage()
@@ -288,12 +299,61 @@ async function activate(options) {
           : {}),
       }
     : {}
+  const observeCapability = grants.observe
+    ? async (topic, params = {}, options = {}) => {
+        if (typeof options?.onChange !== "function") {
+          throw new TypeError("host.observe 需要提供 onChange 回调。")
+        }
+        options.signal?.throwIfAborted()
+        const localId = `cobs-${++sequence}`
+        let closedSub = false
+        const close = async () => {
+          if (closedSub) return
+          closedSub = true
+          const entry = consumerObservers.get(localId)
+          consumerObservers.delete(localId)
+          entry?.dispose?.()
+          await grants.observe.stop(localId).catch(() => {})
+        }
+        const onAbort = () => {
+          void close()
+        }
+        options.signal?.addEventListener("abort", onAbort, { once: true })
+        consumerObservers.set(localId, {
+          onChange: options.onChange,
+          dispose: () => options.signal?.removeEventListener("abort", onAbort),
+        })
+        try {
+          const meta = await grants.observe.start(localId, topic, params ?? {}, {
+            targetPluginId: options.targetPluginId,
+          })
+          if (closedSub || options.signal?.aborted) {
+            await close()
+          }
+          return {
+            ...meta,
+            close,
+          }
+        } catch (error) {
+          consumerObservers.delete(localId)
+          options.signal?.removeEventListener("abort", onAbort)
+          throw error
+        }
+      }
+    : undefined
   const module = await import(options.url)
-  const { host, desktop: _desktop, workbench: _workbench, ...groups } = grants
+  const {
+    host,
+    desktop: _desktop,
+    workbench: _workbench,
+    observe: _observe,
+    ...groups
+  } = grants
   application = await module.activate({
     ...groups,
     ...desktopCapabilities,
     ...(workbenchFactory ? { workbench: workbenchFactory } : {}),
+    ...(observeCapability ? { observe: observeCapability } : {}),
     ...(host && { dispatch: host.dispatch }),
     ...(grants.secrets && {
       secrets: { ...grants.secrets, mask: maskCredential },
@@ -367,6 +427,21 @@ input.on("line", (line) => {
         // Event listener errors cannot crash the worker loop.
       }
     }
+  } else if (packet.type === "observeEvent") {
+    const entry = consumerObservers.get(packet.id)
+    if (entry) {
+      try {
+        entry.onChange(packet.event)
+      } catch {
+        // Consumer listener errors cannot crash the worker loop.
+      }
+      if (packet.event?.type === "closed") {
+        consumerObservers.delete(packet.id)
+        entry.dispose?.()
+      }
+    }
+  } else if (packet.type === "observeStop") {
+    void stopProvider(packet.id, providerObservers.get(packet.id)).catch(() => {})
   } else if (packet.type === "hostOutput") {
     try {
       hostCalls.get(packet.id)?.onOutput?.(packet.chunk, packet.channel)
@@ -387,13 +462,45 @@ input.on("line", (line) => {
             throw new Error("宿主回调已经释放。")
           value = await callback(packet.value.value)
         } else if (packet.method === "activate") await activate(packet.value)
-        else if (packet.method === "close") {
+        else if (packet.method === "observeStart") {
+          const { id: obsId, topic, params } = packet.value
+          if (typeof application?.observe !== "function") {
+            throw new Error("插件后台未实现 observe() 接口。")
+          }
+          const obsController = new AbortController()
+          const record = { controller: obsController, cleanup: undefined, cleaned: false }
+          providerObservers.set(obsId, record)
+          try {
+            const cleanup = await application.observe(topic, params ?? {}, {
+              signal: obsController.signal,
+              emit: (event) => {
+                if (obsController.signal.aborted || !providerObservers.has(obsId))
+                  return
+                send({ type: "observeEmit", id: obsId, event })
+              },
+            })
+            if (typeof cleanup === "function") record.cleanup = cleanup
+            if (obsController.signal.aborted || !providerObservers.has(obsId)) {
+              await stopProvider(obsId, record)
+            }
+          } catch (error) {
+            await stopProvider(obsId, record)
+            throw error
+          }
+          value = true
+        } else if (packet.method === "close") {
+          for (const [obsId, obs] of providerObservers) {
+            await stopProvider(obsId, obs).catch(() => {})
+          }
           for (const [id, item] of requests) if (id !== packet.id) item.abort()
           scope.transition("closing")
           await taskOwner?.stop(true)
           await application?.close()
           await scope.run("dispose")
         } else if (packet.method === "quiesce") {
+          for (const [obsId, obs] of providerObservers) {
+            await stopProvider(obsId, obs).catch(() => {})
+          }
           scope.transition("freezing")
           await application?.quiesce?.()
           await scope.run("quiesce")

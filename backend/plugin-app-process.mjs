@@ -14,6 +14,10 @@ const allowed = {
   secrets: new Set(["getGroup", "setGroup", "deleteGroup", "migrateGroupOnce"]),
   processes: new Set(["exec", "supervise", "stop", "write"]),
   projects: new Set(["list", "register", "unregister"]),
+  capabilities: new Set(["providers", "defaultProvider"]),
+  intents: new Set(["dispatch"]),
+  resources: new Set(["resolve", "resolveMany"]),
+  observe: new Set(["start", "stop"]),
   workspaces: new Set(["pickDirectory"]),
   materials: new Set(["selection", "prepare"]),
   mcp: new Set([
@@ -75,6 +79,7 @@ const desktopEvents = {
 export function canCallAppHost(caps, group, key) {
   if (!Object.hasOwn(allowed, group) || !allowed[group].has(key)) return false
   if (group === "workbench") return typeof caps.workbench === "function"
+  if (group === "observe") return typeof caps.observe === "function"
   if (group === "desktop")
     return typeof caps[desktopCapabilityKey[key]] === "function"
   return (
@@ -108,6 +113,8 @@ export function createProcessApplication(build, runtime, options) {
   const hostCalls = new Map()
   const services = new Map()
   const desktopSubscriptions = new Set()
+  const consumerObservations = new Map()
+  const providerObservations = new Map()
   const workerSwitches = new WeakMap()
   let workbenchSupervisor
   let taskSummary = []
@@ -130,6 +137,14 @@ export function createProcessApplication(build, runtime, options) {
     calls.clear()
   }
 
+  async function stopConsumer(id, record = consumerObservations.get(id)) {
+    if (!record || record.cancelled) return
+    record.cancelled = true
+    if (consumerObservations.get(id) === record) consumerObservations.delete(id)
+    record.controller.abort()
+    await record.subscription?.close()
+  }
+
   function releaseWorkerResources() {
     keepAlive = false
     activity = 0
@@ -144,6 +159,18 @@ export function createProcessApplication(build, runtime, options) {
       }
     }
     desktopSubscriptions.clear()
+    for (const [id, record] of consumerObservations) {
+      void stopConsumer(id, record).catch(() => {})
+    }
+    for (const obs of providerObservations.values()) {
+      obs.signal?.removeEventListener("abort", obs.onAbort)
+      try {
+        obs.emit({ type: "closed", reason: "观察提供者进程已退出。" })
+      } catch {
+        // Ignore consumer emit error during cleanup.
+      }
+    }
+    providerObservations.clear()
     if (!closed && !closing && typeof caps.overlayPanel === "function")
       void caps.overlayPanel("destroy").catch(() => {})
     // The module registration belongs to the enabled plugin, not the worker.
@@ -161,6 +188,8 @@ export function createProcessApplication(build, runtime, options) {
       !(options.overlay && services.size) &&
       !activity &&
       !hostWork.size &&
+      !consumerObservations.size &&
+      !providerObservations.size &&
       ![...services.values()].some((service) => service.keep) &&
       !taskSummary.some((item) => !item.terminal) &&
       [...calls.values()].every(
@@ -367,6 +396,15 @@ export function createProcessApplication(build, runtime, options) {
       hostCalls.get(packet.id)?.abort()
     } else if (packet.type === "event" && !closed) {
       caps.emit(packet.event, packet.value)
+    } else if (packet.type === "observeEmit" && !closed) {
+      const obs = providerObservations.get(packet.id)
+      if (obs) {
+        try {
+          obs.emit(packet.event)
+        } catch {
+          // Consumer listener error cannot crash the host receive loop.
+        }
+      }
     } else if (packet.type === "hostCall") {
       if (hostCalls.has(packet.id)) return
       const controller = new AbortController()
@@ -470,6 +508,65 @@ export function createProcessApplication(build, runtime, options) {
           }
           const receiver = packet.group === "host" ? caps : caps[packet.group]
           const invoke = async () => {
+            if (packet.group === "observe") {
+              if (packet.key === "stop") {
+                await stopConsumer(args[0])
+                return true
+              }
+              const [subId, topic, params, opts] = args
+              check(
+                typeof subId === "string" && subId.length > 0,
+                "观察订阅标识无效。"
+              )
+              const previous = consumerObservations.get(subId)
+              const record = {
+                controller: new AbortController(),
+                cancelled: false,
+                subscription: undefined,
+              }
+              consumerObservations.set(subId, record)
+              let subscription
+              try {
+                if (previous) await stopConsumer(subId, previous)
+                record.controller.signal.throwIfAborted()
+                subscription = await caps.observe(topic, params ?? {}, {
+                  signal: record.controller.signal,
+                  targetPluginId: opts?.targetPluginId,
+                  onChange: (event) => {
+                    if (record.cancelled) return
+                    try {
+                      send(handle, { type: "observeEvent", id: subId, event })
+                    } catch {
+                      void stopConsumer(subId, record).catch(() => {})
+                      return
+                    }
+                    if (event.type === "closed") {
+                      void stopConsumer(subId, record).catch(() => {})
+                    }
+                  },
+                })
+                if (
+                  record.cancelled ||
+                  closed ||
+                  !handle.stdin?.writable ||
+                  (processHandle && processHandle !== handle)
+                ) {
+                  await stopConsumer(subId, record)
+                  await subscription.close()
+                } else {
+                  record.subscription = subscription
+                }
+              } catch (error) {
+                await stopConsumer(subId, record)
+                throw error
+              }
+              return {
+                id: subscription.id,
+                topic: subscription.topic,
+                provider: subscription.provider,
+                capability: subscription.capability,
+              }
+            }
             if (packet.group === "workbench") {
               if (packet.key === "close") return
               const supervisor = getWorkbench()
@@ -901,6 +998,52 @@ export function createProcessApplication(build, runtime, options) {
           scheduleIdle()
         }
       }
+    },
+    async observe(topic, params, { signal, emit }) {
+      signal?.throwIfAborted()
+      const handle = await start()
+      signal?.throwIfAborted()
+      const obsId = `pobs-${++sequence}`
+      let stopped = false
+      const stopObservation = () => {
+        if (stopped) return
+        stopped = true
+        const current = providerObservations.get(obsId)
+        if (!current) return
+        providerObservations.delete(obsId)
+        signal?.removeEventListener("abort", onAbort)
+        try {
+          if (processHandle === handle) {
+            send(handle, { type: "observeStop", id: obsId })
+          }
+        } catch {
+          // Worker may have already exited.
+        }
+        scheduleIdle()
+      }
+      const onAbort = () => stopObservation()
+      providerObservations.set(obsId, { emit, signal, onAbort })
+      signal?.addEventListener("abort", onAbort, { once: true })
+      clearTimeout(idle)
+      try {
+        await bounded(
+          request(
+            handle,
+            "observeStart",
+            { id: obsId, topic, params: params ?? {} },
+            signal
+          ),
+          15000,
+          "启动观察订阅超时。"
+        )
+      } catch (error) {
+        stopObservation()
+        throw error
+      }
+      if (signal?.aborted) {
+        stopObservation()
+      }
+      return stopObservation
     },
     workerSummary(pluginId) {
       if (!processHandle || closing) return
