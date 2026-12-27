@@ -4,10 +4,12 @@
 
 ## 应用开发选型
 
-**Moon 管理插件，提供宿主和 Agent 能力。Next.js 工作台是可独立运行的本地 Web 应用。插件负责接入、配置和声明运行策略。**
+**架构总纲：工具自治、目录共享、协议互通、Moon 负责编排、Evework 负责连接。**
 
-- 业务页面和 API 放在工作台或独立服务。只有宿主专属功能依赖 Moon，断开 Moon 不影响独立运行的业务。核心按能力契约发现插件，不硬编码业务插件 ID。
-- 工作台仅监听本机，浏览器直接访问，无需登录。校验 Host 和请求来源，写操作要求同源或有效的本机服务凭据。Moon RPC 单独鉴权。
+- **四类独立对象**：Project（`*work` 项目目录，长期资产、零 Agent 锁定）、Tool（共享工作台与独立原生应用/CLI，不依赖特定 Runtime）、Agent（Moon 主 Bot / Claude Code / Codex / Antigravity 等平等消费者）、Runtime（Moon 提供自主跨项目编排、包/进程托管与纯桌面原生扩展）。
+- **六项跨模块核心契约**：Project Registry（对外 `projectId`，Moon 内部按需映射 `workspaceId`）、Project Context（各 Agent 保留原生 MCP 配置格式，不强造同步层）、Tool Contract（复用 `plugin-app-kit`，工具声明随业务模块单源维护）、ResourceRef（跨项目结构化交付物）、Project Run（统一异步任务执行与恢复）、Application Discovery（Moon 独占写入 `native-applications.json`，其他工具只读消费并按用户指定 → 本地/PATH → Moon 清单分层发现）。
+- **彻底解耦红线**：业务页面、HTTP API 与内置 Streamable HTTP MCP 留在工作台或独立服务，工具间互联优先本地直连（CLI / HTTP / MCP），不把 Moon 宿主 RPC 或生态总线当作独立工具的强制依赖；`plugin-capability-registry` / `plugin-intent-router` / `plugin-resource-resolver` / `plugin-observer` 冻结扩张，仅服务纯宿主内扩展（如 `resource-monitor`）。
+- 工作台仅监听本机，浏览器直接访问，无需登录。校验 Host 和请求来源，写操作要求同源或有效的本机服务凭据；内置 `/api/mcp` 使用独立本机凭据，Moon RPC 单独鉴权。独立启动与 Moon 托管启动共享稳定的业务数据目录。
 - 管理页单列运行基座。按依赖声明区分工作台应用和独立插件。安装和启用时基座优先，停用时保留数据，卸载前先处理依赖。排序和常用项属于用户偏好。
 
 工作台应用可显式声明 `moon.workbenchConfiguration: true`，通过已鉴权的工作台 RPC 调用 `saveWorkbenchConfiguration`，传入当前 revision 和完整 configuration。宿主按插件配置契约核对版本与内容，仅允许更新已启用的目标应用，返回新 revision。独立工作台使用自己的本地配置，不写宿主配置文件。
@@ -66,7 +68,7 @@ Moon 与工作台共享以下五个 `@moon/plugin-sdk` 子路径的定义。独�
 
 - `projects.json` 保持 v1，支持可选的 `workspaceMeta` 映射。`readRegisteredProjects` 只读合并登记信息，不初始化宿主目录或默认工作区。写入方为 `createProjectRegistry` 注入文件锁和原子写入方法。
 - `readMoonProjectConfig` 在文件缺失时返回 `exists: false`，默认继承全局指令和技能，默认不继承 MCP。解析错误和其他读取错误向调用方传递。`mergeMoonProjectConfig` 只接受 `purpose` 和 `inheritGlobal` 中的已知选项，保留顶层及嵌套扩展字段，原子替换文件。`exists` 仅用于返回值。
-- `ResourceRef` v1 包含 `provider`、`kind`、`id` 和可选的 `revision`、`snapshot`。提供者按 `preview`、`read`、`attach` 或 `open` 解析，调用方根据返回状态判断可用性。
+- `ResourceRef` 必须包含 `version: 1`、`provider`、`kind`、`id`。`revision` 和 `snapshot` 可选。提供者按 `preview`、`read`、`attach` 或 `open` 解析，调用方根据返回状态判断可用性。
 - **Git 仓库关联**（`git-repos`）使用可选的 `projectId` 关联项目并对外返回，`workspaceId` 仅兼容读取旧数据。深链通过 `repoId` 定位仓库，`ResourceRef` 的 `kind` 使用 `git-repo` 或 `project`。
 
 ### 项目信任与授权
@@ -76,6 +78,54 @@ Moon 与工作台共享以下五个 `@moon/plugin-sdk` 子路径的定义。独�
 - 目标须已登记、可用且真实目录与工作区一致。权限按请求、父会话、项目上限 `maxPermissionMode` 和复用会话权限取最低值。父权限或复用会话权限无法确认时拒绝。项目配置损坏须显式报错。未创建配置文件时沿用全局上下文，已创建时仅显式开启 `inheritGlobal.mcp` 才继承全局 MCP。
 - `projectTrust(cwd, decision)` 省略决定时读取批准状态，仅认证本机可批准当前配置或撤销。Moon 在 `agent/project-mcp-trust.json` 按真实目录保存 MCP 配置指纹和批准时间，另核验 Pi 目录信任。指纹覆盖项目服务、覆盖项合并后的定义及有效的 `autoEnableCodemode`。旧目录信任和工具发现缓存不能替代批准。配置变化后须重新核验，撤销不会删除服务配置。
 - 普通会话只使用核验通过的项目快照，未获批时仅加载允许继承的全局配置。委托和无人值守执行前须调用 `authorizeProjectExecution`，以 `verifyProjectMcpTrust` 的 `ok` 判定。目录或配置异常时拒绝执行，无启用的项目服务且配置有效时免于 MCP 批准。
+
+### Workbench 插件长期托管策略（Style A / B）与离线本地投影
+
+共享工作台承载的 9 个工作台插件（原 `agents-md` 已合并入 `project-manager`）按业务形态长期固定为以下两种托管风格（以本文档定义为唯一规范术语），不再引入第三套并行托管模式：
+
+| 托管风格 | 实现方式 | 适用场景 | 对应插件 |
+| --- | --- | --- | --- |
+| **Style A · 工作台直承** | 业务页面、服务端逻辑与同源 HTTP API（`/api/<module>/*`）直接托管在共享工作台（含独立后台进程时由工作台路由直接代理）；插件薄后台仅负责声明、启停与复用工作台 API 的 Agent/MCP 工具桥接。 | 重交互、重媒体/索引/流式接口，或自带独立进程的业务模块。 | `notes-workbench`、`skill-workbench`、`creator-workbench`、`image-workbench`、`session-workbench`、`social`（Next.js + 独立 Go 后台） |
+| **Style B · 插件域复用（`businessRoute`）** | 核心领域逻辑保留在插件包（`packages/plugin-apps/<id>/host.mjs` 或轻量适配模块），通过 `apps/workbench/src/server/business.mjs` 的 `businessRoute(id)` 统一暴露 `POST /api/<module>/<operation>`，与宿主后台共享同一套 `activate(host)` 与 `operations` 契约。 | 偏配置、清单、项目管理等前后端共享同一命令契约的轻量领域模块。 | `board`、`git-repos`、`project-manager`（已合并原 `agents-md` 片段/模板库与批量同步能力） |
+
+**独立运行时的数据与权限边界**
+
+- Moon 独占写入 `native-applications.json`。工作台通过 `resolveApplication(id)` 发现本地应用，只读使用宿主清单。
+- `readRegisteredProjects` 只读合并 `projects.json` 与 `workspaces.json`，不初始化默认工作区。项目管理通过 `createProjectRegistry` 登记、迁移、移除项目及更新元数据，独立运行时也可执行这些操作。
+- 依赖桌面端的操作（如原生目录选择、项目授权和宿主 MCP 配置写入）在宿主不可用时须明确提示，例如返回 HTTP 424。目录选择可提供手工输入。禁止绕过宿主直接改写其私有配置。
+
+### 宿主内部模块边界
+
+`backend/plugin-host.mjs` 装配宿主模块并委派生命周期。各模块通过显式注入的接口协作，不直接访问宿主私有状态。共享工具授权和租约由 `backend/plugin-shared-tools.mjs` 管理，订阅由 `backend/plugin-observer.mjs` 管理。独立工具沿用跨仓公共契约。
+
+### 宿主内互联兼容契约（冻结）
+
+以下内容记录现有宿主行为，供维护兼容性时查阅。
+
+1. **`ResourceRef` 资源引用与提供者 `resolve(ref, { purpose })`**（`packages/plugin-sdk/resource-ref.mjs`、`backend/plugin-resource-resolver.mjs`）
+   - 引用结构为 `{ version: 1, provider, kind, id, revision?, snapshot?: { title, mimeType?, thumbnail? } }`；不包含宿主绝对路径或易变句柄。
+   - 提供者按 `purpose: "preview" | "read" | "attach" | "open"` 解析，统一返回 `{ status, ref, purpose, path?, url?, mimeType?, size?, width?, height?, sha256?, data?, message?, candidates?, meta? }`；`status` 显式区分 `available`、`moved`、`missing`、`disabled`、`modified`、`ambiguous`、`offline`、`error`，禁止崩溃或静默失败。
+   - 与既有原语对齐：`resourceRefFromMaterial` / `materialFromResolvedResource` 与 `MaterialReference` 互转；`resourceRefFromDelivery` 从 `PluginDelivery` 提取内嵌或封装的资源引用。
+2. **`Capability Registry`**（`packages/plugin-sdk/capabilities.mjs`、`backend/plugin-capability-registry.mjs`）
+   - 清单通过 `moon.capabilities.provides`（字符串或 `{ capability, priority?, kinds?, operations? }`）与 `moon.capabilities.consumes` 声明能力供需。
+   - 多提供者默认归属按「用户/宿主显式默认归属 > 已启用且活跃 > 声明 `priority` > `pluginId` 字典序」排序，支持宿主操作 `plugins.listCapabilities` 与默认归属更新。
+   - `capability-registry.json` 仅保留已有宿主兼容用途，独立工具不得依赖它发现服务。
+3. **点对点 `Intent Router` + `openWorkbenchPage` 上下文传递**（`backend/plugin-intent-router.mjs`）
+   - `plugins.dispatchIntent` / `host.intents.dispatch` 按 `capability + action`（或显式 `targetPluginId`）定位默认提供者，按需唤醒并传递 `payload` 与可选 `context`；提供者缺失或停用时返回明确 `provider_unavailable` / `provider_disabled`。
+   - `plugins.openWorkbenchPage` 支持可选 `context` 对象（上限 4 KiB，编码为 `moonContext` 查询参数并透传 `workspaceId` / `intent`）。页面上下文仅供本次打开使用，持续订阅见下节。
+4. **`projects.json` v1 增量工作区元数据**（`packages/plugin-sdk/project-registry.mjs`）
+   - 保持 `version === 1` 向下兼容，在文档内增量支持可选 `workspaceMeta` 映射（`{ workspaceId?, label?, tags?, plugins?, updatedAt? }`），由 `createProjectRegistry.updateMetadata` 原子更新，并由 `readRegisteredProjects` 在离线本地投影下直接合并可读。
+
+### 宿主内点对点订阅 `host.observe`（冻结）
+
+- **独立模块与 SDK**：宿主侧由 `backend/plugin-observer.mjs` 独立实现（显式注入 `{ entries, capabilityRegistry, getApplication, logs }`，`backend/plugin-host.mjs` 仅薄装配），SDK 契约与主题解析由 `@moon/plugin-sdk/observe`（`packages/plugin-sdk/observe.mjs`、`observe.d.mts`）单源维护；同时通过 `plugin-app-process.mjs` / `plugin-app-worker.mjs` 双向桥接，使进程内插件与 `on-demand-process` worker 享有完全一致的接口。
+- **消费者接口**：`await host.observe(topic, params, { signal, targetPluginId?, onChange })`，返回 `{ id, topic, provider, capability, close() }`。
+  - `topic` 为两段以上命名空间标识（如 `sessions.recent`），优先精确匹配同名提供能力，其次匹配 `<namespace>.observe` 且 `kinds` 包含 `<kind>`（或为空）的提供者。
+  - 消费者必须在清单 `moon.capabilities.consumes` 中声明对应能力，未声明将被宿主拒绝。
+- **提供者接口**：提供者通过 `moon.capabilities.provides` 声明观察能力（如 `session-workbench` 声明 `capability: "sessions.observe"`、`kinds: ["recent"]`），并在 `activate(host)` 返回对象上实现 `observe(topic, params, { signal, emit })`（可返回清理函数）。
+- **按需建连与即时释放（绝不做通用跨进程 Event Bus）**：
+  - 仅在存在活跃消费者时建连并按需唤醒提供者；无消费者时不得后台空转广播。
+  - 消费者 `signal` 中止、调用 `close()`、冻结或退出，或提供者停用/冻结/退出时，宿主立即中止订阅并释放底层连接，向消费者推送 `{ type: "closed", reason }`；提供者 worker 在所有活跃观察释放后恢复正常按需空闲回收。
 
 ### Project Run 即时委托
 
@@ -441,7 +491,8 @@ MCP 服务、远程访问及日志页面属于核心设置，在应用设置中�
 | 前端注册与资源加载 | `src/features/plugins/plugin-web.ts`：校验贡献、加载独立 ES 模块、释放插件资源。               |
 | 宿主容器           | `src/features/plugins/plugin-workspace.tsx`：会话右栏与轮次交付容器；仅宿主接收会话 children。 |
 | RPC 与资源         | `backend/plugin-contract.mjs`：管理、业务操作和 `pluginResource` 资源读取。                    |
-| 运行加载与注册汇总 | `backend/plugin-host.mjs`：原生 Pi 接入、插件归属、影响信息和代次。                            |
+| 运行加载与注册汇总 | `backend/plugin-host.mjs`：原生 Pi 接入、插件归属、影响信息和代次（新抽象须按模块抽离）。      |
+| 项目登记单源实现   | `packages/plugin-sdk/project-registry.mjs`（`@moon/plugin-sdk/project-registry`）：宿主 `backend/project-registry.mjs` 与工作台 `@moon/workbench-shared/project-registry.mjs` 共用同一实现。 |
 
 ### 开发来源与发布产物
 

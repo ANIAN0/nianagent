@@ -14,29 +14,20 @@ export function pluginWebHostExtras(
       throw new Error("插件存储键无效。")
     return `moon.plugin.${id}:${key}`
   }
-  // Move historical unscoped keys once. All subsequent reads use the same namespace.
-  const legacy = [
-    { plugin: "agents-md", name: "agents-md:last-publication" },
-    { plugin: "project-manager", prefix: "moon.project-manager.receipt." },
-  ]
   scopedSignal().throwIfAborted()
-  const keys = Array.from({ length: profileLocalStorage.length }, (_, index) =>
-    profileLocalStorage.key(index)
-  )
-  for (const key of keys) {
-    if (
-      !key ||
-      !legacy.some(
-        ({ plugin, name, prefix }) =>
-          id === plugin && (key === name || (prefix && key.startsWith(prefix)))
-      )
+  if (id === "project-manager") {
+    // Snapshot keys before moving receipts into the plugin namespace.
+    const keys = Array.from({ length: profileLocalStorage.length }, (_, index) =>
+      profileLocalStorage.key(index)
     )
-      continue
-    const value = profileLocalStorage.getItem(key)
-    const next = storageKey(key)
-    if (value !== null && profileLocalStorage.getItem(next) === null)
-      profileLocalStorage.setItem(next, value)
-    profileLocalStorage.removeItem(key)
+    for (const key of keys) {
+      if (!key?.startsWith("moon.project-manager.receipt.")) continue
+      const value = profileLocalStorage.getItem(key)
+      const next = storageKey(key)
+      if (value !== null && profileLocalStorage.getItem(next) === null)
+        profileLocalStorage.setItem(next, value)
+      profileLocalStorage.removeItem(key)
+    }
   }
   return {
     storage: {
