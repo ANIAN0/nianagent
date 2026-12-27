@@ -225,8 +225,26 @@ export async function verifyRuntimeDependencies(directory) {
   )
   if (!lock.packages || !lock.importers?.["."])
     throw new Error("运行依赖缺少独立部署锁")
+  // pnpm deploy 的工作区目录项没有 name/version，用随源码发布的 SDK 清单核对。
+  const sdk = JSON.parse(
+    await readFile(
+      new URL("../packages/plugin-sdk/package.json", import.meta.url),
+      "utf8"
+    )
+  )
+  const locator = lock.importers["."].dependencies?.[sdk.name]?.version
+  const resolution = lock.packages[locator]?.resolution
+  const isDeployedSdk = (entry) =>
+    entry.manifest.name === sdk.name &&
+    entry.manifest.version === sdk.version &&
+    graph.root.manifest.dependencies?.[sdk.name] === locator &&
+    locator?.startsWith(`${sdk.name}@file:///`) &&
+    locator.endsWith("/packages/plugin-sdk") &&
+    resolution?.type === "directory" &&
+    resolution.directory === "../../packages/plugin-sdk"
   const lockedTarget = (entry) =>
     Boolean(
+      isDeployedSdk(entry) ||
       lock.packages[`${entry.manifest.name}@${entry.manifest.version}`] ||
       Object.values(lock.packages).some(
         (item) =>
@@ -285,6 +303,8 @@ export async function verifyRuntimeDependencies(directory) {
       const rootBinding =
         parent === graph.root &&
         lock.importers["."].dependencies?.[name]?.version === declared
+      if (rootBinding && name === sdk.name && isDeployedSdk(target))
+        range = sdk.version
       if (
         !semver.validRange(range) &&
         rootBinding &&
