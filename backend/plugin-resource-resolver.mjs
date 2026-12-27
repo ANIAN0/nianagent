@@ -105,7 +105,7 @@ export function createResourceResolver({
     if (!refs.length) return []
     refs.forEach(validateResourceRef)
 
-    const results = new Array(refs.length)
+    const results = Array.from({ length: refs.length })
     const byProvider = new Map()
     for (let i = 0; i < refs.length; i++) {
       const ref = refs[i]
@@ -148,7 +148,9 @@ export function createResourceResolver({
           if (items && items.length === group.length) {
             for (let j = 0; j < group.length; j++) {
               try {
-                results[group[j].index] = validateResourceResolveResult(items[j])
+                results[group[j].index] = validateResourceResolveResult(
+                  items[j]
+                )
               } catch {
                 results[group[j].index] = {
                   status: "error",

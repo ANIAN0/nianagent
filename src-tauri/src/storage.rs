@@ -453,16 +453,20 @@ impl StoragePaths {
     }
 }
 
-fn reject_entry_link(meta: &fs::Metadata) -> Result<(), String> {
+fn is_entry_link(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         if meta.file_attributes() & 0x400 != 0 {
-            return Err("数据路径包含链接或junction，请选择真实专用目录。".into());
+            return true;
         }
     }
-    if meta.file_type().is_symlink() {
-        return Err("数据路径包含符号链接。".into());
+    meta.file_type().is_symlink()
+}
+
+fn reject_entry_link(meta: &fs::Metadata) -> Result<(), String> {
+    if is_entry_link(meta) {
+        return Err("数据路径包含链接或junction，请选择真实专用目录。".into());
     }
     Ok(())
 }
@@ -479,7 +483,10 @@ fn walk_storage_files(
         if !refresh_file_metadata {
             // Windows 枚举已返回每个文件的大小和 reparse 属性，无需逐文件重新打开。
             let metadata = entry.metadata().map_err(metadata_error)?;
-            reject_entry_link(&metadata)?;
+            // 容量只统计树内普通文件，不跟随重解析点，也不计入临时套接字。
+            if is_entry_link(&metadata) {
+                continue;
+            }
             if !metadata.is_dir() {
                 visit_file(metadata.len());
                 continue;
@@ -488,7 +495,11 @@ fn walk_storage_files(
         // 下降到子目录及维护复制前，按路径核对当前文件类型，不跟随链接。
         let path = entry.path();
         let metadata = fs::symlink_metadata(&path).map_err(metadata_error)?;
-        reject_entry_link(&metadata)?;
+        if refresh_file_metadata {
+            reject_entry_link(&metadata)?;
+        } else if is_entry_link(&metadata) {
+            continue;
+        }
         if metadata.is_dir() {
             walk_storage_files(&path, refresh_file_metadata, visit_file)?;
         } else {

@@ -14,7 +14,10 @@ export function encodeWorkbenchPageContext(context) {
   const encoded = Buffer.from(JSON.stringify(context), "utf8").toString(
     "base64url"
   )
-  check(encoded.length <= MAX_CONTEXT_BYTES, "页面上下文载荷过大（上限 4 KiB）。")
+  check(
+    encoded.length <= MAX_CONTEXT_BYTES,
+    "页面上下文载荷过大（上限 4 KiB）。"
+  )
   return encoded
 }
 
@@ -33,7 +36,6 @@ export function attachWorkbenchPageContext(rawUrl, context) {
 }
 
 export function createIntentRouter({
-  entries,
   capabilityRegistry,
   wakeAndCall,
   openWorkbenchPage,

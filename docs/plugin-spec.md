@@ -130,7 +130,7 @@ Moon 与工作台共享以下五个 `@moon/plugin-sdk` 子路径的定义。独�
 ### Project Run 即时委托
 
 - 本机授权主会话在运行时获得 `projects_list`、`project_run`、`project_run_status`、`project_run_cancel`。子会话不继承编排身份。查询、取消和复用均限原主会话。
-- `project_run` 需要已登记的 `projectId` 和非空 `prompt`。默认新建子会话，可用 `sessionId` 复用同项目空闲子会话。默认权限为 `workspace`，可请求 `read-only`。使用配置顺序中首个含模型的连接及其首个模型，思考等级为 `off`。排队结束时再次核验项目、工作区、MCP 和权限。
+- `project_run` 需要已登记的 `projectId` 和非空 `prompt`。默认新建子会话，可用 `sessionId` 复用同项目空闲子会话。默认权限为 `workspace`，可请求 `read-only`。使用配置顺序中首个含模型的连接及其首个模型，思考等级优先使用 `off`，不支持时按 Pi 返回的等级顺序选择最低可用等级。没有可用等级时拒绝提交并提示检查模型配置。排队结束时再次核验项目、工作区、MCP 和权限。
 - 调用方可提供 `requestId`。同一标识在索引保留期内只接受一次，执行参数或归属变化会拒绝重放。原子保存到 `project-orchestrator/runs.json` 后才发布任务。默认异步返回 `requestId`、`runId`、`sessionId` 与状态。每个调用可独立选择 `mode: "sync"`，等待默认 120 秒，至多 300 秒。等待超时或需要审批时返回当前状态，任务继续保留。
 - 查询和取消传 `runId`。排队任务可直接撤下，运行中以 `cancelRequested` 表示已请求停止，`stopError` 表示停止未确认。最终状态按会话回执判断。重启后按需读取回执，结果不明时保留 `unknown` 供核对，不自动重发。状态保存失败会返回 `persistWarning`。默认并发 3 个，索引保留最近 200 条，另保留超出上限的活跃任务及子会话归属。
 - `artifacts` 接收至多 32 个 ResourceRef v1，每项至多 8192 字符。文件由材料服务准备，跨项目文件须匹配同一主会话已完成任务的交付记录，真实路径须在来源项目内。非文件引用以结构化 JSON 随提示传入。完成后按对应会话轮次提取 `summary` 和 `artifacts`，提取异常见 `artifactWarning`。
@@ -138,7 +138,7 @@ Moon 与工作台共享以下五个 `@moon/plugin-sdk` 子路径的定义。独�
 ### 定时任务与无人值守
 
 - 本机主 Bot 用 `schedule_manage` 管理本会话创建的项目任务。`list` 在分页前按归属过滤，`runs` 需要 `taskId`，`cancel` 需要调度运行的 `runId`，`delete` 需要 `taskId` 与当前 `revision`。写操作可提供 `requestId`，重试须沿用原参数。每页最多 100 条。本机桌面保留全部任务管理权限。远程及无可信来源的请求均拒绝。
-- `create` 需要 `projectId`、`prompt`、`timing`，可选 `name`、`permissionMode` 和初始状态 `active` 或 `paused`。排期复用 `ScheduleTiming`，手动任务保持 `manual`。默认模型沿用即时委托选型，触发时使用已保存的模型。宿主内部记录主会话、项目与真实目录，随运行认领保存，不向工具或 RPC 开放设置。
+- `create` 需要 `projectId`、`prompt`、`timing`，可选 `name`、`permissionMode` 和初始状态 `active` 或 `paused`。排期复用 `ScheduleTiming`，手动任务保持 `manual`。创建时沿用即时委托的模型与思考等级选择规则，触发时使用已保存的模型和等级。宿主内部记录主会话、项目与真实目录，随运行认领保存，不向工具或 RPC 开放设置。
 - 调度服务负责认领和执行回执。普通 Agent 任务和多步骤中的 Agent 动作在保存及每次触发前核对工作区、登记项目、模型和 MCP 批准。定时、补跑与立即运行复用 Project Run 的会话执行入口，沿用调度分配的会话和请求标识。实际权限受保存权限、项目上限及适用的主会话权限约束。
 - 取消先记录请求，再按本轮会话和运行标识停止。启动中收到取消时，在取得运行标识后补发停止。停止未确认时保留诊断，最终结果以会话回执为准。重启只核对原运行。自动触发时授权检查失败，或运行结果无法确认，暂停仍处于活动状态的同一修订排期，核对后由本机恢复。
 

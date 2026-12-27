@@ -222,10 +222,16 @@ export class PluginHost {
       wakeAndCall,
     })
     this.intentRouter = createIntentRouter({
-      entries: this.entries,
       capabilityRegistry: this.capabilityRegistry,
       wakeAndCall,
-      openWorkbenchPage: (pluginId, pageId, signal, expected, expectedWeb, context) =>
+      openWorkbenchPage: (
+        pluginId,
+        pageId,
+        signal,
+        expected,
+        expectedWeb,
+        context
+      ) =>
         this.openWorkbenchPage(
           pluginId,
           pageId,
@@ -240,7 +246,10 @@ export class PluginHost {
       capabilityRegistry: this.capabilityRegistry,
       getApplication: async (targetId, signal) => {
         const target = this.entryForIdentity(targetId)
-        check(target?.enabled && target.state === "active", "观察提供者未启用。")
+        check(
+          target?.enabled && target.state === "active",
+          "观察提供者未启用。"
+        )
         if (!target.application && target.starting) {
           signal?.throwIfAborted()
           await target.starting
@@ -519,7 +528,11 @@ export class PluginHost {
   async handleWorkbenchHostRpc(operation, input, signal) {
     if (operation === "capabilities")
       // Trusted local backend compatibility until groups 05/06 migrate.
-      return this.#capabilityList(input?.capability, input?.includeInactive, true)
+      return this.#capabilityList(
+        input?.capability,
+        input?.includeInactive,
+        true
+      )
     if (operation === "setDefaultCapability")
       return this.setDefaultCapabilityProvider(
         input?.capability,

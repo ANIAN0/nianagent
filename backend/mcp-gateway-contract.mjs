@@ -20,32 +20,50 @@ const int = (description, minimum, maximum) => ({
 const ref = (name) => ({ $ref: name })
 
 export const mcpGatewaySchemas = {
-  SharedToolDescriptor: object({
-    name: str("带所属插件前缀的稳定工具名"),
-    plugin: str("所属插件"),
-    generation: int("当前应用代次", 0),
-    description: str("工具说明及外部影响"),
-    available: { type: "boolean" },
-    commands: {
-      type: "array",
-      items: object({
-        name: str("操作名"),
-        description: str("操作说明"),
-        effect: str("读写范围"),
-        inputSchema: {
-          type: "object",
-          properties: {},
-          additionalProperties: true,
-        },
-      }),
+  SharedToolDescriptor: object(
+    {
+      name: str("带所属插件前缀的稳定工具名"),
+      plugin: str("所属插件"),
+      generation: int("当前应用代次", 0),
+      description: str("工具说明及外部影响"),
+      available: { type: "boolean" },
+      capabilities: { type: "array", items: str("所属插件声明的能力") },
+      resourceKinds: { type: "array", items: str("所属插件提供的资源类型") },
+      commands: {
+        type: "array",
+        items: object({
+          name: str("操作名"),
+          description: str("操作说明"),
+          effect: str("读写范围"),
+          inputSchema: {
+            type: "object",
+            properties: {},
+            additionalProperties: true,
+          },
+        }),
+      },
+      inputSchema: {
+        type: "object",
+        properties: {},
+        additionalProperties: true,
+      },
+      annotations: {
+        type: "object",
+        properties: {},
+        additionalProperties: { type: "boolean" },
+      },
     },
-    inputSchema: { type: "object", properties: {}, additionalProperties: true },
-    annotations: {
-      type: "object",
-      properties: {},
-      additionalProperties: { type: "boolean" },
-    },
-  }),
+    [
+      "name",
+      "plugin",
+      "generation",
+      "description",
+      "available",
+      "commands",
+      "inputSchema",
+      "annotations",
+    ]
+  ),
   McpGatewayStatus: object({
     enabled: { type: "boolean" },
     running: { type: "boolean" },

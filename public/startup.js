@@ -8,7 +8,15 @@ window.requestAnimationFrame(function () {
       performance.mark("moon.startup.staticFrame")
   })
 })
-window.moonInitialBootState = { deadline: Date.now() + 30000, failed: false }
+// 远程入口可能需要跨网加载多个模块。桌面端继续遵守宿主的 30 秒期限。
+const moonModuleTimeout = /^\/moon(?:\/|$)/.test(window.location.pathname)
+  ? 120000
+  : 30000
+window.moonInitialBootState = {
+  deadline: Date.now() + moonModuleTimeout,
+  moduleTimeout: moonModuleTimeout,
+  failed: false,
+}
 const moonInitialStage = document.getElementById("moon-initial-stage")
 // 快启动保持安静：超过1.5秒仍没就绪才显示阶段文本。
 window.setTimeout(function () {
@@ -67,7 +75,9 @@ document
     Promise.resolve()
       .then(function () {
         return navigator.clipboard.writeText(
-          "moon 启动诊断\n阶段：加载启动界面\n原因：入口或依赖资源未能加载，或等待超过30秒。"
+          "moon 启动诊断\n阶段：加载启动界面\n原因：入口或依赖资源未能加载，或等待超过" +
+            moonModuleTimeout / 1000 +
+            "秒。"
         )
       })
       .then(function () {
@@ -82,7 +92,7 @@ document
   })
 window.setTimeout(function () {
   window.moonInitialBootFailure("timeout")
-}, 30000)
+}, moonModuleTimeout)
 window.addEventListener(
   "error",
   function (event) {

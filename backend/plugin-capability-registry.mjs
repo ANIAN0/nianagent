@@ -55,7 +55,9 @@ export function createCapabilityRegistry({
           enabled: entry.enabled === true,
           active,
           ...(manifest.version ? { version: manifest.version } : {}),
-          ...(includeInternal && launcher?.executable ? { executable: launcher.executable } : {}),
+          ...(includeInternal && launcher?.executable
+            ? { executable: launcher.executable }
+            : {}),
           source: "host",
         })
       }
@@ -63,9 +65,15 @@ export function createCapabilityRegistry({
     return list
   }
 
-  function providers(capability, { includeInactive = false, includeInternal = false } = {}) {
+  function providers(
+    capability,
+    { includeInactive = false, includeInternal = false } = {}
+  ) {
     if (capability !== undefined) {
-      check(isCapabilityName(capability), `无效的能力标识：${String(capability)}。`)
+      check(
+        isCapabilityName(capability),
+        `无效的能力标识：${String(capability)}。`
+      )
     }
     const defaults = readDefaults()
     const items = allProviders(includeInternal === true).filter(
@@ -92,7 +100,10 @@ export function createCapabilityRegistry({
   }
 
   function defaultProvider(capability, options = {}) {
-    check(isCapabilityName(capability), `无效的能力标识：${String(capability)}。`)
+    check(
+      isCapabilityName(capability),
+      `无效的能力标识：${String(capability)}。`
+    )
     return providers(capability, options)[0] ?? null
   }
 
@@ -126,7 +137,10 @@ export function createCapabilityRegistry({
   }
 
   async function setDefaultProvider(capability, pluginId) {
-    check(isCapabilityName(capability), `无效的能力标识：${String(capability)}。`)
+    check(
+      isCapabilityName(capability),
+      `无效的能力标识：${String(capability)}。`
+    )
     const next = { ...readDefaults() }
     if (!pluginId) {
       delete next[capability]
@@ -150,7 +164,10 @@ export function createCapabilityRegistry({
     return {
       schemaVersion: CAPABILITY_PROJECTION_VERSION,
       defaults: readDefaults(),
-      providers: providers(undefined, { includeInactive: true, includeInternal }),
+      providers: providers(undefined, {
+        includeInactive: true,
+        includeInternal,
+      }),
     }
   }
 

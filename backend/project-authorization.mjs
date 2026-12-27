@@ -5,7 +5,7 @@ import {
 import { realpath, stat } from "node:fs/promises"
 import { isAbsolute, relative, resolve, sep } from "node:path"
 import { requestContext } from "./request-context.mjs"
-import { permissionSchemas } from "./permission-contract.mjs"
+import { schemas as permissionSchemas } from "./schema.mjs"
 
 const modes = permissionSchemas.ConversationPermission.properties.mode.enum
 function rank(mode) {

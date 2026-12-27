@@ -6,6 +6,9 @@ export const transportRecoveryByOperation = {
   pluginResource: "reload",
   pluginList: "reload",
   pluginOpenWorkbenchPage: "retry",
+  pluginCapabilities: "reload",
+  pluginDispatchIntent: "none",
+  pluginResolveResource: "retry",
   pluginConfigure: "check",
   pluginCall: "none",
   pluginPublishedSources: "check",
@@ -305,6 +308,10 @@ export type SharedToolDescriptor = {
   /**  */
   available: boolean
   /**  */
+  capabilities?: string[]
+  /**  */
+  resourceKinds?: string[]
+  /**  */
   commands: {
     /** 操作名 */
     name: string
@@ -318,7 +325,7 @@ export type SharedToolDescriptor = {
   /**  */
   inputSchema: Record<string, unknown>
   /**  */
-  annotations: Record<string, never>
+  annotations: Record<string, boolean>
 }
 export type McpGatewayStatus = {
   /**  */
@@ -711,6 +718,22 @@ export type PluginDescriptor = {
     web?: string[]
     /**  */
     interPluginCall?: string[]
+    /**  */
+    provides?: (
+      | string
+      | {
+          /** 声明提供的能力标识 */
+          capability: string
+          /**  */
+          priority?: number
+          /**  */
+          kinds?: string[]
+          /**  */
+          operations?: Record<string, string>
+        }
+    )[]
+    /**  */
+    consumes?: string[]
   }
   /**  */
   compatibility?: {
@@ -2502,6 +2525,29 @@ export type RpcRequests = {
     generation?: number
     /**  */
     webGeneration?: number
+    /** 可选上下文载荷（如 workspaceId、intent、resourceRef） */
+    context?: Record<string, unknown>
+  }
+  pluginCapabilities: {
+    /** 按能力标识筛选，省略则返回全部 */
+    capability?: string
+    /**  */
+    includeInactive?: boolean
+  }
+  pluginDispatchIntent: {
+    /** 点对点意图请求（capability/action/targetPluginId/payload/context/openPage） */
+    intent: Record<string, unknown>
+  }
+  pluginResolveResource: {
+    /** 稳定名片 ResourceRef */
+    ref: Record<string, unknown>
+    /**  */
+    options: {
+      /** 资源解析用途 */
+      purpose: "preview" | "read" | "attach" | "open"
+      /**  */
+      maxEdge?: number
+    }
   }
   pluginConfigure: {
     /** 受信清单声明的稳定标识 */
@@ -3382,6 +3428,14 @@ export type RpcResults = {
     /** 工作台本机页面的一次性链接 */
     url: string
   }
+  pluginCapabilities: {
+    /**  */
+    defaults: Record<string, string>
+    /**  */
+    providers: Record<string, never>[]
+  }
+  pluginDispatchIntent: Record<string, unknown>
+  pluginResolveResource: Record<string, unknown>
   pluginConfigure: PluginDescriptor | PluginPackageTask
   pluginCall: PluginResponse
   pluginPublishedSources: string[]

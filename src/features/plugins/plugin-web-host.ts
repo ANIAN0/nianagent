@@ -17,8 +17,9 @@ export function pluginWebHostExtras(
   scopedSignal().throwIfAborted()
   if (id === "project-manager") {
     // Snapshot keys before moving receipts into the plugin namespace.
-    const keys = Array.from({ length: profileLocalStorage.length }, (_, index) =>
-      profileLocalStorage.key(index)
+    const keys = Array.from(
+      { length: profileLocalStorage.length },
+      (_, index) => profileLocalStorage.key(index)
     )
     for (const key of keys) {
       if (!key?.startsWith("moon.project-manager.receipt.")) continue

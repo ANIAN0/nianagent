@@ -230,8 +230,8 @@ function TaskDetail({
   const detail = useScheduleRead(read, revision)
   const history = useScheduleRead(readRuns, revision)
   const task = detail?.value
-  const running = history?.value?.items.find(
-    (item) => ["preparing", "running", "waiting"].includes(item.status)
+  const running = history?.value?.items.find((item) =>
+    ["preparing", "running", "waiting"].includes(item.status)
   )
   const work = catalogs.workspaces.items.find(
     (item) => item.id === task?.workspaceId

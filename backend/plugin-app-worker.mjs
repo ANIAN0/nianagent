@@ -324,9 +324,14 @@ async function activate(options) {
           dispose: () => options.signal?.removeEventListener("abort", onAbort),
         })
         try {
-          const meta = await grants.observe.start(localId, topic, params ?? {}, {
-            targetPluginId: options.targetPluginId,
-          })
+          const meta = await grants.observe.start(
+            localId,
+            topic,
+            params ?? {},
+            {
+              targetPluginId: options.targetPluginId,
+            }
+          )
           if (closedSub || options.signal?.aborted) {
             await close()
           }
@@ -441,7 +446,9 @@ input.on("line", (line) => {
       }
     }
   } else if (packet.type === "observeStop") {
-    void stopProvider(packet.id, providerObservers.get(packet.id)).catch(() => {})
+    void stopProvider(packet.id, providerObservers.get(packet.id)).catch(
+      () => {}
+    )
   } else if (packet.type === "hostOutput") {
     try {
       hostCalls.get(packet.id)?.onOutput?.(packet.chunk, packet.channel)
@@ -468,13 +475,20 @@ input.on("line", (line) => {
             throw new Error("插件后台未实现 observe() 接口。")
           }
           const obsController = new AbortController()
-          const record = { controller: obsController, cleanup: undefined, cleaned: false }
+          const record = {
+            controller: obsController,
+            cleanup: undefined,
+            cleaned: false,
+          }
           providerObservers.set(obsId, record)
           try {
             const cleanup = await application.observe(topic, params ?? {}, {
               signal: obsController.signal,
               emit: (event) => {
-                if (obsController.signal.aborted || !providerObservers.has(obsId))
+                if (
+                  obsController.signal.aborted ||
+                  !providerObservers.has(obsId)
+                )
                   return
                 send({ type: "observeEmit", id: obsId, event })
               },

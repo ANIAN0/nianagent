@@ -1,11 +1,15 @@
 // Moon owns delegation and its durable index. ConversationService owns execution and receipts.
-import { scheduleOperations, scheduleSchemas } from "./schedule-contract.mjs"
-import { assertSchema } from "./schema.mjs"
+import { operations as scheduleOperations } from "./contract.mjs"
+import {
+  assertSchema,
+  schemas as scheduleSchemas,
+  identity,
+} from "./schema.mjs"
 import { operationError } from "./operation-issue.mjs"
-import { identity } from "./conversation-core.mjs"
 import { assertLocalPath } from "./local-path.mjs"
 import { requestContext, withRequestContext } from "./request-context.mjs"
 import { createHash, randomUUID } from "node:crypto"
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/models"
 import { readFileSync } from "node:fs"
 import { realpath, stat, mkdir } from "node:fs/promises"
 import { basename, join, resolve, isAbsolute } from "node:path"
@@ -84,7 +88,11 @@ async function resolveDefaultModel(models) {
   const { connections } = await models.store.read()
   const connection = connections.find((item) => item.models?.length)
   if (!connection) throw new Error("请先配置可用模型。")
-  return { connectionId: connection.id, modelId: connection.models[0].id }
+  const [model] = connection.models
+  // Pi 按从 off 到最高等级的顺序返回模型实际支持的等级。
+  const [thinking] = getSupportedThinkingLevels(model)
+  if (!thinking) throw new Error("默认模型没有可用的思考等级，请检查模型配置。")
+  return { connectionId: connection.id, modelId: model.id, thinking }
 }
 
 const scheduleListFields = scheduleOperations.scheduleList.request.properties
@@ -890,7 +898,6 @@ export function createProjectOrchestrator({
             name: "主 Bot 委托 · " + record.projectName,
             workspaceId: record.workspaceId,
             ...record.model,
-            thinking: "off",
             permissionMode: record.permissionMode,
           },
         },
@@ -974,7 +981,7 @@ export function createProjectOrchestrator({
       input.permissionMode,
       context.source
     )
-    const model = await resolveDefaultModel(models)
+    const { thinking, ...model } = await resolveDefaultModel(models)
     const parentSessionId = scope.sessionId
     const requestFingerprint = fingerprint({
       projectId: project.id,
@@ -984,7 +991,7 @@ export function createProjectOrchestrator({
       inputArtifacts,
       permissionMode: input.permissionMode ?? "workspace",
       model,
-      thinking: "off",
+      thinking,
       parentSessionId,
       source: context.source,
     })
@@ -1029,7 +1036,7 @@ export function createProjectOrchestrator({
         permissionMode,
         inputArtifacts,
         prompt,
-        model,
+        model: { ...model, thinking },
         scope,
         context,
         reused: !!input.sessionId,
@@ -1277,7 +1284,6 @@ export function createProjectOrchestrator({
       prompt: input.prompt,
       workspaceId: workspace.id,
       ...(await resolveDefaultModel(models)),
-      thinking: "off",
       permissionMode,
       timing: input.timing,
     }

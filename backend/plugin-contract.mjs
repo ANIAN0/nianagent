@@ -419,7 +419,11 @@ export const pluginSchemas = {
                 o(
                   {
                     capability: s("声明提供的能力标识"),
-                    priority: { type: "integer", minimum: -1000, maximum: 1000 },
+                    priority: {
+                      type: "integer",
+                      minimum: -1000,
+                      maximum: 1000,
+                    },
                     kinds: a(s("支持的资源类型")),
                     operations: {
                       type: "object",
@@ -732,7 +736,8 @@ export const pluginOperations = {
         intent: {
           type: "object",
           additionalProperties: true,
-          description: "点对点意图请求（capability/action/targetPluginId/payload/context/openPage）",
+          description:
+            "点对点意图请求（capability/action/targetPluginId/payload/context/openPage）",
         },
       },
       ["intent"]

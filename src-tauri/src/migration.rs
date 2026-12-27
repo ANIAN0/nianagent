@@ -65,7 +65,9 @@ pub fn worker_detailed(
                 None,
             )
         })?
-        .join("startup");
+        // 早期诊断会先创建 startup/logs，其父目录可能继承 ACL。
+        // 迁移进程独占独立目录，在写入任何文件前建立并验证私有权限。
+        .join("migration-runtime");
     storage::private_directory(&sandbox, true).map_err(|message| {
         failure(
             StartupIssueCode::Permission,

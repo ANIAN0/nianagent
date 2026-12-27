@@ -14,17 +14,19 @@ function type(schema) {
   if (schema.type === "array") return `(${type(schema.items)})[]`
   if (
     schema.type === "object" &&
-    schema.additionalProperties === true &&
-    !Object.keys(schema.properties).length
-  )
-    return "Record<string, unknown>"
-  if (schema.type === "object" && !Object.keys(schema.properties).length)
+    !Object.keys(schema.properties ?? {}).length
+  ) {
+    const extra = schema.additionalProperties
+    if (extra === true) return "Record<string, unknown>"
+    if (extra && typeof extra === "object")
+      return `Record<string, ${type(extra)}>`
     return "Record<string, never>"
+  }
   if (schema.type === "object")
     return `{\n${Object.entries(schema.properties)
       .map(
         ([key, value]) =>
-          `/** ${(value.description || "").replaceAll("*/", "")} */\n${JSON.stringify(key)}${schema.required.includes(key) ? "" : "?"}: ${type(value)}`
+          `/** ${(value.description || "").replaceAll("*/", "")} */\n${JSON.stringify(key)}${schema.required?.includes(key) ? "" : "?"}: ${type(value)}`
       )
       .join("\n")}\n}`
   return schema.type === "integer" ? "number" : schema.type

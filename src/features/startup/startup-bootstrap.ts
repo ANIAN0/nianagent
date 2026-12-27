@@ -34,7 +34,9 @@ export async function startupExitAction(): Promise<
 /** 截止只报告真实资源等待失败；超时后的迟到模块不能推进已经结束的启动。 */
 export function loadStartupModule<T>(
   module: Promise<T>,
-  deadline = Date.now() + 30_000
+  deadline = Date.now() +
+    ((window as Window & { moonInitialBootState?: { moduleTimeout?: number } })
+      .moonInitialBootState?.moduleTimeout ?? 30_000)
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     if (Date.now() >= deadline) {

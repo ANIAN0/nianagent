@@ -21,13 +21,7 @@ export const providerId = (connection) =>
     : `moon-${connection.id}`
 export const selectionId = (connectionId, modelId) =>
   `${connectionId}/${modelId}`
-export const identity = (value) =>
-  requireValue(
-    typeof value === "string" &&
-      /^[a-zA-Z0-9_-]{1,128}$/.test(value) &&
-      !["__proto__", "constructor", "prototype"].includes(value),
-    "会话或请求标识无效。"
-  )
+export { identity } from "./schema.mjs"
 export const errorText = (error) => runFailureIssue(error).summary
 export const restoredIssue = (value) => {
   if (!value) return undefined

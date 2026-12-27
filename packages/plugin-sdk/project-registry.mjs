@@ -336,7 +336,7 @@ export function createProjectRegistry(directory, workspaces, io) {
       const current = validateWorkspaceMeta(doc.workspaceMeta)
       const prev = current[id] ?? {}
       const mergedPlugins = isRecord(patch.plugins)
-        ? { ...(prev.plugins ?? {}), ...patch.plugins }
+        ? { ...prev.plugins, ...patch.plugins }
         : prev.plugins
       const next = sanitizeMetadata({
         ...prev,

@@ -295,6 +295,16 @@ export const schemas = {
     ["id", "status", "connection", "events"]
   ),
 }
+// 会话与跨项目编排共用的持久化标识，不能与对象原型属性冲突。
+export function identity(value) {
+  if (
+    typeof value !== "string" ||
+    !/^[a-zA-Z0-9_-]{1,128}$/.test(value) ||
+    ["__proto__", "constructor", "prototype"].includes(value)
+  )
+    throw new Error("会话或请求标识无效。")
+}
+
 export function assertSchema(schema, value, path = "参数") {
   if (schema.$ref) return assertSchema(schemas[schema.$ref], value, path)
   const invalid = (message) => {
@@ -336,8 +346,17 @@ export function assertSchema(schema, value, path = "参数") {
     for (const key of schema.required ?? [])
       if (value[key] === undefined) invalid(`缺少 ${key}`)
     for (const key of Object.keys(value)) {
-      if (!Object.hasOwn(schema.properties, key)) {
+      if (!Object.hasOwn(schema.properties ?? {}, key)) {
         if (schema.additionalProperties === false) invalid("包含未声明字段")
+        if (
+          schema.additionalProperties &&
+          typeof schema.additionalProperties === "object"
+        )
+          assertSchema(
+            schema.additionalProperties,
+            value[key],
+            `${path}.${key}`
+          )
         continue
       }
       if (value[key] !== undefined)
