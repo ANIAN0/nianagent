@@ -500,13 +500,26 @@ export async function verifyRuntimeResources(directory) {
       pathKey(actual.home) !== pathKey(environment.USERPROFILE)
     )
       throw new Error("安装包内 Node 版本、架构或用户目录隔离不符")
+    // SDK 根仅导出类型，逐一加载后端使用的运行时子入口。
+    const imports = Object.keys(graph.root.manifest.dependencies ?? {}).flatMap(
+      (name) =>
+        name === "@moon/plugin-sdk"
+          ? [
+              "project-registry",
+              "project-config",
+              "resource-ref",
+              "capabilities",
+              "observe",
+            ].map((entry) => `${name}/${entry}`)
+          : [name]
+    )
     const script = `
       import { realpath } from 'node:fs/promises';
       import { relative, isAbsolute } from 'node:path';
       import { fileURLToPath, pathToFileURL } from 'node:url';
       const root = ${JSON.stringify(root)};
       try {
-        for (const name of ${JSON.stringify(Object.keys(graph.root.manifest.dependencies ?? {}))}) {
+        for (const name of ${JSON.stringify(imports)}) {
           const target = await realpath(fileURLToPath(import.meta.resolve(name)));
           const local = relative(root, target);
           if (isAbsolute(local) || local === '..' || local.startsWith('..\\\\')) throw new Error('outside');
