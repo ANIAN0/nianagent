@@ -342,7 +342,11 @@ input.on("line", (line) => {
         : request.operation === "$validateStorage"
           ? validateStorage()
           : request.operation === "$startSchedules"
-            ? ensureInitialized().then((ready) => ready.schedules.start())
+            ? ensureInitialized().then((ready) => {
+                // 桌面宿主只在 Ready 后发送此通知，不经过浏览器的 bootStatus。
+                ready.startSharedTools()
+                return ready.schedules.start()
+              })
             : withRequestContext(
                 {
                   source: "local",

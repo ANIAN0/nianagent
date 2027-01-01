@@ -382,14 +382,32 @@ export class MoonServices {
     await pending
     if (this.closed) throw new Error("Moon 正在退出。")
   }
+  sharedToolsPending = false
+
+  // 桌面 Ready 和浏览器 bootStatus 共用启动路径。工具目录可在监听后更新，
+  // 插件加载和 MCP 监听互不等待，也不阻塞主界面或调度器。
+  startSharedTools() {
+    if (this.closed) return
+    this.sharedToolsPending = this.maintenanceParticipants.size > 0
+    if (this.sharedToolsPending) return
+    void this.plugins.initialize().catch(() => {})
+    void this.mcpGateway.initialize().catch(() => {
+      if (this.closed || this.maintenanceParticipants.size) return
+      return this.plugins.logs.append({
+        source: "mcp",
+        plugin: "mcp-service",
+        status: "error",
+        error: "MCP 共享服务初始化失败，请在对外 MCP 共享设置中查看详情。",
+      })
+    })
+  }
   async dispatch(operation, input, signal) {
     if (this.closed) throw new Error("Moon 正在退出。")
     const definition = validateRequest(operation, input)
     // Optional applications start independently of a model or session. Their
     // errors remain in plugin descriptors and cannot block boot/ordinary Chat.
     if (operation === "bootStatus") {
-      void this.plugins.initialize().catch(() => {})
-      void this.mcpGateway.initialize().catch(() => {})
+      this.startSharedTools()
       void this.remoteAccess.initialize().catch(() => {})
     }
     // 工作区和材料/回执的独立读取不应因模型配置损坏而失去恢复入口。
@@ -464,6 +482,7 @@ export class MoonServices {
         await service.resume()
         this.maintenanceParticipants.delete(service)
       }
+      if (this.sharedToolsPending) this.startSharedTools()
     })
   }
 
