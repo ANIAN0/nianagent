@@ -81,12 +81,14 @@ Moon 与工作台共享以下五个 `@moon/plugin-sdk` 子路径的定义。独�
 
 ### Workbench 插件长期托管策略（Style A / B）与离线本地投影
 
-共享工作台承载的 9 个工作台插件（原 `agents-md` 已合并入 `project-manager`）按业务形态长期固定为以下两种托管风格（以本文档定义为唯一规范术语），不再引入第三套并行托管模式：
+共享工作台承载的 8 个工作台插件（原 `agents-md` 已合并入 `project-manager`）按业务形态长期固定为以下两种托管风格（以本文档定义为唯一规范术语），不再引入第三套并行托管模式：
 
 | 托管风格 | 实现方式 | 适用场景 | 对应插件 |
 | --- | --- | --- | --- |
 | **Style A · 工作台直承** | 业务页面、服务端逻辑与同源 HTTP API（`/api/<module>/*`）直接托管在共享工作台（含独立后台进程时由工作台路由直接代理）；插件薄后台仅负责声明、启停与复用工作台 API 的 Agent/MCP 工具桥接。 | 重交互、重媒体/索引/流式接口，或自带独立进程的业务模块。 | `notes-workbench`、`skill-workbench`、`creator-workbench`、`image-workbench`、`session-workbench`、`social`（Next.js + 独立 Go 后台） |
-| **Style B · 插件域复用（`businessRoute`）** | 核心领域逻辑保留在插件包（`packages/plugin-apps/<id>/host.mjs` 或轻量适配模块），通过 `apps/workbench/src/server/business.mjs` 的 `businessRoute(id)` 统一暴露 `POST /api/<module>/<operation>`，与宿主后台共享同一套 `activate(host)` 与 `operations` 契约。 | 偏配置、清单、项目管理等前后端共享同一命令契约的轻量领域模块。 | `board`、`git-repos`、`project-manager`（已合并原 `agents-md` 片段/模板库与批量同步能力） |
+| **Style B · 插件域复用（`businessRoute`）** | 核心领域逻辑保留在插件包（`packages/plugin-apps/<id>/host.mjs` 或轻量适配模块），通过 `apps/workbench/src/server/business.mjs` 的 `businessRoute(id)` 统一暴露 `POST /api/<module>/<operation>`，与宿主后台共享同一套 `activate(host)` 与 `operations` 契约。 | 偏配置、清单、项目管理等前后端共享同一命令契约的轻量领域模块。 | `git-repos`、`project-manager`（已合并原 `agents-md` 片段/模板库与批量同步能力） |
+
+`board` 按独立应用接入。Moon 管理官方 CLI 的全局安装、托管或连接本机 `vb serve`，通过 CLI 提供 Agent 和 MCP 工具。业务页面直接打开官方 Inspector。
 
 **独立运行时的数据与权限边界**
 
