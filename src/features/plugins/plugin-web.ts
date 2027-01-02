@@ -361,7 +361,10 @@ export async function openPluginUrl(value: string) {
   const url = new URL(value)
   if (
     url.href.length > 16000 ||
-    /[\x00-\x1f\x7f]/.test(url.href) ||
+    Array.from(url.href).some((char) => {
+      const code = char.charCodeAt(0)
+      return code < 32 || code === 127
+    }) ||
     url.username ||
     url.password
   )
