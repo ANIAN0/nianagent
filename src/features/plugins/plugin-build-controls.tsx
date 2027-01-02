@@ -6,8 +6,8 @@ import { Field, FieldLabel } from "@/components/ui/field"
 import { feedbackFromError } from "@/lib/operation-issue"
 import type {
   PluginDescriptor,
-  PluginDevelopmentPackage,
   RpcRequests,
+  RpcResults,
 } from "@/contracts/rpc.generated"
 import { pluginWebGeneration } from "./plugin-web"
 
@@ -16,7 +16,7 @@ export type PluginBuildManagement = {
     action: "list" | "add" | "remove",
     directory?: string
   ): Promise<string[]>
-  catalog(directory: string): Promise<PluginDevelopmentPackage[]>
+  catalog(directory: string): Promise<RpcResults["pluginDevelopmentCatalog"]>
   pick(): Promise<string | null>
   change(input: RpcRequests["pluginChangeBuild"]): Promise<PluginDescriptor>
   install(directory: string): Promise<PluginDescriptor>

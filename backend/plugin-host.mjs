@@ -971,7 +971,9 @@ export class PluginHost {
 
   async developmentCatalog(source) {
     this.assertLocalManagement()
-    return developmentPackages(source)
+    const issues = []
+    const packages = await developmentPackages(source, issues)
+    return [...packages, ...issues]
   }
 
   async publishedSources(action, source, signal) {
@@ -1202,10 +1204,11 @@ export class PluginHost {
         "请选择开发仓库绝对路径。"
       )
       const repository = await realpath(directory)
-      const packages = await developmentPackages(repository)
+      const issues = []
+      const packages = await developmentPackages(repository, issues)
       const selected =
         packages.find((item) => item.id === (entry?.declaredId || id)) ??
-        (packages.length === 1 && packages[0])
+        (!issues.length && packages.length === 1 && packages[0])
       check(selected, "仓库中未找到选择的插件。")
       if (entry?.development)
         check(

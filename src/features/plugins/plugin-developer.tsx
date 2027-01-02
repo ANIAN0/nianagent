@@ -147,6 +147,7 @@ function CollapsibleCard({
 type Repository = {
   directory: string
   packages: PluginDevelopmentPackage[]
+  issues?: string[]
   error?: string
 }
 type Row = {
@@ -221,7 +222,14 @@ export function PluginDeveloper({ plugins }: { plugins: PluginDescriptor[] }) {
       const result = await Promise.all(
         directories.map(async (directory) => {
           try {
-            return { directory, packages: await builds.catalog(directory) }
+            const packages: PluginDevelopmentPackage[] = []
+            const issues: string[] = []
+            for (const item of await builds.catalog(directory)) {
+              if ("error" in item)
+                issues.push(item.directory + " · " + item.error)
+              else packages.push(item)
+            }
+            return { directory, packages, issues }
           } catch (error) {
             return {
               directory,
@@ -480,6 +488,32 @@ export function PluginDeveloper({ plugins }: { plugins: PluginDescriptor[] }) {
           )
         })}
       </PluginWorkbenchLink>
+      {repositories?.map((repo) =>
+        repo.issues?.length ? (
+          <details
+            key={repo.directory}
+            className="min-w-0 rounded-xl border bg-card p-4 text-sm wrap-anywhere"
+          >
+            <summary className="cursor-pointer">
+              已跳过 {repo.issues.length} 个不可用子包
+            </summary>
+            <div className="mt-2 grid gap-2 text-xs text-muted-foreground select-text">
+              <p>{repo.directory}</p>
+              {repo.issues.map((issue) => (
+                <p key={issue}>{issue}</p>
+              ))}
+              <Button
+                size="sm"
+                className="justify-self-start"
+                variant="outline"
+                onClick={refresh}
+              >
+                重新读取
+              </Button>
+            </div>
+          </details>
+        ) : null
+      )}
       {(loadFailed || repositories?.some((repo) => repo.error)) && (
         <div
           role="alert"

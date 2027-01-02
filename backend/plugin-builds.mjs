@@ -11,7 +11,15 @@ import {
   rm,
   stat,
 } from "node:fs/promises"
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path"
 import { workbenchDataVersion } from "./workbench-upgrade.mjs"
 import { replaceJson } from "./atomic-file.mjs"
 import { operationError } from "./operation-issue.mjs"
@@ -19,6 +27,7 @@ import {
   check,
   identifier,
   isSharedCandidate,
+  safeError,
   sharedToolName,
 } from "./plugin-primitives.mjs"
 
@@ -127,7 +136,7 @@ export async function inside(root, path, kind = "file") {
   return file
 }
 
-export async function developmentPackages(source) {
+export async function developmentPackages(source, issues = []) {
   check(isAbsolute(source), "请选择插件仓库的绝对路径。")
   const root = await realpath(source)
   check((await stat(root)).isDirectory(), "请选择插件目录。")
@@ -143,15 +152,36 @@ export async function developmentPackages(source) {
   )
   const result = []
   const directories = new Set()
+  const blocked = new Set()
   for (const [paths, backend] of [
     [packages, false],
     [backends, true],
   ]) {
     const ids = new Set()
     for (const path of paths) {
-      const directory =
-        path === "." ? root : await inside(root, path, "directory")
-      const { metadata, moon } = await packageMetadata(directory, true)
+      // Keep repository boundaries and duplicate registrations strict. A
+      // malformed child cannot authorize its counterpart as a standalone build.
+      let directory, metadata
+      try {
+        directory = path === "." ? root : await inside(root, path, "directory")
+        metadata = await json(join(directory, "package.json"))
+        await validatePackageMetadata(directory, metadata, !index)
+      } catch (error) {
+        if (!index || (!directory && error.code !== "ENOENT")) throw error
+        const id = metadata?.moon?.id
+        blocked.add(
+          typeof id === "string" && identifier.test(id) ? id : basename(path)
+        )
+        issues.push({
+          directory: path,
+          error:
+            error.code === "ENOENT"
+              ? "找不到子包或依赖文件。"
+              : safeError(error),
+        })
+        continue
+      }
+      const { moon } = metadata
       check(
         !ids.has(moon.id) && !directories.has(directory),
         "插件仓库重复登记了子包。"
@@ -175,7 +205,9 @@ export async function developmentPackages(source) {
       }
     }
   }
-  return result.map(({ hasWeb: _hasWeb, ...item }) => item)
+  return result
+    .filter((item) => !blocked.has(item.id))
+    .map(({ hasWeb: _hasWeb, ...item }) => item)
 }
 
 export async function readDevelopmentBuild(record, restore = false) {
@@ -292,6 +324,10 @@ function supportsApi(range) {
 
 async function packageMetadata(directory, allowIncompatible = false) {
   const metadata = await json(join(directory, "package.json"))
+  return validatePackageMetadata(directory, metadata, allowIncompatible)
+}
+
+async function validatePackageMetadata(directory, metadata, allowIncompatible) {
   const moon = metadata?.moon
   check(
     typeof moon?.id === "string" && identifier.test(moon.id),

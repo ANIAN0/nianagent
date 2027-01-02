@@ -3483,7 +3483,15 @@ export type RpcResults = {
   pluginPublishedInstallStatus: PublishedInstall | null
   pluginPublishedInstallCancel: PublishedInstall | null
   pluginDevelopmentRepositories: string[]
-  pluginDevelopmentCatalog: PluginDevelopmentPackage[]
+  pluginDevelopmentCatalog: (
+    | PluginDevelopmentPackage
+    | {
+        /** 不可用子包的相对目录 */
+        directory: string
+        /** 子包读取失败原因 */
+        error: string
+      }
+  )[]
   pluginPickBuildDirectory: string | null
   pluginChangeBuild: PluginDescriptor | PluginPackageTask
   pluginInstallBuild: PluginDescriptor

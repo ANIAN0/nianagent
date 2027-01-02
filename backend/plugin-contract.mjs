@@ -944,8 +944,16 @@ export const pluginOperations = {
         maxLength: 4096,
       }),
     }),
-    a(r("PluginDevelopmentPackage")),
-    "读取开发仓库的插件包",
+    a({
+      anyOf: [
+        r("PluginDevelopmentPackage"),
+        o({
+          directory: s("不可用子包的相对目录"),
+          error: s("子包读取失败原因"),
+        }),
+      ],
+    }),
+    "读取可用开发插件和被跳过的子包诊断",
     { directory: "H:/plugins" }
   ),
   pluginPickBuildDirectory: op(
