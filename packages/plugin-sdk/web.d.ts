@@ -22,6 +22,12 @@ export interface PluginWebSDK {
   React: typeof React
   portalContainer: HTMLElement
   ui: Record<
+    | "ActionGroup"
+    | "ConfigurationForm"
+    | "OperationFeedback"
+    | "ServiceControls"
+    | "SettingRow"
+    | "SoftwareControls"
     | "Alert"
     | "AlertDescription"
     | "AlertTitle"

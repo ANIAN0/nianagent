@@ -1,4 +1,12 @@
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { OperationFeedback } from "@/components/feedback/operation-feedback"
+import {
+  ActionGroup,
+  ConfigurationForm,
+  ServiceControls,
+  SettingRow,
+  SoftwareControls,
+} from "@/components/operations/management"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -99,6 +107,12 @@ function MarkdownEditor(props: ComponentProps<typeof MarkdownEditorContent>) {
 }
 
 export const pluginWebUi = {
+  ActionGroup,
+  ConfigurationForm,
+  OperationFeedback,
+  ServiceControls,
+  SettingRow,
+  SoftwareControls,
   Alert,
   AlertDescription,
   AlertTitle,

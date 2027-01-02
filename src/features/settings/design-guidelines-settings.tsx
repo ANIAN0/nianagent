@@ -13,6 +13,7 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from "@/components/ui/input-group"
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { Kbd } from "@/components/ui/kbd"
 import {
   GUIDELINE_SPECIMENS,
@@ -37,6 +38,7 @@ const entries = GUIDELINE_SPECIMENS.map((item) => ({
       item.summary,
     ],
     Object.values(item.compare),
+    [item.usage],
   ].map((fields) => fields.map(normalize)),
 }))
 
@@ -78,6 +80,10 @@ function search(query: string) {
   })
     .filter((group) => group.items.length)
     .sort((a, b) => b.score - a.score)
+}
+
+function guidelineText(item: GuidelineSpecimen) {
+  return [item.title, item.summary, "", item.usage].join("\n")
 }
 
 export function DesignGuidelinesSettings() {
@@ -160,7 +166,7 @@ export function DesignGuidelinesSettings() {
 
   const handleCopyGuideline = async (item: GuidelineSpecimen) => {
     try {
-      await navigator.clipboard.writeText(`${item.title}\n${item.summary}`)
+      await navigator.clipboard.writeText(guidelineText(item))
       setCopyError(null)
       setCopiedId(item.id)
       if (copyTimerRef.current !== null) {
@@ -190,7 +196,7 @@ export function DesignGuidelinesSettings() {
               type="text"
               aria-label="筛选规范"
               value={query}
-              placeholder="搜索问题或规范…"
+              placeholder="搜索规范或组件…"
               onChange={(event) => changeQuery(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
@@ -266,70 +272,76 @@ export function DesignGuidelinesSettings() {
 
           <div className="vocab-detail">
             {activeItem ? (
-              <article className="vocab-card" aria-live="polite">
-                <div className="vocab-canvas">
-                  <div className="vocab-canvas-bar">
-                    <div
-                      className="vocab-compare-toggle"
-                      role="group"
-                      aria-label="切换反例与规范效果"
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="vocab-compare-thumb"
-                        data-index={mode === "good" ? "1" : "0"}
-                      />
-                      <button
-                        type="button"
-                        className="vocab-compare-option"
-                        aria-pressed={mode === "bad"}
-                        onClick={() => setMode("bad")}
-                      >
-                        {activeItem.compare.badLabel}
-                      </button>
-                      <button
-                        type="button"
-                        className="vocab-compare-option"
-                        aria-pressed={mode === "good"}
-                        onClick={() => setMode("good")}
-                      >
-                        {activeItem.compare.goodLabel}
-                      </button>
-                    </div>
-                  </div>
-
-                  <GuidelineSpecimenCanvas
-                    key={activeItem.id}
-                    item={activeItem}
-                    mode={mode}
-                  />
-                </div>
+              <article className="vocab-card">
+                <Tabs
+                  className="vocab-canvas"
+                  value={mode}
+                  onValueChange={(value) =>
+                    setMode(value === "bad" ? "bad" : "good")
+                  }
+                >
+                  <TabsList
+                    className="max-w-full self-end"
+                    aria-label="对比反例和正例"
+                  >
+                    <TabsTrigger value="bad" className="px-2.5 text-xs">
+                      {activeItem.compare.badLabel}
+                    </TabsTrigger>
+                    <TabsTrigger value="good" className="px-2.5 text-xs">
+                      {activeItem.compare.goodLabel}
+                    </TabsTrigger>
+                  </TabsList>
+                  {(["bad", "good"] as const).map((value) => (
+                    <TabsContent key={value} value={value} className="min-w-0">
+                      {mode === value && (
+                        <GuidelineSpecimenCanvas
+                          key={activeItem.id}
+                          item={activeItem}
+                          mode={mode}
+                        />
+                      )}
+                    </TabsContent>
+                  ))}
+                </Tabs>
 
                 <div className="vocab-copy">
                   <div className="vocab-copy-header">
-                    <h3 className="vocab-detail-title">{activeItem.title}</h3>
-                    <button
+                    <h3 className="vocab-detail-title" aria-live="polite">
+                      {activeItem.title}
+                    </h3>
+                    <Button
                       type="button"
-                      className="vocab-copy-btn"
-                      aria-label={
-                        copiedId === activeItem.id ? "已复制" : "复制规范"
-                      }
-                      title={copiedId === activeItem.id ? "已复制" : "复制规范"}
+                      size="sm"
+                      variant="ghost"
+                      className="text-muted-foreground"
                       onClick={() => void handleCopyGuideline(activeItem)}
                     >
                       {copiedId === activeItem.id ? (
-                        <Check className="size-3.5 text-status-success" />
+                        <Check className="text-status-success" />
                       ) : (
-                        <Copy className="size-3.5" />
+                        <Copy />
                       )}
-                    </button>
+                      <span aria-live="polite">
+                        {copiedId === activeItem.id
+                          ? "已复制"
+                          : "复制规范与用法"}
+                      </span>
+                    </Button>
                   </div>
-                  {copyError === activeItem.id && (
-                    <p role="alert" className="mt-2 text-xs text-destructive">
-                      无法写入剪贴板，请重试或手动复制。
-                    </p>
-                  )}
                   <p className="vocab-detail-summary">{activeItem.summary}</p>
+                  {copyError === activeItem.id && (
+                    <div className="mt-3 space-y-2">
+                      <p role="alert" className="text-xs text-destructive">
+                        无法访问剪贴板，请重试或手动复制。
+                      </p>
+                      <pre
+                        tabIndex={0}
+                        className="rounded-md bg-muted p-3 text-xs wrap-anywhere whitespace-pre-wrap select-all"
+                      >
+                        {guidelineText(activeItem)}
+                      </pre>
+                    </div>
+                  )}
                 </div>
               </article>
             ) : (

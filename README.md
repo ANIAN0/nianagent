@@ -25,7 +25,7 @@ node --run desktop:dev
 - 「MOON 工作台」是本机的共享审阅空间：按项目和逻辑目录管理 Markdown、JSON Canvas 白板及 Agent 已准备好的 HTML/UI 产物。Agent 先导入产物再发布不可变版本；用户划选文字或点击白板对象、界面元素评论，也可在工作台中直接编辑白板，Agent 通过 MCP/Pi 读取固定版本、原文与意见后发布下一版。页面支持版本比较、历史意见、解决/重开、归档/恢复和「复制引用」交接。
 - 文件插件通过会话右侧标签浏览目录与预览文件，明确交付文件和变更摘要位于所属轮次末尾。文件工作栏只读预览当前文件，保留同一会话中文件标签和阅读位置。手动编辑通过本机系统关联程序或已选择的外部编辑器完成；网页不直接保存文件。Git现状包含整个仓库的外部修改，会话操作页只展示原工具已确认成功的操作差异。
 - 文件路径引用由Agent按需读取当前文件；源码、Markdown和PDF选区保留实际所选文字与位置，进入普通输入、发送和队列。原图片和工具patch沿原历史保留，不建立整文件历史版本库。
-- OpenCLI使用官方全局 `@jackwener/opencli` 包和已有Chrome/Edge中的官方Browser Bridge。系统需有可用的Node.js/npm；插件页检测实际安装目录与版本，并提供安装、升级、卸载、启动和停止。全局后台与浏览器连接分别显示；升级、卸载、停止会影响其他OpenCLI使用者，卸载保留用户配置。已有后台启动时复用，版本不一致或连接失效须主动处理。会话与共享工具语义见 [docs/plugin-spec.md](docs/plugin-spec.md)。
+- OpenCLI使用官方全局 `@jackwener/opencli` 包和已有Chrome/Edge中的官方Browser Bridge。系统需有可用的Node.js/npm；插件页检测实际安装目录与版本，并提供安装、升级、卸载、启动和停止。全局后台与浏览器连接分别显示；升级、卸载、停止会影响其他OpenCLI使用者，卸载保留用户配置。已有后台启动时复用，版本不一致或连接失效须主动处理。
 - 远程访问由 Moon 核心管理。本机 Moon 需保持在线，公网访问需要可达的 HTTPS/WSS 入口。在 EveWork 扫码或打开连接链接发起配对，在 Moon「设置 → 远程访问 → 设备信任」核对设备标识并确认信任后，设备才能操作。链接可重复使用，仅交给可信设备。可单独移除设备，重置连接会使旧链接和全部设备信任失效。
 - 运行中可停止、排队后续消息；结果未知时使用原操作核对入口，保留原稿与下一稿。
 - 文本、文件路径和图片通过材料准备后交付。已有会话正文由 Pi 的本地 JSONL 历史保存。
@@ -41,7 +41,7 @@ Windows 安装时请选择用户目录之外、当前用户可写的位置，例
 
 Windows 上可对正在运行的 Moon 执行 `./scripts/measure-memory.ps1 -RootProcessId <PID>`。正式版选择安装目录的主 `app.exe`，开发版选择本次 `node --run desktop:dev` 的启动进程。脚本默认取三次私有工作集并列出子进程。对照时保持页面、窗口数和空闲时间一致。数据目录的 `logs/moon-rust.jsonl` 和 `logs/moon-node.jsonl` 使用同一启动 traceId 记录创建子进程、Node 进入入口、RPC 就绪和宿主握手耗时。这些阶段使用各进程的单调时钟，部分时段重叠。
 
-- 开发 Moon 应用和插件前，先读 [应用开发选型](docs/plugin-spec.md#应用开发选型)。[Moon 插件开发规范](docs/plugin-spec.md) 是插件协议唯一正文，正式类型与示例以文中列出的源码为准。
+- 开发 Moon 应用和插件前，在「设置 → 应用开发规范」查看相关[正反示例](src/features/settings/design-guidelines-data.ts)。接口见 [插件 SDK](packages/plugin-sdk) 和 [宿主契约](backend/plugin-contract.mjs)。
 
 新增 shadcn/ui 交互组件时，按对应前端的 `components.json` 获取组件源码，在本地 UI 封装中接入 `@ui-sdk/react` 并保留现有主题和业务接口。
 
@@ -65,4 +65,4 @@ Windows 上可对正在运行的 Moon 执行 `./scripts/measure-memory.ps1 -Root
 
 从设置中的“对外 MCP 共享”启用网关、设置固定端口、选择共享工具并复制 Codex/DSH 配置。可为每个 Agent 分配独立凭据，按需显示、轮换或撤销。会话绑定凭据身份。工作台 publish_version/open_version 返回不含访问凭据的固定版本深链（`#v2?draft=&version=&compare=`），聊天交付卡片和插件详情可直接打开页面。本机浏览器访问工作台无需登录。工作台校验 Host 和请求来源，写入笔记、Skill 等业务数据需同源请求或有效的本机服务凭据。调用 Moon 宿主能力需单独通过 RPC 鉴权。
 
-设置中的“日志”页提供诊断查询、导出与工具活动记录。诊断可按界面错误编号、traceId、模块和时间定位；Node 与桌面日志字段一致，读取操作默认不记录 INFO。日志位于当前数据目录，保留 14 天；Node 和 Rust 常规诊断各限两个 8MiB 文件，工具活动记录按 10000 条、8MiB 先到限制保留。写入失败、丢弃计数和损坏记录明确呈现，不改变已经接受的业务结果。插件共享契约以 [docs/plugin-spec.md](docs/plugin-spec.md) 为准。
+设置中的“日志”页提供诊断查询、导出与工具活动记录。诊断可按界面错误编号、traceId、模块和时间定位；Node 与桌面日志字段一致，读取操作默认不记录 INFO。日志位于当前数据目录，保留 14 天；Node 和 Rust 常规诊断各限两个 8MiB 文件，工具活动记录按 10000 条、8MiB 先到限制保留。写入失败、丢弃计数和损坏记录明确呈现，不改变已经接受的业务结果。共享工具接口见 [MCP 网关契约](backend/mcp-gateway-contract.mjs)。
