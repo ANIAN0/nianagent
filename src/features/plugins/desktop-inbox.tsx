@@ -6,7 +6,7 @@ import { notifyToast, dismissToast } from "@/components/ui/notification-toast"
 import { feedbackFromError } from "@/lib/operation-issue"
 import {
   getPluginDescriptor,
-  openWorkbenchPage,
+  openNavigationTarget,
   readyPlugins,
   usePluginStore,
 } from "./plugin-store"
@@ -57,7 +57,10 @@ async function view(item: Notice) {
   try {
     if (!valid(item)) throw new Error("提醒所属页面已变化，请从工作台查看。")
     const { pluginId, payload } = item.data
-    await openWorkbenchPage(pluginId, payload.pageId, payload.target, item.data)
+    await openNavigationTarget(
+      { pluginId, pageId: payload.pageId, context: { target: payload.target } },
+      item.data
+    )
     // The workbench acknowledges the actual row after loading, not shell launch.
   } catch (e) {
     fail(e)

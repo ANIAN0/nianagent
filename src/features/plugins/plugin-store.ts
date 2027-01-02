@@ -1,5 +1,9 @@
 import { useEffect, useSyncExternalStore } from "react"
-import { parsePluginOpenResult, type PluginOpenResult } from "@moon/plugin-sdk/page-open"
+import type { NavigationTarget as PageTarget } from "@moon/plugin-sdk"
+import {
+  parsePluginOpenResult,
+  type PluginOpenResult,
+} from "@moon/plugin-sdk/page-open"
 import { isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { notifyToast } from "@/components/ui/notification-toast"
@@ -794,7 +798,7 @@ export async function openPluginSettings(
   else navigatePlugin({ kind: "config", pluginId: id })
 }
 
-export async function openLocalPluginPage(
+async function openLocalPluginPage(
   plugin: PluginDescriptor,
   operation = "open"
 ): Promise<PluginOpenResult> {
@@ -829,6 +833,8 @@ export async function openPluginEntry(
   pluginOrId: PluginDescriptor | string,
   options?: {
     pageId?: string
+    context?: PageTarget["context"]
+    expected?: { generation: number; webGeneration: number }
     targetId?: string
     onWorkspace?: (pluginId: string, pageId: string, targetId?: string) => void
     onSettings?: (pluginId: string) => void
@@ -855,7 +861,11 @@ export async function openPluginEntry(
     return
   }
   if (target.host === "workbench") {
-    await openWorkbenchPage(plugin.id, target.id, options?.targetId)
+    await openWorkbenchPage(
+      { pluginId: plugin.id, pageId: target.id, context: options?.context },
+      options?.targetId,
+      options?.expected
+    )
     return
   }
   if (target.host === "local") {
@@ -882,7 +892,7 @@ export async function openPluginEntry(
   }
 }
 
-export function openNativeApplication(plugin: PluginDescriptor) {
+function openNativeApplication(plugin: PluginDescriptor) {
   return runPluginAction(plugin.id, "openApplication", async () => {
     const receipt = await rpcCall("pluginRunCli", {
       id: plugin.id,
@@ -899,9 +909,25 @@ export function openNativeApplication(plugin: PluginDescriptor) {
   })
 }
 
-export function openWorkbenchPage(
-  pluginId: string,
-  pageId: string,
+export function openNavigationTarget(
+  target: PageTarget,
+  expected?: { generation: number; webGeneration: number }
+) {
+  if (target.pluginId === "moon-workbench" && target.pageId === "home")
+    return openWorkbenchPage(target, undefined, expected)
+  return openPluginEntry(target.pluginId, {
+    pageId: target.pageId,
+    context: target.context,
+    expected,
+    targetId:
+      typeof target.context?.target === "string"
+        ? target.context.target
+        : undefined,
+  })
+}
+
+function openWorkbenchPage(
+  { pluginId, pageId, context }: PageTarget,
   targetId?: string,
   expected?: { generation: number; webGeneration: number }
 ) {
@@ -921,6 +947,7 @@ export function openWorkbenchPage(
     const { url } = await rpcCall("pluginOpenWorkbenchPage", {
       pluginId,
       pageId,
+      context,
       ...(expected && {
         generation: expected.generation,
         webGeneration: expected.webGeneration,

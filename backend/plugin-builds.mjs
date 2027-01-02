@@ -20,7 +20,6 @@ import {
   resolve,
   sep,
 } from "node:path"
-import { workbenchDataVersion } from "./workbench-upgrade.mjs"
 import { replaceJson } from "./atomic-file.mjs"
 import { operationError } from "./operation-issue.mjs"
 import {
@@ -610,39 +609,21 @@ export async function readPluginBuild(
   if (moon.services?.workbench) {
     const service = moon.services.workbench
     check(
-      moon.id === "moon-workbench" && service.protocol === 1,
-      "共享工作台插件必须声明 Moon 工作台协议 1。"
+      moon.id === "moon-workbench" && service.protocol === 2,
+      "共享工作台需要服务协议 2。"
     )
-    const entry = await inside(root, service.entry)
-    const application = resolve(entry, "..")
-    await inside(application, ".next/static", "directory")
-    const actualBuild = (
-      await readFile(await inside(application, ".next/BUILD_ID"), "utf8")
-    ).trim()
-    check(
-      actualBuild === buildId,
-      "Next standalone 构建标识与插件构建标识不一致。"
-    )
-    const dataSchemaVersion = moon.dataSchemaVersion
-    const { writableDataRange, readableDataRange } = moon
-    check(
-      dataSchemaVersion === workbenchDataVersion &&
-        [writableDataRange, readableDataRange].every(
-          (range) =>
-            Array.isArray(range) &&
-            range.length === 2 &&
-            range.every((value) => value === workbenchDataVersion)
-        ) &&
-        service.migration === undefined,
-      `工作台仅支持数据版本 ${workbenchDataVersion}，请使用当前版本的工作台包。`
-    )
+    for (const [module, owner] of Object.entries(service.stores))
+      check(
+        identifier.test(module) && identifier.test(owner),
+        "服务存储目录标识无效。"
+      )
     standalone = {
-      entry,
+      entry: await inside(root, service.entry),
+      inspect: await inside(root, service.inspect),
+      ...(service.migrate && { migrate: await inside(root, service.migrate) }),
+      stores: service.stores,
+      protocol: service.protocol,
       buildId,
-      protocol: 1,
-      dataSchemaVersion,
-      writableDataRange,
-      readableDataRange,
     }
   }
   await Promise.all([

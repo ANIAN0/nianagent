@@ -1,4 +1,4 @@
-// 点对点 Intent Router + openWorkbenchPage 上下文传递（独立于 plugin-host.mjs）。
+// 点对点 Intent Router + resolveNavigation 上下文传递（独立于 plugin-host.mjs）。
 // 按需唤醒目标能力提供者并传递上下文载荷；明确不做通用 Event Bus，也不做 host.observe。
 import { check } from "./plugin-primitives.mjs"
 import { isCapabilityName } from "@moon/plugin-sdk/capabilities"
@@ -38,7 +38,7 @@ export function attachWorkbenchPageContext(rawUrl, context) {
 export function createIntentRouter({
   capabilityRegistry,
   wakeAndCall,
-  openWorkbenchPage,
+  resolveNavigation,
 }) {
   async function dispatch(intent, signal) {
     check(isRecord(intent), "意图请求必须是对象。")
@@ -99,13 +99,9 @@ export function createIntentRouter({
       const pageContext = isRecord(openPage?.context)
         ? openPage.context
         : context
-      const page = await openWorkbenchPage(
-        provider.pluginId,
-        pageId,
-        signal,
-        undefined,
-        undefined,
-        pageContext
+      const page = await resolveNavigation(
+        { pluginId: provider.pluginId, pageId, context: pageContext },
+        signal
       )
       return {
         ok: true,

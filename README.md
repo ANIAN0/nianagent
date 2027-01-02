@@ -43,6 +43,8 @@ Windows 上可对正在运行的 Moon 执行 `./scripts/measure-memory.ps1 -Root
 
 - 开发 Moon 应用和插件前，在「设置 → 应用开发规范」查看相关[正反示例](src/features/settings/design-guidelines-data.ts)。接口见 [插件 SDK](packages/plugin-sdk) 和 [宿主契约](backend/plugin-contract.mjs)。
 
+共享服务通过 `services.workbench` 协议 2 声明入口、存储目录和独立的 `inspect` 入口。检查程序接收含 `buildId`、`directories` 的 JSON 参数，输出 `version`、`readable`、`writable`。仅安装切换时可执行制品明确声明的 `migrate`，由检查程序返回 `targetVersion`，Moon 负责停机、快照、切换日志与恢复。启动和回退只检查可写性。独立启动的服务由其启动者管理。
+
 新增 shadcn/ui 交互组件时，按对应前端的 `components.json` 获取组件源码，在本地 UI 封装中接入 `@ui-sdk/react` 并保留现有主题和业务接口。
 
 文件用途维护在 `devtools/project-purposes.json`，模块边界维护在 `devtools/project-modules.ts`。

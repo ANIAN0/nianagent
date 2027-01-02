@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
 import { randomUUID } from "node:crypto"
 import { cp, lstat, mkdir, readFile, rename } from "node:fs/promises"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 import { replaceJson } from "./atomic-file.mjs"
 import { check } from "./plugin-primitives.mjs"
 
@@ -9,17 +11,24 @@ const absent = (error) =>
 const transactionId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 const buildId = /^[A-Za-z0-9_-]{1,100}$/
 const phases = ["backing-up", "ready", "migrating", "validating", "restoring"]
-const folders = ["notes", "skills", "sessions"]
+const execute = promisify(execFile)
 
-export const workbenchDataVersion = 4
+export function storeDirectories(root, stores, overrides) {
+  return Object.fromEntries(
+    Object.entries(stores).map(([key, owner]) => [
+      key,
+      overrides[key] ?? join(root, owner),
+    ])
+  )
+}
 
-export function existingWorkbenchData(directory) {
-  const dataDirs = {
-    notes: resolve(directory, "notes-workbench"),
-    skills: resolve(directory, "skill-workbench"),
-    sessions: resolve(directory, "session-workbench"),
-  }
-  return { dataDirs }
+export async function inspectServiceData(release, directories) {
+  const input = JSON.stringify({ directories, buildId: release.buildId })
+  const { stdout } = await execute(process.execPath, [release.inspect, input], {
+    windowsHide: true,
+    encoding: "utf8",
+  })
+  return JSON.parse(stdout)
 }
 
 async function copyDirectory(source, target) {
@@ -57,17 +66,8 @@ export function validateUpgradeIntent(intent) {
   return intent
 }
 
-export function acceptsWorkbenchData(release, version, mode = "write") {
-  if (version === null) return true
-  const range = release
-    ? mode === "read"
-      ? release.readableDataRange
-      : release.writableDataRange
-    : [workbenchDataVersion, workbenchDataVersion]
-  return !!range && version >= range[0] && version <= range[1]
-}
-
-export function createWorkbenchUpgradeStore(directory, dataDirs) {
+export function createWorkbenchUpgradeStore(directory, release, dataDirs) {
+  const folders = Object.keys(dataDirs)
   const backups = join(directory, ".workbench-upgrades")
   const location = async (id) => {
     check(
@@ -90,34 +90,52 @@ export function createWorkbenchUpgradeStore(directory, dataDirs) {
     return result
   }
 
-  async function version(target = undefined) {
-    // During a directory switch, inspect only the store being replaced.
-    if (target && target.module !== "notes") return null
-    const file = join(
-      target?.directory ?? dataDirs.notes,
-      `v${workbenchDataVersion}`,
-      "workbench.db"
-    )
-    const info = await lstat(file).catch(absent)
-    if (!info) return null
-    check(
-      info.isFile() && !info.isSymbolicLink(),
-      "工作台版本数据库必须为真实文件。"
-    )
-    const { DatabaseSync } = await import("node:sqlite")
-    const connection = new DatabaseSync(file, { readOnly: true })
-    try {
-      const value = Number(
-        connection.prepare("PRAGMA user_version").get()?.user_version
-      )
-      check(
-        Number.isSafeInteger(value) && value >= 0,
-        "无法以只读方式确定工作台数据版本。"
-      )
-      return value
-    } finally {
-      connection.close()
+  async function migrate(data, journal) {
+    const intent = validateUpgradeIntent({
+      id: randomUUID(),
+      buildId: release.buildId,
+      beforeVersion: data.version,
+      targetVersion: data.targetVersion,
+      phase: "backing-up",
+    })
+    await journal.set(intent)
+    const phase = async (name) => {
+      intent.phase = name
+      await journal.set(intent, intent.id)
     }
+    const root = await location(intent.id)
+    const snapshot = join(root, "snapshot")
+    await mkdir(snapshot, { recursive: true })
+    const present = []
+    for (const name of folders) {
+      if (await copyDirectory(dataDirs[name], join(snapshot, name)))
+        present.push(name)
+    }
+    await replaceJson(join(root, "complete.json"), {
+      version: data.version,
+      present,
+      directories: dataDirs,
+    })
+    await phase("ready")
+    await phase("migrating")
+    await execute(
+      process.execPath,
+      [
+        release.migrate,
+        JSON.stringify({
+          directories: dataDirs,
+          beforeVersion: data.version,
+          targetVersion: data.targetVersion,
+        }),
+      ],
+      { windowsHide: true }
+    )
+    await phase("validating")
+    const next = await inspectServiceData(release, dataDirs)
+    check(
+      next.writable && next.version === data.targetVersion,
+      "迁移后的数据版本不可写。"
+    )
   }
 
   // Only pending transactions from an interrupted installation can need recovery.
@@ -141,6 +159,11 @@ export function createWorkbenchUpgradeStore(directory, dataDirs) {
     const finished = await complete(intent)
     check(finished, "工作台备份尚未完成。")
     const { root, record } = finished
+    check(
+      folders.every((name) => record.directories[name] === dataDirs[name]),
+      "服务数据目录已变化，请恢复登记的目录后重试。"
+    )
+    const paths = dataDirs
     const stage = join(root, "restore")
     const displaced = join(root, "displaced")
     for (const path of [stage, displaced]) {
@@ -168,7 +191,7 @@ export function createWorkbenchUpgradeStore(directory, dataDirs) {
       await replaceJson(marker, { prepared: true })
     }
     for (const name of folders) {
-      const live = dataDirs[name]
+      const live = paths[name]
       const old = join(displaced, name)
       const prepared = join(stage, name)
       const exists = await lstat(live).catch(absent)
@@ -204,10 +227,11 @@ export function createWorkbenchUpgradeStore(directory, dataDirs) {
       }
     }
     check(
-      (await version()) === intent.beforeVersion,
+      (await inspectServiceData(release, paths)).version ===
+        intent.beforeVersion,
       "恢复后工作台实际数据版本与备份不符。"
     )
   }
 
-  return { version, complete, restore }
+  return { migrate, complete, restore }
 }

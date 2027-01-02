@@ -8,14 +8,13 @@ import { createHash, createHmac, randomBytes } from "node:crypto"
 import { access, mkdir, readFile, unlink, writeFile } from "node:fs/promises"
 import { portIsFree, killProcessTree as killTree } from "./plugin-processes.mjs"
 import {
-  acceptsWorkbenchData,
+  inspectServiceData,
   createWorkbenchUpgradeStore,
-  existingWorkbenchData,
+  storeDirectories,
   validateUpgradeIntent,
 } from "./workbench-upgrade.mjs"
 import { check } from "./plugin-primitives.mjs"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
 import { replaceJson } from "./atomic-file.mjs"
 import { redactSensitive } from "./redact.mjs"
 import { operationError } from "./operation-issue.mjs"
@@ -23,7 +22,6 @@ import {
   workbenchSettingsFile,
   readWorkbenchSettings,
 } from "./workbench-settings.mjs"
-import { activeReleaseFile, readWorkbenchRelease } from "./workbench-paths.mjs"
 import { startWorkbenchRpc } from "./workbench-rpc.mjs"
 
 export const sendJson = (res, status, value) => {
@@ -34,8 +32,6 @@ export const sendJson = (res, status, value) => {
   res.end(JSON.stringify(value ?? {}))
 }
 
-const sharedDir = dirname(fileURLToPath(import.meta.url))
-const repoRoot = resolve(sharedDir, "..")
 const exists = async (path) => {
   try {
     await access(path)
@@ -54,43 +50,14 @@ export function createWorkbenchSupervisor(
   callPlugin,
   applications = () => []
 ) {
-  const { dataDirs } = existingWorkbenchData(plugins)
   const settingsFile = workbenchSettingsFile(plugins)
   const invitations = join(plugins, "workbench-invitations")
   const label = "共享工作台"
-  const packaged = process.env.MOON_DESKTOP_PACKAGED === "1"
   let pluginRelease = null
   let linkToken = ""
   let development = null
   let recovery = null
   let unverifiedData = false
-  const upgrade = createWorkbenchUpgradeStore(plugins, dataDirs)
-  const installedRelease = async () => {
-    if (pluginRelease) return pluginRelease
-    if (packaged) {
-      return readWorkbenchRelease(sharedDir, activeReleaseFile).catch(
-        (error) => {
-          if (
-            error.code === "ENOENT" &&
-            error.path === join(sharedDir, activeReleaseFile)
-          )
-            return null
-          throw error
-        }
-      )
-    }
-    const { workbench } = JSON.parse(
-      await readFile(
-        join(repoRoot, ".dev/official-runtime/current.json"),
-        "utf8"
-      )
-    )
-    if (workbench === "") return null
-    const metadata = JSON.parse(
-      await readFile(join(workbench, "package.json"), "utf8")
-    )
-    return { buildId: metadata.moon.buildId, directory: join(workbench, "app") }
-  }
   const requestHeaders = (candidate = development) => {
     const token = candidate?.token || linkToken
     return token ? { "x-moon-workbench-token": token } : {}
@@ -100,19 +67,14 @@ export function createWorkbenchSupervisor(
     Object.fromEntries(
       applications().map(({ module, directory }) => [module, directory])
     )
-  const effectiveDirs = () => {
-    const current = directories()
-    return Object.fromEntries(
-      Object.entries(dataDirs).map(([key, fallback]) => [
-        key,
-        current[key] || fallback,
-      ])
-    )
-  }
+  const storePaths = (release) =>
+    storeDirectories(plugins, release.stores, directories())
+  const upgrades = (release) =>
+    createWorkbenchUpgradeStore(plugins, release, storePaths(release))
   let guard = ""
   let publishing = Promise.resolve()
   function publishRuntime() {
-    const snapshot = { directories: { ...dataDirs, ...directories() }, guard }
+    const snapshot = { directories: directories(), guard }
     publishing = publishing
       .catch(() => {})
       .then(() => replaceJson(runtimeFile, snapshot))
@@ -120,15 +82,14 @@ export function createWorkbenchSupervisor(
   }
 
   async function checkCompatibleData(release, target = undefined) {
-    const actual = await createWorkbenchUpgradeStore(
-      plugins,
-      effectiveDirs()
-    ).version(target)
+    if (!release) return
+    const paths = storePaths(release)
+    if (target) paths[target.module] = target.directory
+    const data = await inspectServiceData(release, paths)
     check(
-      acceptsWorkbenchData(release, actual),
-      `现有工作台数据版本为 ${actual}，所选构建不可安全写入。`
+      data.writable,
+      `现有工作台数据版本为 ${data.version}，所选构建不可安全写入。`
     )
-    return actual
   }
 
   function pickRelease(release) {
@@ -138,16 +99,21 @@ export function createWorkbenchSupervisor(
   }
 
   async function holdRecovery(intent, release, failure) {
-    const actual = await upgrade.version().catch(() => null)
-    const backup = await upgrade.complete(intent).catch(() => undefined)
+    const data =
+      release &&
+      (await inspectServiceData(release, storePaths(release)).catch(() => null))
+    const backup =
+      release &&
+      (await upgrades(release)
+        .complete(intent)
+        .catch(() => undefined))
     recovery = {
       transactionId: intent.id,
       targetBuildId: intent.buildId,
       phase: intent.phase,
-      ...(actual !== null ? { actualVersion: actual } : {}),
+      ...(data?.version != null ? { actualVersion: data.version } : {}),
       canRestore: Boolean(backup),
-      readable:
-        actual !== null && acceptsWorkbenchData(release, actual, "read"),
+      readable: data?.readable === true,
       reason: failure,
     }
     issue = failure
@@ -380,7 +346,7 @@ export function createWorkbenchSupervisor(
     const identity = body?.developmentId
     check(
       body?.app === "moon-workbench" &&
-        body.protocol === 1 &&
+        body.protocol === 2 &&
         typeof identity === "string" &&
         /^workbench-dev-[a-f0-9]{32}$/.test(identity),
       "该地址不是工作台开发服务，请使用最新启动命令。"
@@ -400,28 +366,30 @@ export function createWorkbenchSupervisor(
 
   function matchingProcess(body, port, candidate, release) {
     const unlinked = candidate && candidate.token !== development?.token
+    const stores = candidate ? body.stores : release.stores
     const matches =
       body?.ok === true &&
       body.app === "moon-workbench" &&
       (!candidate ||
-        (body.protocol === 1 && body.developmentId === candidate.identity)) &&
+        (body.protocol === 2 && body.developmentId === candidate.identity)) &&
       (!release || body.buildId === release.buildId) &&
       [...moduleNames()].every((name) => body.modules?.includes(name)) &&
-      (!pluginRelease || body.protocol === pluginRelease.protocol) &&
-      ((!candidate && !body.projectDataRoot) ||
-        (body.skillManagementVersion === 1 &&
-          typeof body.projectDataRoot === "string" &&
-          relative(body.projectDataRoot, resolve(plugins, "..")) === "")) &&
+      (candidate || body.protocol === release.protocol) &&
+      typeof body.projectDataRoot === "string" &&
+      relative(body.projectDataRoot, resolve(plugins, "..")) === "" &&
       body.port === port &&
-      Object.entries(effectiveDirs()).every(([kind, directory]) => {
-        const actual = body.dataDirs?.[kind]
-        return (
-          typeof actual === "string" &&
-          isAbsolute(actual) &&
-          (relative(actual, directory) === "" ||
-            (unlinked && relative(actual, dataDirs[kind]) === ""))
-        )
-      })
+      Object.entries(storeDirectories(plugins, stores, directories())).every(
+        ([kind, directory]) => {
+          const actual = body.dataDirs?.[kind]
+          return (
+            typeof actual === "string" &&
+            isAbsolute(actual) &&
+            (relative(actual, directory) === "" ||
+              (unlinked &&
+                relative(actual, join(plugins, stores[kind])) === ""))
+          )
+        }
+      )
     return matches && Number.isSafeInteger(body.pid) && body.pid > 0
       ? body.pid
       : null
@@ -433,7 +401,7 @@ export function createWorkbenchSupervisor(
     candidate = development
   ) => {
     try {
-      const release = candidate ? null : await installedRelease()
+      const release = candidate ? null : pluginRelease
       if (!candidate && !release) return false
       let body
       if (candidate) {
@@ -457,7 +425,7 @@ export function createWorkbenchSupervisor(
     Boolean(await probeInstance(port, timeoutMs))
 
   const startChild = async (port) => {
-    const release = await installedRelease()
+    const release = pluginRelease
     if (!release)
       throw Object.assign(
         new Error(
@@ -466,8 +434,7 @@ export function createWorkbenchSupervisor(
         { category: "config_error" }
       )
     await checkCompatibleData(pluginRelease)
-    const standaloneEntry =
-      pluginRelease?.entry ?? resolve(sharedDir, release.directory, "server.js")
+    const standaloneEntry = release.entry
     if (!(await exists(standaloneEntry)))
       throw Object.assign(new Error(`缺少工作台制品入口：${standaloneEntry}`), {
         category: "config_error",
@@ -923,19 +890,14 @@ export function createWorkbenchSupervisor(
     withIdle,
     releaseUnused,
     async checkDirectory(module, directory) {
-      if (Object.hasOwn(dataDirs, module))
+      if (pluginRelease && Object.hasOwn(pluginRelease.stores, module))
         await checkCompatibleData(pluginRelease, { module, directory })
     },
     get developmentConnected() {
       return !!development
     },
     async installedBuildId() {
-      try {
-        return (await installedRelease())?.buildId ?? ""
-      } catch (error) {
-        if (error.code === "ENOENT") return ""
-        throw error
-      }
+      return pluginRelease?.buildId ?? ""
     },
     async dependencyStatus() {
       const installedBuildId = await this.installedBuildId()
@@ -1017,7 +979,7 @@ export function createWorkbenchSupervisor(
               matchingProcess(result.body, port, result.candidate, null),
               "工作台数据目录或模块与当前 Moon 不匹配，请检查开发服务的数据目录。"
             )
-            await checkCompatibleData(null)
+            check(result.body.data.writable, "开发工作台不能写入当前数据版本。")
             check(
               result.body.activeWrites === 0,
               "开发工作台仍有写请求或后台任务，请稍后重试。"
@@ -1118,14 +1080,33 @@ export function createWorkbenchSupervisor(
           !development && !(external && running),
           "请先断开自启工作台再切换共享构建。"
         )
-        await checkCompatibleData(release)
         const previous = pluginRelease
         const previousToken = linkToken
         const restart = !!child
         if (restart) await stopIdleChild()
+        let migrating = false
         try {
+          if (release) {
+            const data = await inspectServiceData(release, storePaths(release))
+            if (!data.writable) {
+              check(
+                journal && release.migrate && data.targetVersion != null,
+                `现有工作台数据版本为 ${data.version}，所选构建不可安全写入。`
+              )
+              check(
+                await portIsFree(settings.port),
+                "迁移前请停止外部工作台服务。"
+              )
+              migrating = true
+              await upgrades(release).migrate(data, journal)
+            }
+          }
           pickRelease(release)
-          if (group || (release && restart && moduleNames().size)) {
+          if (
+            group ||
+            migrating ||
+            (release && restart && moduleNames().size)
+          ) {
             adopt(await connect(settings.port))
             attempted = true
           }
@@ -1154,6 +1135,11 @@ export function createWorkbenchSupervisor(
           await stopChild()
           pickRelease(previous)
           linkToken = previousToken
+          if (migrating) {
+            const pending = await journal.pending()
+            if (pending) await holdRecovery(pending, release, error.message)
+            throw error
+          }
           if (restart) {
             try {
               await checkCompatibleData(previous)
@@ -1186,6 +1172,7 @@ export function createWorkbenchSupervisor(
         }
         unverifiedData = false
         if (action === "restore" || intent.phase === "restoring") {
+          const upgrade = upgrades(release)
           check(await upgrade.complete(intent), "工作台备份未完成，无法恢复。")
           intent = { ...intent, phase: "restoring" }
           await journal.set(intent, intent.id)
@@ -1205,9 +1192,9 @@ export function createWorkbenchSupervisor(
             return "blocked"
           }
         }
-        let actual
+        let data
         try {
-          actual = await upgrade.version()
+          data = await inspectServiceData(release, storePaths(release))
         } catch (error) {
           await holdRecovery(
             intent,
@@ -1219,16 +1206,16 @@ export function createWorkbenchSupervisor(
         }
         if (
           ["backing-up", "ready"].includes(intent.phase) &&
-          actual === intent.beforeVersion &&
+          data.version === intent.beforeVersion &&
           action === "startup"
         ) {
           await journal.set(undefined, intent.id)
           return "previous"
         }
         if (
-          release &&
-          actual === intent.targetVersion &&
-          acceptsWorkbenchData(release, actual)
+          release?.buildId === intent.buildId &&
+          data.version === intent.targetVersion &&
+          data.writable
         ) {
           pickRelease(release)
           try {
@@ -1320,7 +1307,7 @@ export function createWorkbenchSupervisor(
           statusLabel: recovery ? "等待迁移恢复" : labels[errorCategory],
           ...(recovery ? { recovery } : {}),
           ...(development
-            ? { developmentId: development.identity, protocol: 1 }
+            ? { developmentId: development.identity, protocol: 2 }
             : pluginRelease && {
                 buildId: pluginRelease.buildId,
                 protocol: pluginRelease.protocol,

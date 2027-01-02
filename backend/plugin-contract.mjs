@@ -27,6 +27,7 @@ const uniqueList = (items, validate, label) => {
 const hostFeatures = Object.freeze({
   "pages.local": "1.0.0",
   "pages.workbench": "1.0.0",
+  "service.shared": "2.0.0",
   "process.supervise": "1.0.0",
   "ui.management": "1.0.0",
   "intents.dispatch": "1.0.0",

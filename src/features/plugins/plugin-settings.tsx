@@ -84,7 +84,7 @@ import {
   navigatePlugin,
   openPluginEntry,
   openPluginSettings,
-  openWorkbenchPage,
+  openNavigationTarget,
   packagePlugin,
   refreshPlugins,
   reportPluginRenderFailure,
@@ -939,7 +939,11 @@ export function PluginWorkbench({ active }: { active: boolean }) {
           onSettings: (id) => navigatePlugin({ kind: "config", pluginId: id }),
         })
       )
-    if (page.host === "workbench" || page.host === "native" || page.host === "local")
+    if (
+      page.host === "workbench" ||
+      page.host === "native" ||
+      page.host === "local"
+    )
       void run()
     else guardPluginDraft(run)
   }
@@ -1127,7 +1131,10 @@ export function PluginWorkbench({ active }: { active: boolean }) {
             disabled={!!pendingByPluginId[base?.id ?? "moon-workbench"]}
             onClick={() =>
               void apply(() =>
-                openWorkbenchPage(base?.id ?? "moon-workbench", "home")
+                openNavigationTarget({
+                  pluginId: base?.id ?? "moon-workbench",
+                  pageId: "home",
+                })
               )
             }
           >

@@ -257,22 +257,8 @@ export class PluginHost {
     this.intentRouter = createIntentRouter({
       capabilityRegistry: this.capabilityRegistry,
       wakeAndCall,
-      openWorkbenchPage: (
-        pluginId,
-        pageId,
-        signal,
-        expected,
-        expectedWeb,
-        context
-      ) =>
-        this.openWorkbenchPage(
-          pluginId,
-          pageId,
-          signal,
-          expected,
-          expectedWeb,
-          context
-        ),
+      resolveNavigation: (target, signal) =>
+        this.resolveNavigation(target, signal),
     })
     this.pluginObserver = createPluginObserver({
       entries: this.entries,
@@ -1970,6 +1956,22 @@ export class PluginHost {
     expectedWeb,
     context
   ) {
+    const result = await this.resolveNavigation(
+      { pluginId, pageId, context },
+      signal,
+      expected,
+      expectedWeb
+    )
+    check(result.url, "请选择已声明的工作台页面。")
+    return result
+  }
+
+  async resolveNavigation(
+    { pluginId, pageId, context },
+    signal,
+    expected,
+    expectedWeb
+  ) {
     this.assertLocalManagement()
     await this.initialize()
     signal?.throwIfAborted()
@@ -1992,21 +1994,18 @@ export class PluginHost {
     }
     const page =
       entry?.backendBuild?.standalone && pageId === "home"
-        ? { path: "/" }
+        ? { host: "workbench", path: "/" }
         : entry &&
           mergePluginContributions(
             entry.manifest,
             entry.webBuild?.manifest
-          ).find(
-            (item) =>
-              item.kind === "page" &&
-              item.id === pageId &&
-              item.host === "workbench"
-          )
+          ).find((item) => item.kind === "page" && item.id === pageId)
     check(
       entry?.enabled && entry.state === "active" && page,
-      "请启用插件并选择已声明的工作台页面。"
+      "请启用插件并选择已声明的页面。"
     )
+    if (page.host !== "workbench")
+      return { pluginId, pageId, context, host: page.host }
     check(await this.workbenchAvailable(), "请先更新并启用共享工作台插件。")
     const generation = entry.generation
     if (this.runPolicy(entry)) await entry.application?.warm?.()
@@ -2266,6 +2265,8 @@ export class PluginHost {
 
   workbenchJournal(buildId, previousBuildId, signal) {
     return {
+      pending: async () =>
+        (await this.builds.selection("moon-workbench")).pendingTarget,
       set: (intent, expected) =>
         this.builds.updatePending("moon-workbench", intent, { expected }),
       commit: () =>
@@ -2283,7 +2284,11 @@ export class PluginHost {
         )
       ).standalone
     } catch {
-      // Recovery can still restore the snapshot if the candidate is missing.
+      // A missing candidate cannot be selected. Restore with the installed service.
+      const previous = await readPluginBuild(
+        this.builds.release("moon-workbench", selection.buildId)
+      )
+      target = previous.standalone
     }
     return this.workbench.reconcileUpgrade(
       intent,
@@ -3104,36 +3109,29 @@ export class PluginHost {
                   )
                     return
                   check(ownsOverlay, "浮窗提供者已变更。")
-                  if (action === "session.open") {
-                    check(
-                      typeof params?.id === "string" &&
-                        /^[a-zA-Z0-9:_-]{8,160}$/.test(params.id),
-                      "无效的会话标识。"
+                  if (action === "page.open") {
+                    const result = await this.intentRouter.dispatch(
+                      {
+                        callerId: entry.id,
+                        capability: params.capability,
+                        openPage: {
+                          pageId: params.pageId,
+                          context: params.context,
+                        },
+                      },
+                      entry.runtime.scope.signal
                     )
-                    const sessions = [...this.entries.values()].find(
-                      (item) =>
-                        item.enabled &&
-                        item.state === "active" &&
-                        item.manifest?.workbenchModule === "sessions"
-                    )
-                    check(sessions, "请先启用会话工作台。")
-                    const sessionGeneration = sessions.generation
-                    await sessions.application?.warm?.()
-                    const { url } = await this.workbench.openPage(
-                      "/sessions/" + encodeURIComponent(params.id)
-                    )
+                    check(result.ok, result.message)
+                    check(result.data.url, "该页面需要在 Moon 窗口中打开。")
                     check(
                       ownsOverlay && entry.generation === generation,
                       "浮窗提供者已变更。"
                     )
-                    check(
-                      sessions.state === "active" &&
-                        sessions.generation === sessionGeneration,
-                      "会话工作台已变化，请重试。"
-                    )
-                    return overlayPanel("browser.open", { url })
+                    return overlayPanel("browser.open", {
+                      url: result.data.url,
+                    })
                   }
-                  check(action !== "browser.open", "请使用会话打开入口。")
+                  check(action !== "browser.open", "请使用已声明的页面入口。")
                   if (
                     action === "hotkeys.enable" ||
                     action === "hotkeys.disable"
@@ -3658,7 +3656,9 @@ export class PluginHost {
       cliCommands: Object.keys(entry.backendBuild?.cli || {}),
       staticService: Boolean(entry.backendBuild?.staticRoot),
       hostFeatures: negotiatedFeatures(
-        entry.webBuild?.manifest ?? entry.manifest?.webRequirements ?? entry.manifest
+        entry.webBuild?.manifest ??
+          entry.manifest?.webRequirements ??
+          entry.manifest
       ),
       webApiVersion: 1,
       effects: entry.manifest?.effects || [],
