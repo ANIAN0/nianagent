@@ -29,6 +29,13 @@ const hostFeatures = Object.freeze({
   "pages.workbench": "1.0.0",
   "service.shared": "2.0.0",
   "process.supervise": "1.0.0",
+  "desktop.hotkey": "1.0.0",
+  "desktop.selection": "1.0.0",
+  "desktop.capture": "1.0.0",
+  "desktop.overlay": "1.0.0",
+  "desktop.clipboard": "1.0.0",
+  "desktop.notification": "1.0.0",
+  "desktop.dialog": "1.0.0",
   "ui.management": "1.0.0",
   "intents.dispatch": "1.0.0",
   "resources.resolve": "1.0.0",
@@ -138,6 +145,28 @@ export function validatePluginManifest(moon, metadata) {
     contributions === undefined || record(contributions),
     "插件清单 contributions 无效。"
   )
+  uniqueList(
+    contributions?.hotkeys,
+    (item) =>
+      record(item) &&
+      text(item.id) &&
+      text(item.title) &&
+      /^[a-z][a-z0-9.-]{0,127}$/.test(item.id) &&
+      moon.appRuntime === "on-demand-process" &&
+      capabilities?.backend?.includes("desktop.hotkey") &&
+      (item.input === undefined
+        ? text(item.operation)
+        : ["selection", "capture"].includes(item.input) &&
+          capabilities.backend.includes("desktop." + item.input)),
+    "contributions.hotkeys"
+  )
+  if (contributions?.restore)
+    check(
+      contributions.hotkeys?.length &&
+        text(contributions.restore.operation) &&
+        /^[a-zA-Z0-9_-]+\.json$/.test(contributions.restore.marker),
+      "插件恢复入口需声明数据目录内的标记文件和操作。"
+    )
   uniqueList(
     contributions?.pages,
     (page) =>

@@ -10,7 +10,7 @@ import { McpService } from "./mcp.mjs"
 import { SessionService } from "./sessions.mjs"
 import { MaterialService } from "./materials.mjs"
 import { WorkspaceService } from "./workspaces.mjs"
-import { pickNativeDirectory } from "./native-directory.mjs"
+import { pickNativeDirectory, pickNativeFiles } from "./native-directory.mjs"
 import { ConversationStore } from "./conversation-store.mjs"
 import { ConversationCatalogService } from "./conversation-catalog.mjs"
 import { ConversationService } from "./conversations.mjs"
@@ -153,7 +153,10 @@ export class MoonServices {
       },
       workspaces: {
         list: (signal) => self.workspaces.list(signal),
-        pickDirectory: (signal) => pickNativeDirectory(signal),
+      },
+      dialog: {
+        pickDirectory: pickNativeDirectory,
+        pickFiles: pickNativeFiles,
       },
     })
     recordStep("plugins")

@@ -329,14 +329,6 @@ pub fn control_panel(
     let params = &command["params"];
     match command["action"].as_str() {
         Some("destroy") => destroy_panel(app, &runtime),
-        #[cfg(windows)]
-        Some("hotkeys.enable" | "hotkeys.disable") => {
-            app.state::<crate::hotkeys::Hotkeys>().configure(
-                crate::hotkeys::Group::Overlay,
-                command["action"] == "hotkeys.enable",
-                generation,
-            )
-        }
         Some("approvals.open") => {
             crate::desktop_inbox::navigate(app, "approvals", serde_json::Value::Null)
         }
@@ -580,7 +572,7 @@ fn overlay_provider(plugins: &serde_json::Value) -> Option<&serde_json::Value> {
     let mut providers = plugins["plugins"].as_array()?.iter().filter(|plugin| {
         plugin["capabilities"]["backend"]
             .as_array()
-            .is_some_and(|names| names.iter().any(|name| name == "desktop.petOverlay"))
+            .is_some_and(|names| names.iter().any(|name| name == "desktop.overlay"))
     });
     providers
         .clone()

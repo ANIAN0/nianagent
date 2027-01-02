@@ -430,8 +430,9 @@ export interface PluginHostContext<TConfig = Record<string, unknown>> {
     params: Record<string, unknown>,
     options: import("../packages/plugin-sdk/observe.mjs").ObserveOptions
   ): Promise<import("../packages/plugin-sdk/observe.mjs").ObserveSubscription>
-  workspaces?: {
+  dialog?: {
     pickDirectory(signal?: AbortSignal): Promise<string | null>
+    pickFiles(signal?: AbortSignal): Promise<string[] | null>
   }
   mcp?: {
     personal(): Promise<{ path: string; names: string[] }>
@@ -454,15 +455,29 @@ export interface PluginHostContext<TConfig = Record<string, unknown>> {
     operations: Partial<Record<"status", Omit<PluginOperation, "execute">>>
   ): PluginWorkbench
   diagnostics?: { append(event: Record<string, unknown>): Promise<unknown> }
-  setTranslationEnabled?(enabled: boolean): Promise<unknown>
-  setScreenPinHotkeysEnabled?(enabled: boolean): Promise<unknown>
-  onScreenPinHotkey?(listener: (action: number | "restore") => void): () => void
+  onHotkey?(listener: (operation: string) => void): () => void
+  onClipboardText?(listener: (text: string) => void): () => void
+  onDesktopInput?(
+    handler: (input: {
+      id: number
+      revision?: string
+      text: string
+      sourceKind?: "capturePlan" | "screenshot" | "cancel"
+      imageBase64?: string
+    }) => Promise<void | {
+      captureMode?: "text" | "image" | "both"
+      revision?: string
+      translated?: string
+      channel?: string
+      langLabel?: string
+      sourceText?: string
+    }>
+  ): () => void
   onOverlayAction?(listener: (event: unknown) => void): () => void
   agentActivitySummary?(): Promise<unknown>
   onAgentRunFinished?(listener: (event: unknown) => void): () => void
   onAgentActivityChange?(listener: (summary: unknown) => void): () => void
   overlayPanel?(action: string, params?: object): Promise<unknown>
-  workbenchSessionUrl?(path: string): Promise<string>
 }
 export type ActivatePlugin<TConfig = Record<string, unknown>> = (
   host: PluginHostContext<TConfig>

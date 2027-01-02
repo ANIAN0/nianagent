@@ -320,7 +320,7 @@ export function createWorkbenchSupervisor(
     return `http://127.0.0.1:${port}`
   }
 
-  const verifiedSessionUrl = async (path) => {
+  const verifiedPageUrl = async (path) => {
     check(
       !changing && !recovery && !unverifiedData,
       "请等待共享工作台切换或恢复完成。"
@@ -1253,7 +1253,6 @@ export function createWorkbenchSupervisor(
     },
     forModule,
     resolvedBaseUrl,
-    verifiedSessionUrl,
     notifyAvailability,
     get availableForEvents() {
       return running && !changing && !closed
@@ -1265,7 +1264,7 @@ export function createWorkbenchSupervisor(
     async openPage(path) {
       if (!(await ensureRunning()))
         throw new Error(issue || "共享工作台未就绪，请检查服务状态。")
-      const url = new URL(await verifiedSessionUrl(path))
+      const url = new URL(await verifiedPageUrl(path))
       return { url: url.href }
     },
     /** @param {{ port?: number, revision?: number }} input */

@@ -13,7 +13,6 @@ type Shortcut = {
   group: string
   binding?: string | null
   defaultBinding?: string | null
-  active: boolean
   issue?: string | null
 }
 
@@ -223,11 +222,6 @@ export function ShortcutSettings() {
                           <div className="text-sm font-medium wrap-anywhere">
                             {row.label}
                           </div>
-                          {!row.active && (
-                            <div className="text-xs text-muted-foreground">
-                              启用对应插件后生效
-                            </div>
-                          )}
                           {isRecording && (
                             <div
                               role="status"

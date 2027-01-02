@@ -3,23 +3,6 @@ let send
 const pending = new Map()
 const requestListeners = new Set()
 
-export function createTranslationDelivery() {
-  const listeners = new Set()
-  return {
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => listeners.delete(listener)
-    },
-    async deliver(request, warm, active) {
-      if (!active()) return
-      await warm()
-      if (!active()) return
-      if (!listeners.size) throw new Error("划词翻译执行器未订阅翻译请求。")
-      for (const listener of listeners) listener(request)
-    },
-  }
-}
-
 export function connectTranslationHost(write) {
   send = write
 }

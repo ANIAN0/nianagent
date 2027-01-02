@@ -16,83 +16,41 @@ use windows_sys::Win32::{
 
 const CHANGE: u32 = WM_APP + 80;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Group {
-    Core,
-    Translation,
-    Capture,
-    Overlay,
-}
-
+#[derive(Clone, Deserialize)]
 struct Spec {
-    id: &'static str,
-    label: &'static str,
-    group: Group,
-    default: Option<&'static str>,
+    id: String,
+    label: String,
+    default: Option<String>,
+    input: Option<String>,
+    owner: String,
+    group: String,
+    #[serde(skip)]
+    generation: u64,
 }
 
-const SPECS: [Spec; 10] = [
-    Spec {
-        id: "tasks.launcher",
-        label: "快捷启动",
-        group: Group::Core,
-        default: None,
-    },
-    Spec {
-        id: "main.toggle",
-        label: "显示 / 隐藏 Moon",
-        group: Group::Core,
-        default: None,
-    },
-    Spec {
-        id: "translate.selection",
-        label: "划词翻译",
-        group: Group::Translation,
-        default: Some("Alt+1"),
-    },
-    Spec {
-        id: "capture.region",
-        label: "截图标注",
-        group: Group::Capture,
-        default: Some("F1"),
-    },
-    Spec {
-        id: "capture.paste",
-        label: "剪贴板贴图，无图片时恢复最近关闭的贴图",
-        group: Group::Capture,
-        default: Some("F3"),
-    },
-    Spec {
-        id: "capture.visibility",
-        label: "显示 / 隐藏贴图",
-        group: Group::Capture,
-        default: Some("Shift+F3"),
-    },
-    Spec {
-        id: "capture.disable-pass-through",
-        label: "关闭全部贴图的点击穿透",
-        group: Group::Capture,
-        default: Some("Ctrl+Alt+F3"),
-    },
-    Spec {
-        id: "pet.panel",
-        label: "唤起 / 收起浮窗面板",
-        group: Group::Overlay,
-        default: Some("Alt+Space"),
-    },
-    Spec {
-        id: "pet.shape",
-        label: "切换按钮 / 桌宠形态",
-        group: Group::Overlay,
-        default: None,
-    },
-    Spec {
-        id: "translate.screenshot",
-        label: "截图翻译",
-        group: Group::Translation,
-        default: Some("Alt+2"),
-    },
-];
+fn core_shortcuts() -> BTreeMap<usize, Spec> {
+    [
+        ("tasks.launcher", "快捷启动"),
+        ("main.toggle", "显示 / 隐藏 Moon"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (id, label))| {
+        (
+            index,
+            Spec {
+                id: id.into(),
+                label: label.into(),
+                group: "Moon".into(),
+                default: None,
+                input: None,
+                owner: String::new(),
+                generation: 0,
+            },
+        )
+    })
+    .collect()
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Chord(u32, u32);
@@ -155,22 +113,17 @@ struct Preferences {
 }
 
 impl Preferences {
-    fn binding(&self, spec: &Spec) -> Option<&str> {
+    fn binding<'a>(&'a self, spec: &'a Spec) -> Option<&'a str> {
         self.bindings
-            .get(spec.id)
-            .map_or(spec.default, |value| value.as_deref())
+            .get(&spec.id)
+            .map_or(spec.default.as_deref(), |value| value.as_deref())
     }
 
-    fn validate(&self) -> Result<(), String> {
-        for id in self.bindings.keys() {
-            if !SPECS.iter().any(|spec| spec.id == id) {
-                return Err("快捷键功能不存在。".into());
-            }
-        }
+    fn validate(&self, specs: &BTreeMap<usize, Spec>) -> Result<(), String> {
         let mut used = BTreeMap::new();
-        for spec in &SPECS {
+        for spec in specs.values() {
             if let Some(value) = self.binding(spec) {
-                if let Some(other) = used.insert(Chord::parse(value)?, spec.label) {
+                if let Some(other) = used.insert(Chord::parse(value)?, &spec.label) {
                     return Err(format!(
                         "「{other}」和「{}」不能同时使用 {value}，请更换快捷键。",
                         spec.label
@@ -185,12 +138,11 @@ impl Preferences {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Shortcut {
-    id: &'static str,
-    label: &'static str,
-    group: &'static str,
+    id: String,
+    label: String,
+    group: String,
     binding: Option<String>,
-    default_binding: Option<&'static str>,
-    active: bool,
+    default_binding: Option<String>,
     issue: Option<String>,
 }
 
@@ -198,22 +150,24 @@ struct Registry {
     file: PathBuf,
     preferences: Preferences,
     load_issue: Option<String>,
-    active_groups: BTreeMap<Group, u64>,
+    specs: BTreeMap<usize, Spec>,
+    input_owner: Option<u64>,
     registered: BTreeMap<usize, Chord>,
     problems: BTreeMap<usize, String>,
     recording: Option<usize>,
     translation: crate::selection_translate::Listener,
-    deliveries: BTreeMap<Group, tauri::async_runtime::JoinHandle<()>>,
+    deliveries: BTreeMap<String, tauri::async_runtime::JoinHandle<()>>,
     app: AppHandle,
 }
 
 impl Registry {
     fn new(file: PathBuf, app: AppHandle) -> Self {
+        let specs = core_shortcuts();
         let loaded: Result<Preferences, String> = match std::fs::read(&file) {
             Ok(bytes) => serde_json::from_slice::<Preferences>(&bytes)
                 .map_err(|_| "快捷键配置无法读取。".into())
                 .and_then(|value| {
-                    value.validate()?;
+                    value.validate(&specs)?;
                     Ok(value)
                 }),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -230,29 +184,35 @@ impl Registry {
                 let raw = std::fs::read(&file)
                     .ok()
                     .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
-                for spec in &SPECS {
-                    if let Some(value) = raw.as_ref().and_then(|v| v["bindings"].get(spec.id)) {
+                for spec in specs.values() {
+                    if let Some(value) = raw
+                        .as_ref()
+                        .and_then(|v| v["bindings"].get(spec.id.as_str()))
+                    {
                         if value.is_null() {
-                            recovered.bindings.insert(spec.id.into(), None);
+                            recovered.bindings.insert(spec.id.clone(), None);
                         } else if let Some(name) = value.as_str() {
                             if let Ok(chord) = Chord::parse(name) {
                                 if seen.insert(chord, ()).is_none() {
-                                    recovered.bindings.insert(spec.id.into(), Some(name.into()));
+                                    recovered
+                                        .bindings
+                                        .insert(spec.id.clone(), Some(name.into()));
                                 } else {
-                                    recovered.bindings.insert(spec.id.into(), None);
+                                    recovered.bindings.insert(spec.id.clone(), None);
                                 }
                             }
                         }
                     }
                 }
-                for spec in &SPECS {
-                    if !recovered.bindings.contains_key(spec.id)
+                for spec in specs.values() {
+                    if !recovered.bindings.contains_key(&spec.id)
                         && spec
                             .default
+                            .as_deref()
                             .and_then(|n| Chord::parse(n).ok())
                             .is_some_and(|chord| seen.insert(chord, ()).is_some())
                     {
-                        recovered.bindings.insert(spec.id.into(), None);
+                        recovered.bindings.insert(spec.id.clone(), None);
                     }
                 }
                 (
@@ -266,7 +226,8 @@ impl Registry {
             preferences,
             load_issue,
             app,
-            active_groups: BTreeMap::from([(Group::Core, 0)]),
+            specs,
+            input_owner: None,
             registered: BTreeMap::new(),
             problems: BTreeMap::new(),
             recording: None,
@@ -298,11 +259,13 @@ impl Registry {
     }
 
     fn reconcile(&mut self) {
-        for (i, spec) in SPECS.iter().enumerate() {
-            let desired = (self.recording.is_none()
-                && self.active_groups.contains_key(&spec.group))
-            .then(|| self.preferences.binding(spec))
-            .flatten();
+        for i in self.specs.keys().copied().collect::<Vec<_>>() {
+            let spec = &self.specs[&i];
+            let desired = self
+                .recording
+                .is_none()
+                .then(|| self.preferences.binding(spec))
+                .flatten();
             let parsed = desired.and_then(|value| Chord::parse(value).ok());
             let desired = desired.map(str::to_owned);
             if desired.is_none() {
@@ -315,6 +278,7 @@ impl Registry {
             if let Some((chord, name)) = parsed.zip(desired) {
                 match Self::register(i, chord, &name) {
                     Ok(()) => {
+                        self.problems.remove(&i);
                         self.registered.insert(i, chord);
                     }
                     Err(error) => {
@@ -328,42 +292,79 @@ impl Registry {
         }
     }
 
-    fn group(&mut self, group: Group, enabled: bool, generation: u64) -> Result<(), String> {
+    fn configure(
+        &mut self,
+        owner: String,
+        specs: Vec<Spec>,
+        generation: u64,
+    ) -> Result<(), String> {
         if self
-            .active_groups
-            .get(&group)
-            .is_some_and(|&current| current > generation)
+            .specs
+            .values()
+            .any(|spec| spec.owner == owner && spec.generation > generation)
         {
             return Ok(());
         }
-        if enabled {
-            if group == Group::Translation {
-                self.translation.configure(true, Some(self.app.clone()))?;
-            }
-            self.active_groups.insert(group, generation);
-            for (i, _) in SPECS
-                .iter()
-                .enumerate()
-                .filter(|(_, spec)| spec.group == group)
+        for spec in &specs {
+            if self
+                .specs
+                .values()
+                .any(|s| s.id == spec.id && s.owner != owner)
             {
-                self.problems.remove(&i);
+                return Err(format!("快捷键标识已占用：{}", spec.id));
             }
-        } else {
-            self.active_groups.remove(&group);
-            if group == Group::Translation {
-                self.translation.configure(false, None)?;
+            if let Some(value) = self.preferences.binding(spec) {
+                Chord::parse(value)?;
             }
         }
+        let removed: Vec<_> = self
+            .specs
+            .iter()
+            .filter(|(_, s)| s.owner == owner)
+            .map(|(&i, _)| i)
+            .collect();
+        for index in removed {
+            self.unregister(index);
+            self.problems.remove(&index);
+            self.specs.remove(&index);
+        }
+        if specs.is_empty() {
+            self.deliveries.remove(&owner);
+        }
+        let mut index = 2;
+        for mut spec in specs {
+            while self.specs.contains_key(&index) {
+                index += 1;
+            }
+            spec.generation = generation;
+            self.specs.insert(index, spec);
+        }
         self.reconcile();
-        // A plugin can remain active even when any one of its bindings is occupied.
+        Ok(())
+    }
+
+    fn input(&mut self, enabled: bool, generation: u64) -> Result<(), String> {
+        if self.input_owner.is_some_and(|current| current > generation) {
+            return Ok(());
+        }
+        self.translation
+            .configure(enabled, enabled.then(|| self.app.clone()))?;
+        self.input_owner = enabled.then_some(generation);
         Ok(())
     }
 
     fn stop_owner(&mut self, generation: u64) {
-        for group in [Group::Translation, Group::Capture, Group::Overlay] {
-            if self.active_groups.get(&group) == Some(&generation) {
-                let _ = self.group(group, false, generation);
-            }
+        let owners: std::collections::BTreeSet<_> = self
+            .specs
+            .values()
+            .filter(|s| s.generation == generation && !s.owner.is_empty())
+            .map(|s| s.owner.clone())
+            .collect();
+        for owner in owners {
+            let _ = self.configure(owner, Vec::new(), generation);
+        }
+        if self.input_owner == Some(generation) {
+            let _ = self.input(false, generation);
         }
     }
 
@@ -384,27 +385,28 @@ impl Registry {
     }
 
     fn update(&mut self, id: String, binding: Option<String>, reset: bool) -> Result<(), String> {
-        let (i, spec) = SPECS
+        let (&i, spec) = self
+            .specs
             .iter()
-            .enumerate()
             .find(|(_, spec)| spec.id == id)
             .ok_or("快捷键功能不存在。")?;
+        let spec = spec.clone();
         let mut next = self.preferences.clone();
         if reset {
             next.bindings.remove(&id);
         } else {
             next.bindings.insert(id, binding);
         }
-        next.validate()?;
+        next.validate(&self.specs)?;
         self.recording(false)?;
-        let previous = self.preferences.binding(spec);
-        let proposed = next.binding(spec);
+        let previous = self.preferences.binding(&spec);
+        let proposed = next.binding(&spec);
         if previous != proposed || self.load_issue.is_some() {
             if self.load_issue.is_some() {
                 if std::fs::read(&self.file)
                     .ok()
                     .and_then(|bytes| serde_json::from_slice::<Preferences>(&bytes).ok())
-                    .is_some_and(|loaded| loaded.validate().is_ok())
+                    .is_some_and(|loaded| loaded.validate(&self.specs).is_ok())
                 {
                     return Err(
                         "原配置现在可以读取，请重新打开 Moon 后再修改，避免覆盖有效快捷键。".into(),
@@ -417,9 +419,7 @@ impl Registry {
                     .map_err(|_| "原快捷键文件无法备份，未覆盖。请检查文件权限后重新打开 Moon。")?;
             }
             self.unregister(i);
-            let checked = if let Some(name) =
-                proposed.filter(|_| self.active_groups.contains_key(&spec.group))
-            {
+            let checked = if let Some(name) = proposed {
                 let chord = Chord::parse(name)?;
                 Self::register(i, chord, name).map(|()| self.registered.insert(i, chord))
             } else {
@@ -446,21 +446,14 @@ impl Registry {
     }
 
     fn list(&self) -> Vec<Shortcut> {
-        SPECS
+        self.specs
             .iter()
-            .enumerate()
-            .map(|(i, spec)| Shortcut {
-                id: spec.id,
-                label: spec.label,
-                group: match spec.group {
-                    Group::Core => "Moon",
-                    Group::Translation => "划词翻译",
-                    Group::Capture => "截图标注",
-                    Group::Overlay => "桌面浮窗",
-                },
+            .map(|(&i, spec)| Shortcut {
+                id: spec.id.clone(),
+                label: spec.label.clone(),
+                group: spec.group.clone(),
                 binding: self.preferences.binding(spec).map(str::to_owned),
-                default_binding: spec.default,
-                active: self.active_groups.contains_key(&spec.group),
+                default_binding: spec.default.clone(),
                 issue: self
                     .problems
                     .get(&i)
@@ -474,11 +467,12 @@ impl Registry {
         if self.registered.get(&i) != Some(&chord) {
             return;
         }
-        match SPECS[i].group {
-            Group::Core => {
+        let spec = self.specs[&i].clone();
+        match spec.input.as_deref() {
+            _ if spec.owner.is_empty() => {
                 let app = self.app.clone();
                 if let Err(error) = self.app.run_on_main_thread(move || {
-                    if SPECS[i].id == "tasks.launcher" {
+                    if spec.id == "tasks.launcher" {
                         if let Err(e) = crate::desktop_inbox::navigate(
                             &app,
                             "launcher",
@@ -506,40 +500,29 @@ impl Registry {
                     report_delivery(&self.app, error.to_string());
                 }
             }
-            Group::Translation => {
-                if SPECS[i].id == "translate.screenshot" {
-                    self.translation.trigger_screenshot();
-                } else {
-                    self.translation.trigger();
-                }
-            }
-            Group::Capture | Group::Overlay => {
-                let action = match SPECS[i].id {
-                    "capture.region" => Some(1u8),
-                    "capture.paste" => Some(2),
-                    "capture.visibility" => Some(3),
-                    "capture.disable-pass-through" => Some(4),
-                    _ => None,
-                };
+            Some("capture") => self.translation.trigger_screenshot(),
+            Some("selection") => self.translation.trigger(),
+            _ => {
                 let app = self.app.clone();
-                let group = SPECS[i].group;
-                let Some(&generation) = self.active_groups.get(&group) else {
-                    return;
-                };
+                let group = spec.owner.clone();
+                let generation = spec.generation;
                 let previous = self.deliveries.remove(&group);
                 let next = tauri::async_runtime::spawn(async move {
                     if let Some(task) = previous {
                         let _ = task.await;
                     }
-                    let _=tauri::async_runtime::spawn_blocking(move || {
-                        let payload=match action {
-                            Some(n)=>serde_json::json!({"operation":"$screenPinHotkey","action":n}),
-                            None=>serde_json::json!({"operation":"$petOverlayAction","action":SPECS[i].id}),
-                        };
-                        if let Err(err)=app.state::<crate::models::ModelBackend>().send_hotkey(generation,&payload) {
-                            report_delivery(&app,err);
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        let payload = serde_json::json!({
+                            "operation": "$desktopHotkey", "owner": spec.owner, "id": spec.id
+                        });
+                        if let Err(err) = app
+                            .state::<crate::models::ModelBackend>()
+                            .send_hotkey(generation, &payload)
+                        {
+                            report_delivery(&app, err);
                         }
-                    }).await;
+                    })
+                    .await;
                 });
                 self.deliveries.insert(group, next);
             }
@@ -569,7 +552,7 @@ fn report_delivery(app: &AppHandle, error: String) {
 
 impl Drop for Registry {
     fn drop(&mut self) {
-        for i in 0..SPECS.len() {
+        for i in self.registered.keys().copied().collect::<Vec<_>>() {
             self.unregister(i);
         }
     }
@@ -669,8 +652,18 @@ impl Hotkeys {
         })
     }
 
-    pub fn configure(&self, group: Group, enabled: bool, generation: u64) -> Result<(), String> {
-        self.run(move |registry| registry.group(group, enabled, generation))?
+    pub fn configure(&self, value: &serde_json::Value, generation: u64) -> Result<(), String> {
+        let owner = value["owner"]
+            .as_str()
+            .ok_or("缺少快捷键所属插件。")?
+            .to_owned();
+        let specs =
+            serde_json::from_value(value["shortcuts"].clone()).map_err(|e| e.to_string())?;
+        self.run(move |registry| registry.configure(owner, specs, generation))?
+    }
+
+    pub fn input(&self, enabled: bool, generation: u64) -> Result<(), String> {
+        self.run(move |registry| registry.input(enabled, generation))?
     }
 
     pub fn deliver_translation_result(

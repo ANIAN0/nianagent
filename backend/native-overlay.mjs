@@ -49,8 +49,6 @@ export function overlayPanel(action, params = {}) {
       "main.open",
       "browser.open",
       "approvals.open",
-      "hotkeys.enable",
-      "hotkeys.disable",
       "bubble.update",
       "bubble.hide",
       "typing.enable",
@@ -61,7 +59,6 @@ export function overlayPanel(action, params = {}) {
   return requestOverlay(
     { action, params },
     action === "destroy" ||
-      action === "hotkeys.disable" ||
       action === "bubble.hide" ||
       action === "typing.disable"
   )

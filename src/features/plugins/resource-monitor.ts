@@ -7,7 +7,7 @@ import {
   subscribePluginByCapability,
 } from "./plugin-store"
 
-const PET_OVERLAY_CAPABILITY = "desktop.petOverlay"
+const PET_OVERLAY_CAPABILITY = "desktop.overlay"
 
 function sampleFrameRate(signal: AbortSignal) {
   if (document.hidden || signal.aborted) return Promise.resolve(-1)

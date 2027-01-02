@@ -13,14 +13,17 @@ export const capabilityPolicy = Object.freeze({
   "projects.read": ["backend", "standard"],
   "projects.write": ["backend", "privileged"],
   capabilities: ["backend", "standard"],
-  "workspaces.pickDirectory": ["backend", "standard"],
   materials: ["backend", "standard"],
   "mcp.manage": ["backend", "privileged"],
   "workbench.host": ["backend", "privileged"],
   "diagnostics.write": ["backend", "standard"],
-  "desktop.translation": ["backend", "privileged"],
-  "desktop.screenPin": ["backend", "privileged"],
-  "desktop.petOverlay": ["backend", "privileged"],
+  "desktop.hotkey": ["backend", "privileged"],
+  "desktop.capture": ["backend", "privileged"],
+  "desktop.selection": ["backend", "privileged"],
+  "desktop.overlay": ["backend", "privileged"],
+  "desktop.clipboard": ["backend", "privileged"],
+  "desktop.notification": ["backend", "standard"],
+  "desktop.dialog": ["backend", "standard"],
   "web.files": ["web", "standard"],
   "web.runtimeSnapshot": ["web", "privileged"],
 })
@@ -123,28 +126,26 @@ export function createPluginRuntime(entry, common, privileged) {
         }
       : {}),
     ...(has("mcp.manage") && { mcp: privileged.mcp }),
-    ...(has("workspaces.pickDirectory") && {
-      workspaces: { pickDirectory: common.workspaces?.pickDirectory },
+    ...(has("desktop.dialog") && {
+      dialog: common.dialog,
     }),
     ...(has("materials") && { materials: common.materials }),
     ...(has("workbench.host") && { workbench: privileged.workbench }),
     ...(has("diagnostics.write") && { diagnostics: privileged.diagnostics }),
-    ...(has("desktop.translation") && {
-      setTranslationEnabled: privileged.setTranslationEnabled,
-      onTranslationRequest: privileged.onTranslationRequest,
-      replyTranslation: privileged.replyTranslation,
+    ...((has("desktop.selection") || has("desktop.capture")) && {
+      onDesktopInput: privileged.onDesktopInput,
+      replyDesktopInput: privileged.replyDesktopInput,
     }),
-    ...(has("desktop.screenPin") && {
-      setScreenPinHotkeysEnabled: privileged.setScreenPinHotkeysEnabled,
-      onScreenPinHotkey: privileged.onScreenPinHotkey,
+    ...(has("desktop.hotkey") && { onHotkey: privileged.onHotkey }),
+    ...(has("desktop.clipboard") && {
+      onClipboardText: privileged.onClipboardText,
     }),
-    ...(has("desktop.petOverlay") && {
+    ...(has("desktop.overlay") && {
       onOverlayAction: privileged.onOverlayAction,
       agentActivitySummary: privileged.agentActivitySummary,
       onAgentRunFinished: privileged.onAgentRunFinished,
       onAgentActivityChange: privileged.onAgentActivityChange,
       overlayPanel: privileged.overlayPanel,
-      workbenchSessionUrl: privileged.workbenchSessionUrl,
     }),
     ...(interPluginCall.size > 0 && {
       dispatch(operation, input, signal) {

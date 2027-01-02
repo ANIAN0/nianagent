@@ -195,75 +195,39 @@ async function activate(options) {
   }
   const desktopCapabilities = grants.desktop
     ? {
-        ...(grants.desktop.setTranslationEnabled
-          ? { setTranslationEnabled: grants.desktop.setTranslationEnabled }
-          : {}),
-        ...(grants.desktop.subscribeTranslationRequest
-          ? {
-              onTranslationRequest: (handler, options = {}) => {
-                const sub = subscribeHostEvent(
-                  "translationRequest",
-                  grants.desktop.subscribeTranslationRequest
-                )
-                return sub((request) => {
-                  if (request.sourceKind === "cancel" && !options.capturePlan)
-                    return
-                  void Promise.resolve()
-                    .then(() =>
-                      request.sourceKind === "capturePlan" &&
-                      !options.capturePlan
-                        ? { captureMode: "both" }
-                        : handler(request)
-                    )
-                    .then(
-                      (translated) =>
-                        grants.desktop.replyTranslation?.(request.id, {
-                          captureMode: translated?.captureMode,
-                          revision: translated?.revision,
-                          translated:
-                            typeof translated === "string"
-                              ? translated
-                              : String(translated?.translated ?? ""),
-                          channel:
-                            translated && typeof translated === "object"
-                              ? String(translated.channel ?? "")
-                              : "",
-                          langLabel:
-                            translated && typeof translated === "object"
-                              ? String(translated.langLabel ?? "")
-                              : "",
-                          sourceText:
-                            translated && typeof translated === "object"
-                              ? String(translated.sourceText ?? "")
-                              : "",
-                        }),
-                      (error) =>
-                        grants.desktop.replyTranslation?.(request.id, {
-                          error:
-                            error instanceof Error
-                              ? error.message
-                              : String(error),
-                        })
-                    )
-                    .catch(() => {})
-                })
-              },
+        ...(grants.desktop.subscribeDesktopInput && {
+          onDesktopInput(handler) {
+            const subscribe = subscribeHostEvent(
+              "desktopInput",
+              grants.desktop.subscribeDesktopInput
+            )
+            const handle = async (request) => {
+              let result
+              try {
+                result = await handler(request)
+              } catch (error) {
+                result = {
+                  error: error instanceof Error ? error.message : String(error),
+                }
+              }
+              if (result !== undefined)
+                await grants.desktop.replyDesktopInput(request.id, result)
             }
-          : {}),
-        ...(grants.desktop.setScreenPinHotkeysEnabled
-          ? {
-              setScreenPinHotkeysEnabled:
-                grants.desktop.setScreenPinHotkeysEnabled,
-            }
-          : {}),
-        ...(grants.desktop.subscribeScreenPinHotkey
-          ? {
-              onScreenPinHotkey: subscribeHostEvent(
-                "screenPinHotkey",
-                grants.desktop.subscribeScreenPinHotkey
-              ),
-            }
-          : {}),
+            return subscribe((request) => void handle(request).catch(() => {}))
+          },
+        }),
+        ...(grants.desktop.subscribeHotkey && {
+          onHotkey: subscribeHostEvent(
+            "hotkey",
+            grants.desktop.subscribeHotkey
+          ),
+        }),
+        ...(grants.desktop.subscribeClipboardText && {
+          onClipboardText: subscribeHostEvent(
+            "clipboardText",
+            grants.desktop.subscribeClipboardText
+          ),
+        }),
         ...(grants.desktop.subscribeOverlayAction
           ? {
               onOverlayAction: subscribeHostEvent(
@@ -293,9 +257,6 @@ async function activate(options) {
           : {}),
         ...(grants.desktop.overlayPanel
           ? { overlayPanel: grants.desktop.overlayPanel }
-          : {}),
-        ...(grants.desktop.workbenchSessionUrl
-          ? { workbenchSessionUrl: grants.desktop.workbenchSessionUrl }
           : {}),
       }
     : {}

@@ -67,6 +67,10 @@ Windows 上可对正在运行的 Moon 执行 `./scripts/measure-memory.ps1 -Root
 
 清单的 `requires.host` 和 `optional.host` 分别声明必需和可选接口的 semver 范围。市场和宿主使用同一版本表。前端读取 `sdk.host.features`，后台读取 `host.features`，只返回本入口声明且可用的接口名称。实际访问仍按 capabilities 分配，进程是否就绪由调用方查询。
 
+全局快捷键由插件在 `contributions.hotkeys` 声明，宿主按启用周期注册，设置按稳定的 `id` 保存。声明 `desktop.hotkey` 后，普通快捷键的 `operation` 交给 `host.onHotkey`。原生输入使用 `input` 指定 `selection` 或 `capture`，另需声明相应能力，由 `host.onDesktopInput` 接收。文件和目录选择使用 `desktop.dialog` 的 `host.dialog.pickFiles` 和 `host.dialog.pickDirectory`。
+
+页面目标使用 `{ pluginId, pageId, context }`。桌面提醒由宿主补充发送方 ID，`target` 标识同一条提醒，页面参数放在 `context`。工作台从 `moonContext` 读取上下文，应用内页面通过 `navigationTarget` 读取。共享工作台协议 2 在 `services.workbench` 中声明入口、存储目录和 `inspect`，有数据迁移时才提供 `migrate`。制品判断数据是否可写，宿主负责停止服务、备份和切换。
+
 插件前端公开类型位于 `packages/plugin-sdk/web.d.ts`。官方插件包位于插件仓库的 `plugins/` 与 `packages/plugin-apps/`。
 
 从设置中的“对外 MCP 共享”启用网关、设置固定端口、选择共享工具并复制 Codex/DSH 配置。可为每个 Agent 分配独立凭据，按需显示、轮换或撤销。会话绑定凭据身份。工作台 publish_version/open_version 返回不含访问凭据的固定版本深链（`#v2?draft=&version=&compare=`），聊天交付卡片和插件详情可直接打开页面。本机浏览器访问工作台无需登录。工作台校验 Host 和请求来源，写入笔记、Skill 等业务数据需同源请求或有效的本机服务凭据。调用 Moon 宿主能力需单独通过 RPC 鉴权。

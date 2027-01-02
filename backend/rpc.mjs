@@ -4,10 +4,10 @@ import {
   acceptTranslationReply,
 } from "./native-translation.mjs"
 import {
-  connectScreenPinHost,
-  closeScreenPinHost,
-  acceptScreenPinMessage,
-} from "./native-screen-pin.mjs"
+  connectHotkeyHost,
+  closeHotkeyHost,
+  acceptHotkeyMessage,
+} from "./native-hotkeys.mjs"
 import {
   connectOverlayHost,
   closeOverlayHost,
@@ -297,7 +297,7 @@ function send(value) {
 }
 connectDirectoryHost(send)
 connectTranslationHost(send)
-connectScreenPinHost(send)
+connectHotkeyHost(send)
 connectOverlayHost(send)
 logStartupTiming("nodeToEntry", entryEvaluatedAt)
 logStartupTiming("entryToRpcReady", performance.now() - entryEvaluatedAt)
@@ -311,7 +311,7 @@ input.on("line", (line) => {
   }
   if (
     acceptTranslationReply(request) ||
-    acceptScreenPinMessage(request) ||
+    acceptHotkeyMessage(request) ||
     acceptOverlayMessage(request) ||
     acceptDirectoryReply(request)
   )
@@ -387,7 +387,7 @@ input.on("close", async () => {
   closing = true
   closeDirectoryHost()
   closeTranslationHost()
-  closeScreenPinHost()
+  closeHotkeyHost()
   closeOverlayHost()
   for (const controller of pending.values()) controller.abort()
   await service?.close()

@@ -87,7 +87,7 @@ pub fn pet_overlay_approvals(app: AppHandle) -> Result<(), String> {
 }
 
 pub fn notice(app: &AppHandle, event: &Value) -> bool {
-    if event["type"] != "plugin-event" || event["event"] != "workbench.notice" {
+    if event["type"] != "plugin-event" || event["event"] != "desktop.notification" {
         return false;
     }
     let data = &event["payload"];

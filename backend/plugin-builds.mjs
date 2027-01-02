@@ -496,10 +496,7 @@ async function validatePackageMetadata(directory, metadata, allowIncompatible) {
       check(
         moon.desktopActivation === "host" &&
           moon.appRuntime === "on-demand-process" &&
-          Array.isArray(moon.capabilities?.backend) &&
-          moon.capabilities.backend.some((cap) =>
-            ["desktop.translation", "desktop.screenPin"].includes(cap)
-          ),
+          moon.contributions?.hotkeys?.length,
         "宿主桌面开关要求按需进程和已声明的桌面能力。"
       )
     }

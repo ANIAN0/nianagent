@@ -378,7 +378,7 @@ impl ModelBackend {
             std::thread::spawn(move || {
                 for line in BufReader::new(output).lines().map_while(Result::ok) {
                     if let Ok(value) = serde_json::from_str::<Value>(&line) {
-                        if value["operation"] == "$screenPinHotkeys" {
+                        if value["operation"] == "$desktopHotkeys" {
                             let id = value["id"].clone();
                             #[cfg(windows)]
                             {
@@ -386,17 +386,11 @@ impl ModelBackend {
                                     .as_ref()
                                     .and_then(|app| app.try_state::<crate::hotkeys::Hotkeys>())
                                     .ok_or_else(|| "快捷键中心未就绪。".to_owned())
-                                    .and_then(|hotkeys| {
-                                        hotkeys.configure(
-                                            crate::hotkeys::Group::Capture,
-                                            value["enabled"].as_bool() == Some(true),
-                                            my_generation,
-                                        )
-                                    });
+                                    .and_then(|hotkeys| hotkeys.configure(&value, my_generation));
                                 let _ = write_message(
                                     &host_input,
                                     &json!({
-                                        "operation": "$screenPinHotkeysReply",
+                                        "operation": "$desktopHotkeysReply",
                                         "id": id, "error": result.err(),
                                     }),
                                 );
@@ -406,10 +400,10 @@ impl ModelBackend {
                                 let _ = write_message(
                                     &host_input,
                                     &json!({
-                                        "operation": "$screenPinHotkeysReply",
+                                        "operation": "$desktopHotkeysReply",
                                         "id": id,
                                         "error": if value["enabled"].as_bool() == Some(true) {
-                                            Some("截图贴图需要 Windows 桌面。")
+                                            Some("全局快捷键需要 Windows 桌面。")
                                         } else {
                                             None
                                         },
@@ -427,8 +421,7 @@ impl ModelBackend {
                                     .and_then(|app| app.try_state::<crate::hotkeys::Hotkeys>())
                                     .ok_or_else(|| "快捷键中心未就绪。".to_owned())
                                     .and_then(|hotkeys| {
-                                        hotkeys.configure(
-                                            crate::hotkeys::Group::Translation,
+                                        hotkeys.input(
                                             value["enabled"].as_bool() == Some(true),
                                             my_generation,
                                         )

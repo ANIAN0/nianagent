@@ -24,7 +24,7 @@ const allowed = {
   intents: new Set(["dispatch"]),
   resources: new Set(["resolve", "resolveMany"]),
   observe: new Set(["start", "stop"]),
-  workspaces: new Set(["pickDirectory"]),
+  dialog: new Set(["pickDirectory", "pickFiles"]),
   materials: new Set(["selection", "prepare"]),
   mcp: new Set([
     "cleanupEvidence",
@@ -40,43 +40,35 @@ const allowed = {
   diagnostics: new Set(["append"]),
   workbench: new Set(["connection", "status", "quiesce", "resume", "close"]),
   desktop: new Set([
-    "setTranslationEnabled",
-    "subscribeTranslationRequest",
-    "replyTranslation",
-    "setScreenPinHotkeysEnabled",
-    "subscribeScreenPinHotkey",
+    "subscribeDesktopInput",
+    "replyDesktopInput",
+    "subscribeClipboardText",
+    "subscribeHotkey",
     "subscribeOverlayAction",
     "subscribeAgentRunFinished",
     "subscribeAgentActivity",
     "agentActivitySummary",
     "overlayPanel",
-    "workbenchSessionUrl",
   ]),
   host: new Set(["dispatch"]),
 }
 
 const desktopCapabilityKey = {
-  setTranslationEnabled: "setTranslationEnabled",
-  subscribeTranslationRequest: "onTranslationRequest",
-  replyTranslation: "replyTranslation",
-  setScreenPinHotkeysEnabled: "setScreenPinHotkeysEnabled",
-  subscribeScreenPinHotkey: "onScreenPinHotkey",
+  subscribeDesktopInput: "onDesktopInput",
+  replyDesktopInput: "replyDesktopInput",
+  subscribeClipboardText: "onClipboardText",
+  subscribeHotkey: "onHotkey",
   subscribeOverlayAction: "onOverlayAction",
   subscribeAgentRunFinished: "onAgentRunFinished",
   subscribeAgentActivity: "onAgentActivityChange",
   agentActivitySummary: "agentActivitySummary",
   overlayPanel: "overlayPanel",
-  workbenchSessionUrl: "workbenchSessionUrl",
 }
 
-const desktopSwitches = new Set([
-  "setTranslationEnabled",
-  "setScreenPinHotkeysEnabled",
-])
-
 const desktopEvents = {
-  subscribeTranslationRequest: "translationRequest",
-  subscribeScreenPinHotkey: "screenPinHotkey",
+  subscribeDesktopInput: "desktopInput",
+  subscribeHotkey: "hotkey",
+  subscribeClipboardText: "clipboardText",
   subscribeOverlayAction: "overlayAction",
   subscribeAgentRunFinished: "agentRunFinished",
   subscribeAgentActivity: "agentActivity",
@@ -121,7 +113,6 @@ export function createProcessApplication(build, runtime, options) {
   const desktopSubscriptions = new Set()
   const consumerObservations = new Map()
   const providerObservations = new Map()
-  const workerSwitches = new WeakMap()
   let workbenchSupervisor
   let taskSummary = []
   let lastContext
@@ -434,16 +425,10 @@ export function createProcessApplication(build, runtime, options) {
               packet.key === "exec" &&
               runtime.closeExec) ||
               (packet.group === "desktop" &&
-                desktopSwitches.has(packet.key) &&
-                packet.args?.[0] === false) ||
-              (packet.group === "desktop" &&
                 packet.key === "overlayPanel" &&
-                [
-                  "destroy",
-                  "hotkeys.disable",
-                  "typing.disable",
-                  "bubble.hide",
-                ].includes(packet.args?.[0])) ||
+                ["destroy", "typing.disable", "bubble.hide"].includes(
+                  packet.args?.[0]
+                )) ||
               (packet.group === "workbench" &&
                 (packet.key === "close" ||
                   (packet.key === "connection" && packet.args?.[0] === true))))
@@ -454,12 +439,9 @@ export function createProcessApplication(build, runtime, options) {
           ])
           if (packet.group !== "processes" || packet.key !== "stop")
             signal.throwIfAborted()
-          const requiresLocal = [
-            "projects",
-            "workspaces",
-            "mcp",
-            "host",
-          ].includes(packet.group)
+          const requiresLocal = ["projects", "dialog", "mcp", "host"].includes(
+            packet.group
+          )
           check(
             !requiresLocal || original?.context?.source === "local",
             "此宿主能力需要本机操作上下文。"
@@ -595,33 +577,6 @@ export function createProcessApplication(build, runtime, options) {
               return supervisor[packet.key](...args)
             }
             if (packet.group === "desktop") {
-              const panelHotkey =
-                packet.key === "overlayPanel" &&
-                ["hotkeys.enable", "hotkeys.disable"].includes(args[0])
-              // Overlay shortcuts belong to the enabled provider, across worker restarts.
-              if (panelHotkey && options.overlay) return
-              if (desktopSwitches.has(packet.key) || panelHotkey) {
-                const owner = workerSwitches.get(handle)
-                check(owner && !owner.exited, "桌面插件进程已退出。")
-                const key = panelHotkey ? "overlayHotkeys" : packet.key
-                const enabled = panelHotkey
-                  ? args[0] === "hotkeys.enable"
-                  : args[0]
-                check(typeof enabled === "boolean", "桌面开关参数无效。")
-                const apply = panelHotkey
-                  ? (value) =>
-                      caps.overlayPanel(
-                        value ? "hotkeys.enable" : "hotkeys.disable"
-                      )
-                  : caps[key]
-                owner.switches.set(key, apply)
-                return options.switchControl.setWorkerSwitch(
-                  key,
-                  owner,
-                  enabled,
-                  apply
-                )
-              }
               if (Object.hasOwn(desktopEvents, packet.key)) {
                 const stop = caps[desktopCapabilityKey[packet.key]]((value) => {
                   try {
@@ -632,11 +587,9 @@ export function createProcessApplication(build, runtime, options) {
                     })
                   } catch (error) {
                     if (
-                      ["translationRequest", "screenPinHotkey"].includes(
+                      ["desktopInput", "hotkey"].includes(
                         desktopEvents[packet.key]
-                      ) ||
-                      (desktopEvents[packet.key] === "overlayAction" &&
-                        ["pet.panel", "pet.shape"].includes(value?.action))
+                      )
                     )
                       throw error
                     // Worker exited.
@@ -717,23 +670,6 @@ export function createProcessApplication(build, runtime, options) {
           onQuiesce: "stop",
           startupTimeoutMs: options.timeout,
           async ready(handle, signal) {
-            const owner = options.switchControl?.createSwitchOwner(
-              build.id,
-              caps.generation
-            )
-            if (owner) workerSwitches.set(handle, owner)
-            const releaseSwitches = () => {
-              if (!owner) return
-              owner.exited = true
-              for (const [key, apply] of owner.switches) {
-                void options.switchControl
-                  .setWorkerSwitch(key, owner, false, apply)
-                  .catch((error) => {
-                    status = `桌面开关释放失败：${String(error.message || error)}`
-                  })
-              }
-            }
-            void handle.done.then(releaseSwitches, releaseSwitches)
             handle.stdin?.on("error", () => {})
             handle.onLine((line) => receive(handle, line))
             void handle.done.then(() =>

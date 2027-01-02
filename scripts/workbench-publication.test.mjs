@@ -6,10 +6,10 @@ import test from "node:test"
 import { setTimeout as delay } from "node:timers/promises"
 import { PluginHost } from "../backend/plugin-host.mjs"
 import {
-  connectScreenPinHost,
-  acceptScreenPinMessage,
-  closeScreenPinHost,
-} from "../backend/native-screen-pin.mjs"
+  connectHotkeyHost,
+  acceptHotkeyMessage,
+  closeHotkeyHost,
+} from "../backend/native-hotkeys.mjs"
 import {
   connectTranslationHost,
   acceptTranslationReply,
@@ -186,10 +186,10 @@ for (const restore of [false, true]) {
       const pid = process.env.MOON_DESKTOP_PID
       process.env.MOON_DESKTOP_PID = String(process.pid)
       const switches = []
-      connectScreenPinHost((packet) => {
-        switches.push(["screenPin", packet.enabled])
-        acceptScreenPinMessage({
-          operation: "$screenPinHotkeysReply",
+      connectHotkeyHost((packet) => {
+        switches.push([packet.owner.split(":")[0], packet.enabled])
+        acceptHotkeyMessage({
+          operation: "$desktopHotkeysReply",
           id: packet.id,
         })
       })
@@ -201,7 +201,7 @@ for (const restore of [false, true]) {
         })
       })
       t.after(() => {
-        closeScreenPinHost()
+        closeHotkeyHost()
         closeTranslationHost()
         if (pid === undefined) delete process.env.MOON_DESKTOP_PID
         else process.env.MOON_DESKTOP_PID = pid
@@ -222,7 +222,7 @@ for (const restore of [false, true]) {
         join(root, "fixture.mjs"),
         `
       export async function activate(host) {
-        host.onScreenPinHotkey?.(action => host.emit("received", action))
+        host.onHotkey?.(action => host.emit("received", action))
         return { async close() {} }
       }
     `
@@ -235,13 +235,37 @@ for (const restore of [false, true]) {
         ]) {
           const manifest = {
             entries: { app: "fixture.mjs" },
+            name: id,
             capabilities: {
-              backend: [
+              backend:
                 cap === "translation"
-                  ? "desktop.translation"
-                  : "desktop.screenPin",
-              ],
+                  ? ["desktop.hotkey", "desktop.selection"]
+                  : ["desktop.hotkey"],
             },
+            contributions:
+              cap === "translation"
+                ? {
+                    hotkeys: [
+                      {
+                        id: "translate.selection",
+                        title: "选区",
+                        input: "selection",
+                      },
+                    ],
+                  }
+                : {
+                    hotkeys: [
+                      {
+                        id: "capture.region",
+                        title: "截图",
+                        operation: "region",
+                      },
+                    ],
+                    restore: {
+                      marker: "desktop-restore.json",
+                      operation: "restore",
+                    },
+                  },
             desktopActivation: "host",
             appRuntime: "on-demand-process",
             operations: {},
@@ -273,12 +297,17 @@ for (const restore of [false, true]) {
         }
         assert.deepEqual(switches, [
           ["translation", true],
-          ["screenPin", true],
+          ["selection-translate", true],
+          ["screen-pin", true],
         ])
         if (!restore)
-          acceptScreenPinMessage({ operation: "$screenPinHotkey", action: 1 })
+          acceptHotkeyMessage({
+            operation: "$desktopHotkey",
+            owner: "screen-pin:" + entries[1].generation,
+            id: "capture.region",
+          })
         for (let i = 0; !delivered.length && i < 200; i++) await delay(10)
-        assert.deepEqual(delivered, [restore ? "restore" : 1])
+        assert.deepEqual(delivered, [restore ? "restore" : "region"])
         for (
           let i = 0;
           entries[1].application.status() !== "按需启动" && i < 200;
@@ -290,8 +319,9 @@ for (const restore of [false, true]) {
         for (const entry of entries.reverse())
           await entry.runtime?.close(() => entry.application?.close())
       }
-      assert.deepEqual(switches.slice(2), [
-        ["screenPin", false],
+      assert.deepEqual(switches.slice(3).sort(), [
+        ["screen-pin", false],
+        ["selection-translate", false],
         ["translation", false],
       ])
     }

@@ -65,14 +65,17 @@ const capabilityLabels = new Map([
   ["processes.closeExec", "在关闭时执行清理命令"],
   ["projects.read", "读取项目列表"],
   ["projects.write", "注册和注销项目"],
-  ["workspaces.pickDirectory", "打开系统目录选择器"],
   ["materials", "读取和准备会话素材"],
   ["mcp.manage", "管理和验证 MCP 配置"],
   ["workbench.host", "托管共享工作台服务"],
   ["diagnostics.write", "写入诊断日志"],
-  ["desktop.translation", "管理划词翻译"],
-  ["desktop.screenPin", "管理贴图热键和事件"],
-  ["desktop.petOverlay", "管理桌宠浮层和活动订阅"],
+  ["desktop.selection", "读取当前选区"],
+  ["desktop.capture", "截取屏幕区域"],
+  ["desktop.hotkey", "注册全局快捷键"],
+  ["desktop.overlay", "管理桌面浮窗和活动订阅"],
+  ["desktop.clipboard", "订阅剪贴板文本"],
+  ["desktop.notification", "发送桌面提醒"],
+  ["desktop.dialog", "打开文件和目录选择器"],
   ["web.files", "查看、打开和导出会话产物"],
   ["web.runtimeSnapshot", "读取插件运行状态快照"],
 ])
@@ -685,14 +688,14 @@ export function PluginDetail({
           ownsConfiguration &&
           (hasSettingsPage ? Boolean(SettingsPage) && !webError : Boolean(page))
         ) && (
-        <ConfigurationEditor
-          plugin={plugin}
-          pending={busy}
-          draft={configuration}
-          onDraft={onDraft}
-          onSave={onSave}
-        />
-      )}
+          <ConfigurationEditor
+            plugin={plugin}
+            pending={busy}
+            draft={configuration}
+            onDraft={onDraft}
+            onSave={onSave}
+          />
+        )}
 
       <section
         className="grid gap-4 rounded-xl border bg-card p-5"

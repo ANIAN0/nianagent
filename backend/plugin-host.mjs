@@ -9,13 +9,8 @@ import {
   setTranslationEnabled,
   onTranslationRequest,
   sendTranslationResult,
-  createTranslationDelivery,
 } from "./native-translation.mjs"
-import {
-  setScreenPinHotkeysEnabled,
-  onScreenPinHotkey,
-  createScreenPinDelivery,
-} from "./native-screen-pin.mjs"
+import { configureHotkeys, createDesktopDelivery } from "./native-hotkeys.mjs"
 import { onOverlayAction, overlayPanel } from "./native-overlay.mjs"
 import { loadPiSdk } from "./pi-sdk.mjs"
 import { watch } from "node:fs"
@@ -1047,7 +1042,7 @@ export class PluginHost {
 
   async pickBuildDirectory(signal) {
     this.assertLocalManagement()
-    return (await this.ports.workspaces.pickDirectory(signal)) || null
+    return (await this.ports.dialog.pickDirectory(signal)) || null
   }
 
   checkBuildExpectation(entry, generation, webGeneration) {
@@ -2934,7 +2929,7 @@ export class PluginHost {
           await mkdir(directory, { recursive: true })
           if (inactive()) return
           const workbenchKind = entry.manifest?.workbenchModule
-          const overlay = capabilities.backend?.includes("desktop.petOverlay")
+          const overlay = capabilities.backend?.includes("desktop.overlay")
           const workbenchState = () => ({
             operation: "$workbenchModules",
             running: this.workbench.availableForEvents,
@@ -2961,7 +2956,7 @@ export class PluginHost {
             dispatch: (operation, input, signal) =>
               this.dispatchFromPlugin(operation, input, signal),
             materials: this.ports.materials,
-            workspaces: this.ports.workspaces,
+            dialog: this.ports.dialog,
             capabilityRegistry: this.capabilityRegistry,
             intentRouter: this.intentRouter,
             resourceResolver: this.resourceResolver,
@@ -2989,8 +2984,9 @@ export class PluginHost {
                 })
                 return
               }
-              if (event === "workbench.notice") {
+              if (event === "desktop.notification") {
                 if (
+                  !capabilities.backend?.includes("desktop.notification") ||
                   typeof payload?.target !== "string" ||
                   !/^[\w.-]{1,128}$/.test(payload.target) ||
                   typeof payload.message !== "string" ||
@@ -3001,16 +2997,14 @@ export class PluginHost {
                     entry.manifest,
                     entry.webBuild?.manifest
                   ).some(
-                    (item) =>
-                      item.kind === "page" &&
-                      item.host === "workbench" &&
-                      item.id === payload.pageId
+                    (item) => item.kind === "page" && item.id === payload.pageId
                   )
                 )
                   return
                 payload = {
                   pageId: payload.pageId,
                   target: payload.target,
+                  context: payload.context,
                   message: payload.message.trim(),
                   revision: payload.revision,
                   resolved: payload.resolved === true,
@@ -3023,7 +3017,7 @@ export class PluginHost {
                   type: "plugin-event",
                   pluginId: entry.id,
                   ...(overlay && { generation }),
-                  ...(event === "workbench.notice" && {
+                  ...(event === "desktop.notification" && {
                     generation,
                     webGeneration: entry.webGeneration,
                   }),
@@ -3035,25 +3029,20 @@ export class PluginHost {
           }
           const hostDesktop =
             entry.backendBuild && entry.manifest.desktopActivation === "host"
-          const delivery =
-            hostDesktop && capabilities.backend?.includes("desktop.screenPin")
-              ? createScreenPinDelivery()
-              : undefined
-          const translationDelivery =
-            hostDesktop && capabilities.backend?.includes("desktop.translation")
-              ? createTranslationDelivery()
-              : undefined
+          const hotkeys = entry.manifest.contributions?.hotkeys
+          const delivery = hotkeys?.length ? createDesktopDelivery() : undefined
+          const inputDelivery = hotkeys?.some((item) => item.input)
+            ? createDesktopDelivery()
+            : undefined
           entry.runtime = createPluginRuntime(entry, common, {
-            setTranslationEnabled: hostDesktop
-              ? undefined
-              : setTranslationEnabled,
-            onTranslationRequest:
-              translationDelivery?.subscribe ?? onTranslationRequest,
-            replyTranslation: sendTranslationResult,
-            setScreenPinHotkeysEnabled: hostDesktop
-              ? undefined
-              : setScreenPinHotkeysEnabled,
-            onScreenPinHotkey: delivery?.subscribe ?? onScreenPinHotkey,
+            onDesktopInput: inputDelivery?.subscribe,
+            replyDesktopInput: inputDelivery && sendTranslationResult,
+            onHotkey: delivery?.subscribe,
+            onClipboardText: (listener) =>
+              onOverlayAction((message) => {
+                if (message.operation === "$petOverlayClipboard")
+                  listener(message.text)
+              }),
             onOverlayAction: (listener) => {
               check(
                 ownsOverlay && !overlayListener,
@@ -3121,11 +3110,6 @@ export class PluginHost {
                     })
                   }
                   check(action !== "browser.open", "请使用已声明的页面入口。")
-                  if (
-                    action === "hotkeys.enable" ||
-                    action === "hotkeys.disable"
-                  )
-                    return
                   if (action === "main.open" && params?.route === "project") {
                     const project = await this.petProjectForTarget(
                       params.projectId,
@@ -3176,7 +3160,6 @@ export class PluginHost {
                   )
                 }
               : undefined,
-            workbenchSessionUrl: this.workbench.verifiedSessionUrl,
             workbench: (operations) =>
               workbenchKind
                 ? this.workbench.forModule(workbenchKind, operations)
@@ -3197,11 +3180,10 @@ export class PluginHost {
               scope.phase === "active" &&
               !this.closed &&
               !this.frozen
-            let pending = Promise.resolve()
             let unsubscribe
             let stopModules
             await switches.enablePluginSwitch(
-              "overlayHotkeys",
+              "desktop.overlay",
               owner,
               async (enabled) => {
                 ownsOverlay = enabled
@@ -3209,43 +3191,19 @@ export class PluginHost {
                   unsubscribe?.()
                   stopModules?.()
                   overlayListener = undefined
-                  const results = await Promise.allSettled([
-                    overlayPanel("hotkeys.disable"),
-                    overlayPanel("destroy"),
-                  ])
-                  const errors = results
-                    .filter((r) => r.status === "rejected")
-                    .map((r) => safeError(r.reason))
-                  if (errors.length) throw new Error(errors.join("。"))
+                  await overlayPanel("destroy")
                   return
                 }
                 unsubscribe = onOverlayAction((message) => {
-                  if (!available()) return
-                  if (!["pet.panel", "pet.shape"].includes(message.action)) {
+                  if (
+                    available() &&
+                    message.operation !== "$petOverlayClipboard"
+                  )
                     overlayListener?.(message)
-                    return
-                  }
-                  pending = pending
-                    .then(async () => {
-                      if (!available()) return
-                      if (!entry.application && entry.starting)
-                        await entry.starting
-                      if (!available()) return
-                      const target = entry.application ?? application
-                      await target?.warm?.()
-                      if (!available()) return
-                      check(overlayListener, "桌面浮窗尚未就绪。")
-                      overlayListener(message)
-                    })
-                    .catch((error) => {
-                      if (available())
-                        common.emit("desktop.error", safeError(error))
-                    })
                 })
                 stopModules = this.workbench.observeAvailability(() => {
                   if (available()) overlayListener?.(workbenchState())
                 })
-                await overlayPanel("hotkeys.enable")
               },
               scope
             )
@@ -3266,27 +3224,26 @@ export class PluginHost {
                 timeout,
                 policy: this.runPolicy(entry),
                 overlay,
-                switchControl: this.ports.switchControl,
               }
             )
-            if (hostDesktop) {
+            if (delivery) {
               const scope = entry.runtime.scope
               const switches = this.ports.switchControl
               const owner = switches.createSwitchOwner(entry.id, generation)
-              if (translationDelivery) {
-                const available = () =>
-                  entry.enabled &&
-                  entry.generation === generation &&
-                  scope.phase === "active" &&
-                  !this.closed &&
-                  !this.frozen
+              const available = () =>
+                entry.enabled &&
+                entry.generation === generation &&
+                scope.phase === "active" &&
+                !this.closed &&
+                !this.frozen
+              if (inputDelivery) {
                 const deliver = (request) =>
-                  translationDelivery.deliver(
+                  inputDelivery.deliver(
                     request,
                     () => application.warm(),
                     available
                   )
-                const configureTranslation = (enabled) => {
+                const configureInput = (enabled) => {
                   if (enabled) {
                     scope.onDispose(
                       onTranslationRequest((request) => {
@@ -3301,68 +3258,58 @@ export class PluginHost {
                   return setTranslationEnabled(enabled)
                 }
                 await switches.enablePluginSwitch(
-                  "setTranslationEnabled",
+                  "desktop.input",
                   owner,
-                  configureTranslation,
+                  configureInput,
                   scope
                 )
               }
-              if (delivery) {
-                const available = () =>
-                  entry.enabled &&
-                  entry.generation === generation &&
-                  scope.phase === "active" &&
-                  !this.closed &&
-                  !this.frozen
-                let pending = Promise.resolve()
-                let deliveryError
-                const deliver = (action) => {
-                  pending = pending.then(async () => {
-                    try {
-                      await delivery.deliver(
-                        action,
-                        () => application.warm(),
-                        available
-                      )
-                      if (deliveryError && entry.error === deliveryError)
-                        entry.error = ""
-                      deliveryError = undefined
-                    } catch (error) {
-                      if (!available()) return
-                      deliveryError = safeError(error)
-                      entry.error = deliveryError
-                      this.ports.notify?.({
-                        operation: "$desktopPluginError",
-                        pluginId: entry.id,
-                        message: deliveryError,
-                      })
-                    }
-                  })
-                  return pending
-                }
-                const configure = (enabled) => {
-                  if (enabled) {
-                    // Subscribe after acquiring the switch and before Rust registers the keys.
-                    scope.onDispose(
-                      onScreenPinHotkey((action) => {
-                        void deliver(action)
-                      })
+              let pending = Promise.resolve()
+              let deliveryError
+              const deliver = (action) => {
+                pending = pending.then(async () => {
+                  try {
+                    await delivery.deliver(
+                      action,
+                      () => application.warm(),
+                      available
                     )
+                    if (deliveryError && entry.error === deliveryError)
+                      entry.error = ""
+                    deliveryError = undefined
+                  } catch (error) {
+                    if (!available()) return
+                    deliveryError = safeError(error)
+                    entry.error = deliveryError
+                    this.ports.notify?.({
+                      operation: "$desktopPluginError",
+                      pluginId: entry.id,
+                      message: deliveryError,
+                    })
                   }
-                  return setScreenPinHotkeysEnabled(enabled)
-                }
-                await switches.enablePluginSwitch(
-                  "setScreenPinHotkeysEnabled",
-                  owner,
-                  configure,
-                  scope
-                )
-                const marker = join(directory, "desktop-restore.json")
-                const restore = await stat(marker).then(
+                })
+                return pending
+              }
+              const registration = {
+                id: entry.id,
+                generation,
+                manifest: entry.manifest,
+              }
+              await switches.enablePluginSwitch(
+                "hotkeys:" + entry.id,
+                owner,
+                (enabled) => configureHotkeys(registration, enabled, deliver),
+                scope
+              )
+              const restore = entry.manifest.contributions.restore
+              if (restore) {
+                const present = await stat(
+                  join(directory, restore.marker)
+                ).then(
                   (file) => file.isFile(),
                   (error) => error.code !== "ENOENT"
                 )
-                if (restore) await deliver("restore")
+                if (present) await deliver(restore.operation)
               }
             }
             if (entry.warmBuild || this.runPolicy(entry) === "startup")
@@ -4098,7 +4045,7 @@ export class PluginHost {
           if (
             enabled &&
             this.declaredCapabilities(entry).backend?.includes(
-              "desktop.petOverlay"
+              "desktop.overlay"
             )
           ) {
             const other = [...this.entries.values()].find(
@@ -4108,7 +4055,7 @@ export class PluginHost {
                 (document.entries[candidate.id]?.enabled ??
                   candidate.enabled) &&
                 this.declaredCapabilities(candidate).backend?.includes(
-                  "desktop.petOverlay"
+                  "desktop.overlay"
                 )
             )
             check(
