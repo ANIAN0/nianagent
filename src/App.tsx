@@ -175,13 +175,13 @@ export default function App() {
       if (!match) throw new Error("对应插件或页面不可用，请检查启用状态。")
       await openPluginEntry(match.pluginId, {
         pageId: match.pageId,
-        targetId: projectId,
-        onWorkspace: (pluginId, pageId, targetId) => {
+        context: projectId ? { projectId } : undefined,
+        onWorkspace: (pluginId, pageId, context) => {
           if (signal.aborted) return
           showPlugins(() =>
             navigatePlugin(
               { kind: "workspace", pluginId, pageId },
-              targetId ? { pluginId, pageId, id: targetId } : undefined
+              context ? { pluginId, pageId, context } : undefined
             )
           )
         },
@@ -438,7 +438,8 @@ export default function App() {
     tasksAvailable,
     (signal, target) =>
       openAliasImpl(signal, target.alias, target.pluginId, target.projectId),
-    nav.openShortcutSettings
+    nav.openShortcutSettings,
+    showPlugins
   )
   const { snapshot: desktopSnapshot } = useOptionalDesktopView()
   const updateIndicator = useMemo(() => {

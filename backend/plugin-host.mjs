@@ -2276,23 +2276,12 @@ export class PluginHost {
 
   async reconcileWorkbenchUpgrade(selection, action = "startup") {
     const intent = selection.pendingTarget
-    let target
-    try {
-      target = (
-        await readPluginBuild(
-          this.builds.release("moon-workbench", intent.buildId)
-        )
-      ).standalone
-    } catch {
-      // A missing candidate cannot be selected. Restore with the installed service.
-      const previous = await readPluginBuild(
-        this.builds.release("moon-workbench", selection.buildId)
-      )
-      target = previous.standalone
-    }
+    const target = await readPluginBuild(
+      this.builds.release("moon-workbench", intent.buildId)
+    )
     return this.workbench.reconcileUpgrade(
       intent,
-      target,
+      target.standalone,
       this.workbenchJournal(intent.buildId, selection.buildId),
       action
     )
@@ -3656,8 +3645,8 @@ export class PluginHost {
       cliCommands: Object.keys(entry.backendBuild?.cli || {}),
       staticService: Boolean(entry.backendBuild?.staticRoot),
       hostFeatures: negotiatedFeatures(
-        entry.webBuild?.manifest ??
-          entry.manifest?.webRequirements ??
+        entry.webBuild?.manifest.webRequirements ??
+          entry.webBuild?.manifest ??
           entry.manifest
       ),
       webApiVersion: 1,

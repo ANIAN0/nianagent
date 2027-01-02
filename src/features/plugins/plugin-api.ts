@@ -37,7 +37,7 @@ export type PluginContext = {
 }
 export type PluginPageProps = {
   pluginId: string
-  navigationTarget?: { id: string }
+  navigationTarget?: import("@moon/plugin-sdk").NavigationTarget
   openPlugin?: (pluginId: string) => void
 }
 export type PluginDeliveryProps = {

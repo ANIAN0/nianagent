@@ -144,7 +144,10 @@ export interface PluginWebSDK {
     }
 
     openLocalUrl(url: string): Promise<void>
-    notify(message: string, options?: { tone?: "success" | "warning" | "error" }): void
+    notify(
+      message: string,
+      options?: { tone?: "success" | "warning" | "error" }
+    ): void
     refresh(): void
   }
   resource(path: string, signal?: AbortSignal): Promise<string>
@@ -155,11 +158,26 @@ export interface PluginWebSDK {
 export type PluginRecord = {
   id: string
   schemaVersion?: 2
-  state: "disabled" | "loading" | "active" | "stopping" | "failed" | "incompatible"
+  state:
+    | "disabled"
+    | "loading"
+    | "active"
+    | "stopping"
+    | "failed"
+    | "incompatible"
   incompatibleReason?: string
   capabilityDenied?: string[]
-  ui?: { summary: string; icon?: string; category?: string; repository?: string }
-  capabilities?: { backend?: string[]; web?: string[]; interPluginCall?: string[] }
+  ui?: {
+    summary: string
+    icon?: string
+    category?: string
+    repository?: string
+  }
+  capabilities?: {
+    backend?: string[]
+    web?: string[]
+    interPluginCall?: string[]
+  }
   compatibility?: { webSdk: string; backend?: string }
   dependencies?: string[]
   contributions: Array<{
@@ -178,7 +196,7 @@ export type PluginRecord = {
 
 export type PluginPageProps = {
   pluginId: string
-  navigationTarget?: { id: string }
+  navigationTarget?: import("./page-open.mjs").NavigationTarget
   openPlugin?: (pluginId: string) => void
 }
 export type PluginDelivery = {

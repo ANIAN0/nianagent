@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react"
-import type { NavigationTarget as PageTarget } from "@moon/plugin-sdk"
+import type { NavigationTarget } from "@moon/plugin-sdk"
 import {
   parsePluginOpenResult,
   type PluginOpenResult,
@@ -57,7 +57,6 @@ export type ActionKind =
   | "build"
   | "workbenchService"
 
-type NavigationTarget = { pluginId: string; pageId: string; id: string }
 type DraftGuard = {
   pluginId: string
   proceed: (draft?: ConfigurationDraft) => void | Promise<void>
@@ -833,10 +832,13 @@ export async function openPluginEntry(
   pluginOrId: PluginDescriptor | string,
   options?: {
     pageId?: string
-    context?: PageTarget["context"]
+    context?: NavigationTarget["context"]
     expected?: { generation: number; webGeneration: number }
-    targetId?: string
-    onWorkspace?: (pluginId: string, pageId: string, targetId?: string) => void
+    onWorkspace?: (
+      pluginId: string,
+      pageId: string,
+      context?: NavigationTarget["context"]
+    ) => void
     onSettings?: (pluginId: string) => void
   }
 ) {
@@ -850,7 +852,7 @@ export async function openPluginEntry(
     ? defaultPluginPage(plugin, options.pageId)
     : pluginLaunchTarget(plugin)
   if (!target) {
-    if (settingsPluginPage(plugin)) {
+    if (!options?.pageId && settingsPluginPage(plugin)) {
       await openPluginSettings(plugin, { navigate: options?.onSettings })
       return
     }
@@ -863,7 +865,6 @@ export async function openPluginEntry(
   if (target.host === "workbench") {
     await openWorkbenchPage(
       { pluginId: plugin.id, pageId: target.id, context: options?.context },
-      options?.targetId,
       options?.expected
     )
     return
@@ -881,12 +882,12 @@ export async function openPluginEntry(
   }
   await preparePluginPage(plugin.id)
   if (options?.onWorkspace) {
-    options.onWorkspace(plugin.id, target.id, options.targetId)
+    options.onWorkspace(plugin.id, target.id, options.context)
   } else {
     navigatePlugin(
       { kind: "workspace", pluginId: plugin.id, pageId: target.id },
-      options?.targetId
-        ? { pluginId: plugin.id, pageId: target.id, id: options.targetId }
+      options?.context
+        ? { pluginId: plugin.id, pageId: target.id, context: options.context }
         : undefined
     )
   }
@@ -910,25 +911,29 @@ function openNativeApplication(plugin: PluginDescriptor) {
 }
 
 export function openNavigationTarget(
-  target: PageTarget,
-  expected?: { generation: number; webGeneration: number }
+  target: NavigationTarget,
+  expected?: { generation: number; webGeneration: number },
+  showPlugins?: (enter: () => void) => void
 ) {
   if (target.pluginId === "moon-workbench" && target.pageId === "home")
-    return openWorkbenchPage(target, undefined, expected)
+    return openWorkbenchPage(target, expected)
   return openPluginEntry(target.pluginId, {
     pageId: target.pageId,
     context: target.context,
     expected,
-    targetId:
-      typeof target.context?.target === "string"
-        ? target.context.target
-        : undefined,
+    ...(showPlugins && {
+      onWorkspace: (pluginId: string, pageId: string) =>
+        showPlugins(() =>
+          navigatePlugin({ kind: "workspace", pluginId, pageId }, target)
+        ),
+      onSettings: (pluginId: string) =>
+        showPlugins(() => navigatePlugin({ kind: "config", pluginId })),
+    }),
   })
 }
 
 function openWorkbenchPage(
-  { pluginId, pageId, context }: PageTarget,
-  targetId?: string,
+  { pluginId, pageId, context }: NavigationTarget,
   expected?: { generation: number; webGeneration: number }
 ) {
   return runPluginAction(pluginId, "openWorkbench", async () => {
@@ -954,9 +959,7 @@ function openWorkbenchPage(
       }),
     })
     check()
-    const target = new URL(url)
-    if (targetId) target.searchParams.set("target", targetId)
-    await openLocalPluginUrl(target.href)
+    await openLocalPluginUrl(url)
   })
 }
 

@@ -23,7 +23,7 @@ type Notice = {
     webGeneration: number
     payload: {
       pageId: string
-      target: string
+      context?: Record<string, unknown>
       message: string
       restored?: boolean
     }
@@ -51,17 +51,23 @@ function fail(e: unknown) {
 }
 const receive = (id: string) => invoke<void>("desktop_received", { id })
 const opening = new Set<string>()
-async function view(item: Notice) {
+type ShowPlugins = (enter: () => void) => void
+async function view(item: Notice, showPlugins: ShowPlugins) {
   if (opening.has(item.id)) return
   opening.add(item.id)
   try {
-    if (!valid(item)) throw new Error("提醒所属页面已变化，请从工作台查看。")
+    if (!valid(item)) throw new Error("提醒所属页面已变化，请从插件页查看。")
     const { pluginId, payload } = item.data
     await openNavigationTarget(
-      { pluginId, pageId: payload.pageId, context: { target: payload.target } },
-      item.data
+      { pluginId, pageId: payload.pageId, context: payload.context },
+      item.data,
+      showPlugins
     )
-    // The workbench acknowledges the actual row after loading, not shell launch.
+    // Workbench pages acknowledge a specific row once it has loaded.
+    const page = getPluginDescriptor(pluginId)?.contributions.find(
+      (item) => item.kind === "page" && item.id === payload.pageId
+    )
+    if (page?.host !== "workbench") await receive(item.id)
   } catch (e) {
     fail(e)
   } finally {
@@ -72,17 +78,20 @@ async function view(item: Notice) {
 export function useDesktopInbox(
   launcherReady: boolean,
   alias: (signal: AbortSignal, data: Alias) => Promise<void>,
-  shortcuts: () => void
+  shortcuts: () => void,
+  showPlugins: ShowPlugins
 ) {
   const plugins = usePluginStore((s) => s.pluginsById)
   const [notices, setNotices] = useState<Notice[]>([])
   const redirect = useEffectEvent(alias)
+  const show = useRef(showPlugins)
   const settings = useRef(shortcuts)
   const refresh = useRef<() => void>(() => {})
   const launcher = useEffectEvent(() => launcherReady)
   useEffect(() => {
     settings.current = shortcuts
-  }, [shortcuts])
+    show.current = showPlugins
+  }, [shortcuts, showPlugins])
   useEffect(() => {
     refresh.current()
   }, [plugins, launcherReady])
@@ -161,8 +170,8 @@ export function useDesktopInbox(
             if (!notices.length && items.some((i) => i.kind === "notice"))
               continue
             const notice = active.find((i) => i.id === item.data)
-            if (notice) await view(notice)
-            else fail(new Error("提醒已失效，请在工作台核对。"))
+            if (notice) await view(notice, show.current)
+            else fail(new Error("提醒已失效，请从插件页查看。"))
           }
           if (!signal.aborted) {
             accepted.add(item.id)
@@ -199,7 +208,7 @@ export function useDesktopInbox(
   useEffect(() => {
     if (!current) return
     const { id, data } = current
-    const key = "workbench:" + id
+    const key = "notice:" + id
     notifyToast(
       data.pluginId +
         " · " +
@@ -213,7 +222,7 @@ export function useDesktopInbox(
             <Button
               size="sm"
               variant="outline"
-              onClick={() => void view(current)}
+              onClick={() => void view(current, show.current)}
             >
               查看
             </Button>

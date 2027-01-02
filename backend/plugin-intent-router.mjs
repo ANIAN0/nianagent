@@ -26,12 +26,6 @@ export function attachWorkbenchPageContext(rawUrl, context) {
   if (!encoded) return rawUrl
   const url = new URL(rawUrl)
   url.searchParams.set("moonContext", encoded)
-  if (typeof context.workspaceId === "string" && context.workspaceId.trim()) {
-    url.searchParams.set("workspaceId", context.workspaceId.trim())
-  }
-  if (typeof context.intent === "string" && context.intent.trim()) {
-    url.searchParams.set("intent", context.intent.trim())
-  }
   return url.href
 }
 
