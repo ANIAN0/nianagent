@@ -674,7 +674,11 @@ export type PluginContribution = {
   /**  */
   remote: boolean
   /** 页面宿主 */
-  host?: "workbench" | "app"
+  host?: "workbench" | "app" | "local"
+  /** 页面角色 */
+  role?: "main" | "settings"
+  /** 本地页面打开操作名 */
+  operation?: string
   /** 共享工作台的本机路径 */
   path?: string
   /**  */

@@ -1,6 +1,8 @@
 import { RunPolicyField } from "./plugin-runtime-panel"
 import { pluginState } from "./plugin-settings-state"
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ComponentType } from "react"
+import { PageErrorBoundary } from "@/components/feedback/page-error-boundary"
+import type { PluginPageProps } from "./plugin-api"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import {
   AlertCircle,
@@ -266,6 +268,8 @@ export function PluginDetail({
   developerMode,
   local,
   ownsConfiguration,
+  hasSettingsPage,
+  settingsPage: SettingsPage,
   onBack,
   onDraft,
   onSave,
@@ -273,6 +277,8 @@ export function PluginDetail({
   onPackage,
   onRemove,
   onOpen,
+  onOpenPlugin,
+  onSettingsError,
   onMarket,
   onRefresh,
 }: {
@@ -285,6 +291,8 @@ export function PluginDetail({
   developerMode: boolean
   local: boolean
   ownsConfiguration?: boolean
+  hasSettingsPage?: boolean
+  settingsPage?: ComponentType<PluginPageProps>
   onBack: () => void
   onDraft: (draft: ConfigurationDraft) => void
   onSave: (draft: ConfigurationDraft) => void
@@ -292,6 +300,8 @@ export function PluginDetail({
   onPackage: (action: "install" | "update" | "cancel") => void
   onRemove: () => void
   onOpen: () => void
+  onOpenPlugin?: (pluginId: string) => void
+  onSettingsError?: (error: Error) => void
   onMarket: () => void
   onRefresh: () => void
 }) {
@@ -444,9 +454,15 @@ export function PluginDetail({
             <>
               <PluginOpenButton
                 variant="default"
-                external={page.host === "workbench" || page.host === "native"}
+                external={
+                  page.host === "workbench" ||
+                  page.host === "native" ||
+                  page.host === "local"
+                }
                 pending={
-                  pending === "openWorkbench" || pending === "openApplication"
+                  pending === "openWorkbench" ||
+                  pending === "openApplication" ||
+                  pending === "openLocal"
                 }
                 disabled={busy}
                 onClick={onOpen}
@@ -649,7 +665,26 @@ export function PluginDetail({
         </section>
       )}
 
-      {configuration && !(ownsConfiguration && page) && (
+      {SettingsPage && (
+        <div
+          className="min-w-0"
+          data-moon-plugin-root={plugin.webPluginId || plugin.id}
+        >
+          <PageErrorBoundary
+            key={`${plugin.id}:${plugin.webGeneration ?? plugin.generation}`}
+            title={`${plugin.name} 设置未能显示`}
+            onError={(error) => onSettingsError?.(error)}
+          >
+            <SettingsPage pluginId={plugin.id} openPlugin={onOpenPlugin} />
+          </PageErrorBoundary>
+        </div>
+      )}
+
+      {configuration &&
+        !(
+          ownsConfiguration &&
+          (hasSettingsPage ? Boolean(SettingsPage) && !webError : Boolean(page))
+        ) && (
         <ConfigurationEditor
           plugin={plugin}
           pending={busy}

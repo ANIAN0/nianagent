@@ -13,6 +13,7 @@ import type {
   RpcResults,
 } from "@/contracts/rpc.generated"
 import {
+  callPlugin,
   isPluginEvent,
   publishPluginEvent,
   subscribeRemotePluginState,
@@ -26,6 +27,7 @@ import {
 import {
   loadPluginWeb,
   openLocalPluginUrl,
+  openPluginUrl,
   pluginWebGeneration,
   pluginWebKey,
   type PluginWebEntry,
@@ -42,6 +44,7 @@ export type ActionKind =
   | "configure"
   | "openWorkbench"
   | "openApplication"
+  | "openLocal"
   | "install"
   | "update"
   | "remove"
@@ -727,11 +730,23 @@ export function defaultPluginPage(plugin: PluginDescriptor, pageId?: string) {
     (page) =>
       page.kind === "page" &&
       !!page.host &&
-      (!remote || (page.host === "app" && page.remote))
+      (!remote || (page.host === "app" && page.remote)) &&
+      (pageId ? true : page.role !== "settings")
   )
   return pageId
     ? pages.find((page) => page.id === pageId)
     : (pages.find((page) => page.default) ?? pages[0])
+}
+
+export function settingsPluginPage(plugin: PluginDescriptor) {
+  const remote = isRemoteWeb()
+  return plugin.contributions.find(
+    (page) =>
+      page.kind === "page" &&
+      page.host === "app" &&
+      page.role === "settings" &&
+      (!remote || page.remote)
+  )
 }
 
 export async function resolvePluginAlias(
@@ -760,6 +775,134 @@ export function pluginLaunchTarget(plugin: PluginDescriptor) {
   if (page) return page
   if (!isRemoteWeb() && plugin.cliCommands?.includes("open-application"))
     return { host: "native" as const, id: "open-application" }
+}
+
+export type PluginOpenResult =
+  | { kind: "url"; url: string }
+  | { kind: "settings"; message?: string }
+
+function parsePluginOpenResult(value: unknown): PluginOpenResult {
+  if (!value || typeof value !== "object")
+    throw new Error("插件未返回有效的打开结果。")
+  const record = value as Record<string, unknown>
+  if (record.kind === "url") {
+    if (typeof record.url !== "string" || !record.url)
+      throw new Error("插件未返回可打开的本机页面地址。")
+    return { kind: "url", url: record.url }
+  }
+  if (record.kind === "settings") {
+    return {
+      kind: "settings",
+      ...(typeof record.message === "string" && record.message.trim()
+        ? { message: record.message.trim() }
+        : {}),
+    }
+  }
+  throw new Error("插件返回了不支持的打开结果类型。")
+}
+
+export async function openPluginSettings(
+  pluginOrId: PluginDescriptor | string,
+  options?: { skipPrepare?: boolean; navigate?: (pluginId: string) => void }
+) {
+  const plugin =
+    typeof pluginOrId === "string"
+      ? getPluginDescriptor(pluginOrId)
+      : pluginOrId
+  const id = typeof pluginOrId === "string" ? pluginOrId : pluginOrId.id
+  if (!options?.skipPrepare && plugin && settingsPluginPage(plugin)) {
+    await preparePluginPage(id)
+  }
+  if (options?.navigate) options.navigate(id)
+  else navigatePlugin({ kind: "config", pluginId: id })
+}
+
+export async function openLocalPluginPage(
+  plugin: PluginDescriptor,
+  operation = "open"
+): Promise<PluginOpenResult> {
+  const result = await runPluginAction(plugin.id, "openLocal", async () => {
+    if (plugin.repositoryMode && !isRemoteWeb()) {
+      const prepared = await rpcCall("pluginChangeBuild", {
+        action: "prepare",
+        id: plugin.id,
+        generation: plugin.generation,
+        webGeneration: pluginWebGeneration(plugin),
+      })
+      await applyPlugin(await resolveBuild(plugin.id, prepared))
+    }
+    const current = getPluginDescriptor(plugin.id) ?? plugin
+    const raw = await callPlugin<unknown>(
+      current.id,
+      operation,
+      {},
+      undefined,
+      undefined,
+      current.generation,
+      pluginWebGeneration(current)
+    )
+    const parsed = parsePluginOpenResult(raw)
+    if (parsed.kind === "url") await openPluginUrl(parsed.url)
+    return parsed
+  })
+  return result
+}
+
+export async function openPluginEntry(
+  pluginOrId: PluginDescriptor | string,
+  options?: {
+    pageId?: string
+    targetId?: string
+    onWorkspace?: (pluginId: string, pageId: string, targetId?: string) => void
+    onSettings?: (pluginId: string) => void
+  }
+) {
+  const plugin =
+    typeof pluginOrId === "string"
+      ? getPluginDescriptor(pluginOrId)
+      : pluginOrId
+  if (!plugin || !plugin.enabled || plugin.state !== "active")
+    throw new Error("对应插件当前不可用，请检查启用状态。")
+  const target = options?.pageId
+    ? defaultPluginPage(plugin, options.pageId)
+    : pluginLaunchTarget(plugin)
+  if (!target) {
+    if (settingsPluginPage(plugin)) {
+      await openPluginSettings(plugin, { navigate: options?.onSettings })
+      return
+    }
+    throw new Error("对应插件没有可打开的页面。")
+  }
+  if (target.host === "native") {
+    await openNativeApplication(plugin)
+    return
+  }
+  if (target.host === "workbench") {
+    await openWorkbenchPage(plugin.id, target.id, options?.targetId)
+    return
+  }
+  if (target.host === "local") {
+    const result = await openLocalPluginPage(plugin, target.operation)
+    if (result.kind === "settings") {
+      if (result.message) notifyToast(result.message)
+      await openPluginSettings(plugin, {
+        skipPrepare: true,
+        navigate: options?.onSettings,
+      })
+    }
+    return
+  }
+  await preparePluginPage(plugin.id)
+  if (options?.onWorkspace) {
+    options.onWorkspace(plugin.id, target.id, options.targetId)
+  } else {
+    navigatePlugin(
+      { kind: "workspace", pluginId: plugin.id, pageId: target.id },
+      options?.targetId
+        ? { pluginId: plugin.id, pageId: target.id, id: options.targetId }
+        : undefined
+    )
+  }
 }
 
 export function openNativeApplication(plugin: PluginDescriptor) {

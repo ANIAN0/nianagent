@@ -81,7 +81,7 @@ export function validatePluginManifest(moon, metadata) {
       record(page) &&
       stableId(page.id) &&
       text(page.title) &&
-      ["app", "workbench"].includes(page.host) &&
+      ["app", "workbench", "local"].includes(page.host) &&
       (page.host === "workbench"
         ? typeof page.path === "string" &&
           /^\/(?!api(?:\/|$))[a-z][a-z0-9-]*(?:\/[a-zA-Z0-9_-]+)*$/.test(
@@ -89,7 +89,15 @@ export function validatePluginManifest(moon, metadata) {
           ) &&
           moon.dependencies?.includes("moon-workbench")
         : page.path === undefined) &&
-      (page.default === undefined || typeof page.default === "boolean"),
+      (page.role === undefined ||
+        (page.host === "app" && ["main", "settings"].includes(page.role))) &&
+      (page.operation === undefined ||
+        (page.host === "local" &&
+          typeof page.operation === "string" &&
+          /^[a-z][a-zA-Z0-9_-]{0,63}$/.test(page.operation))) &&
+      (page.default === undefined ||
+        (typeof page.default === "boolean" &&
+          !(page.default && page.role === "settings"))),
     "contributions.pages"
   )
   const pages = contributions?.pages ?? []
@@ -103,6 +111,10 @@ export function validatePluginManifest(moon, metadata) {
   check(
     pages.filter((page) => page.default).length <= 1,
     "插件只能声明一个默认页面。"
+  )
+  check(
+    pages.filter((page) => page.role === "settings").length <= 1,
+    "插件只能声明一个设置页面。"
   )
   uniqueList(
     contributions?.sessionTabs,
@@ -379,7 +391,9 @@ export const pluginSchemas = {
       title: s("贡献名称"),
       version: { type: "integer", minimum: 1 },
       remote: { type: "boolean" },
-      host: s("页面宿主", { enum: ["workbench", "app"] }),
+      host: s("页面宿主", { enum: ["workbench", "app", "local"] }),
+      role: s("页面角色", { enum: ["main", "settings"] }),
+      operation: s("本地页面打开操作名"),
       path: s("共享工作台的本机路径"),
       default: { type: "boolean" },
       deepLinkAliases: a(id),

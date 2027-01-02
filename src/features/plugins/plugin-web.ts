@@ -355,3 +355,20 @@ export async function openLocalPluginUrl(value: string) {
   if (isTauri()) await invoke("open_local_url", { url: url.href })
   else window.open(url.href, "_blank", "noopener,noreferrer")
 }
+
+export async function openPluginUrl(value: string) {
+  const url = new URL(value)
+  if (
+    url.href.length > 16000 ||
+    /[\x00-\x1f\x7f]/.test(url.href) ||
+    url.username ||
+    url.password
+  )
+    throw new Error("插件页面地址无效。")
+  if (url.protocol === "https:") {
+    if (isTauri()) await invoke("open_authorization_url", { url: url.href })
+    else window.open(url.href, "_blank", "noopener,noreferrer")
+    return
+  }
+  await openLocalPluginUrl(url.href)
+}

@@ -82,13 +82,14 @@ import {
   getPluginModule,
   guardPluginDraft,
   navigatePlugin,
-  openNativeApplication,
+  openPluginEntry,
+  openPluginSettings,
   openWorkbenchPage,
-  preparePluginPage,
   packagePlugin,
   refreshPlugins,
   reportPluginRenderFailure,
   setPluginDraft,
+  settingsPluginPage,
   usePluginStore,
   type ActionKind,
   type PluginTab,
@@ -138,6 +139,7 @@ function PluginWorkspacePage({
     (page) =>
       page.kind === "page" &&
       page.host === "app" &&
+      (page.role !== "settings" || page.id === pageId) &&
       (!isRemoteWeb() || page.remote)
   )
   const page =
@@ -490,9 +492,15 @@ function PluginInstalledRow({
         {!managing && page && (
           <PluginOpenButton
             variant="outline"
-            external={page.host === "workbench" || page.host === "native"}
+            external={
+              page.host === "workbench" ||
+              page.host === "native" ||
+              page.host === "local"
+            }
             pending={
-              pending === "openWorkbench" || pending === "openApplication"
+              pending === "openWorkbench" ||
+              pending === "openApplication" ||
+              pending === "openLocal"
             }
             disabled={!!pending || !!taskLabel(task)}
             onClick={onOpen}
@@ -921,28 +929,19 @@ export function PluginWorkbench({ active }: { active: boolean }) {
       if (next !== "installed") changePluginView({ tab: next })
     })
   const showConfig = (id: string) =>
-    guardPluginDraft(() => {
-      navigatePlugin({ kind: "config", pluginId: id })
-    })
+    guardPluginDraft(() => apply(() => openPluginSettings(id)))
   const openPlugin = (plugin: PluginDescriptor) => {
     const page = pluginLaunchTarget(plugin)
     if (!page) return
-    if (page.host === "native")
-      return void apply(() => openNativeApplication(plugin))
-    const open = () => {
-      if (page.host === "workbench")
-        return apply(() => openWorkbenchPage(plugin.id, page.id))
-      return apply(async () => {
-        await preparePluginPage(plugin.id)
-        navigatePlugin({
-          kind: "workspace",
-          pluginId: plugin.id,
-          pageId: page.id,
+    const run = () =>
+      apply(() =>
+        openPluginEntry(plugin, {
+          onSettings: (id) => navigatePlugin({ kind: "config", pluginId: id }),
         })
-      })
-    }
-    if (page.host === "workbench") void open()
-    else guardPluginDraft(open)
+      )
+    if (page.host === "workbench" || page.host === "native" || page.host === "local")
+      void run()
+    else guardPluginDraft(run)
   }
   const refresh = () => void apply(refreshPlugins)
 
@@ -967,6 +966,12 @@ export function PluginWorkbench({ active }: { active: boolean }) {
 
   if (selected) {
     const web = webModules[selected.id]
+    const settingsContrib = settingsPluginPage(selected)
+    const SettingsPage =
+      selected.state === "active" && settingsContrib
+        ? web?.module?.pages?.find(({ id }) => id === settingsContrib.id)
+            ?.component
+        : undefined
     return (
       <div
         key={`config:${selected.id}`}
@@ -983,8 +988,18 @@ export function PluginWorkbench({ active }: { active: boolean }) {
             developerMode={development}
             local={local}
             ownsConfiguration={Boolean(web?.module?.ownsConfiguration)}
+            hasSettingsPage={Boolean(settingsContrib)}
+            settingsPage={SettingsPage}
             onBack={() => showOverview()}
             onOpen={() => openPlugin(selected)}
+            onOpenPlugin={(id) => {
+              const plugin = getPluginDescriptor(id)
+              if (plugin && pluginLaunchTarget(plugin)) openPlugin(plugin)
+              else if (plugin) showConfig(id)
+            }}
+            onSettingsError={(error) =>
+              reportPluginRenderFailure(selected, error)
+            }
             onDraft={(draft) => setPluginDraft(selected.id, draft)}
             onSave={(draft) =>
               void apply(() => savePluginConfiguration(selected, draft))

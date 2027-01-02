@@ -3,10 +3,8 @@ import { useScheduleWrite, readFavorites } from "./schedule-client"
 import { listen } from "@tauri-apps/api/event"
 import { isTauri } from "@tauri-apps/api/core"
 import {
+  openPluginEntry,
   pluginLaunchTarget,
-  openNativeApplication,
-  openWorkbenchPage,
-  preparePluginPage,
   usePluginStore,
 } from "@/features/plugins/plugin-store"
 import type { PluginDescriptor } from "@/contracts/rpc.generated"
@@ -37,10 +35,12 @@ function rowKey(row: Row) {
 }
 export function TaskLauncher({
   onPage,
+  onSettings,
   onHistory,
 }: {
   onHistory: (id: string) => void
   onPage: (pluginId: string, pageId: string) => void
+  onSettings?: (pluginId: string) => void
 }) {
   const plugins = usePluginStore((s) => s.pluginsById)
   const [open, setOpen] = useState(false)
@@ -155,15 +155,10 @@ export function TaskLauncher({
     setError("")
     try {
       if ("plugin" in row) {
-        const target = pluginLaunchTarget(row.plugin)
-        if (!target) throw new Error("插件不可用。")
-        if (target.host === "native") await openNativeApplication(row.plugin)
-        else if (target.host === "workbench")
-          await openWorkbenchPage(row.plugin.id, target.id)
-        else {
-          await preparePluginPage(row.plugin.id)
-          onPage(row.plugin.id, target.id)
-        }
+        await openPluginEntry(row.plugin, {
+          onWorkspace: (pluginId, pageId) => onPage(pluginId, pageId),
+          onSettings: (pluginId) => onSettings?.(pluginId),
+        })
       } else if ("target" in row)
         await rpcCall("scheduleLaunch", { target: row.target })
       else {

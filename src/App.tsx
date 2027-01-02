@@ -56,8 +56,7 @@ import {
 } from "@/features/plugins/plugin-workspace"
 import {
   navigatePlugin,
-  openWorkbenchPage,
-  preparePluginPage,
+  openPluginEntry,
   resolvePluginAlias,
   startPluginStore,
 } from "@/features/plugins/plugin-store"
@@ -174,28 +173,23 @@ export default function App() {
       const match = await resolvePluginAlias(alias, pluginId, signal)
       if (signal.aborted) return
       if (!match) throw new Error("对应插件或页面不可用，请检查启用状态。")
-      if (match.host === "workbench") {
-        await openWorkbenchPage(match.pluginId, match.pageId, projectId)
-      } else {
-        await preparePluginPage(match.pluginId)
-        if (signal.aborted) return
-        showPlugins(() =>
-          navigatePlugin(
-            {
-              kind: "workspace",
-              pluginId: match.pluginId,
-              pageId: match.pageId,
-            },
-            projectId
-              ? {
-                  pluginId: match.pluginId,
-                  pageId: match.pageId,
-                  id: projectId,
-                }
-              : undefined
+      await openPluginEntry(match.pluginId, {
+        pageId: match.pageId,
+        targetId: projectId,
+        onWorkspace: (pluginId, pageId, targetId) => {
+          if (signal.aborted) return
+          showPlugins(() =>
+            navigatePlugin(
+              { kind: "workspace", pluginId, pageId },
+              targetId ? { pluginId, pageId, id: targetId } : undefined
+            )
           )
-        )
-      }
+        },
+        onSettings: (pluginId) => {
+          if (signal.aborted) return
+          showPlugins(() => navigatePlugin({ kind: "config", pluginId }))
+        },
+      })
     } catch (error) {
       if (!signal.aborted)
         notifyToast(feedbackFromError(error, "插件页面未能打开。").message, {
@@ -495,6 +489,9 @@ export default function App() {
             showPlugins(() =>
               navigatePlugin({ kind: "workspace", pluginId, pageId })
             )
+          }
+          onSettings={(pluginId) =>
+            showPlugins(() => navigatePlugin({ kind: "config", pluginId }))
           }
         />
       )}
