@@ -471,6 +471,9 @@ export const pluginSchemas = {
         enum: ["installed", "development", "none"],
       }),
       development: s("当前选择的本地开发目录"),
+      repositoryMode: s("本次仓库开发会话中的加载状态", {
+        enum: ["pending", "active"],
+      }),
       savedDevelopment: s("可切回的本地开发目录"),
       removableBuild: { type: "boolean" },
       safeMode: { type: "boolean" },
@@ -974,6 +977,7 @@ export const pluginOperations = {
               "detach",
               "market",
               "develop",
+              "prepare",
               "uninstall",
               "reload",
               "rebuild",
@@ -994,7 +998,7 @@ export const pluginOperations = {
       ["action", "id", "generation", "webGeneration"]
     ),
     { anyOf: [r("PluginDescriptor"), r("PluginPackageTask")] },
-    "关联、启用开发版、重载或重建返回任务，其余操作返回插件状态",
+    "关联、启用开发版、按需准备仓库插件、重载或重建返回任务，其余操作返回插件状态",
     {
       action: "attach",
       id: "board",
@@ -1128,16 +1132,18 @@ export const pluginOperations = {
     ["action", "address", "repository"],
     o(
       {
-        action: s("启动托管工作台、连接外部服务或断开", {
+        action: s("启动仓库开发环境、连接外部工作台或断开并恢复原版本", {
           enum: ["start", "connect", "disconnect", "stopManaged"],
         }),
-        repository: s("启动托管时指定已登记的本地仓库", { maxLength: 4096 }),
+        repository: s("启动开发环境时指定已登记的本地仓库", {
+          maxLength: 4096,
+        }),
         address: s("本机工作台 HTTP 地址，连接时必填", { maxLength: 128 }),
       },
       ["action"]
     ),
     a(r("RuntimeSharedServiceSummary")),
-    "关联本机共享工作台开发服务",
+    "管理本机仓库开发环境和外部工作台连接",
     { action: "disconnect" },
     "check"
   ),

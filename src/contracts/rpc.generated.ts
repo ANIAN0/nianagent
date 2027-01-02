@@ -783,6 +783,8 @@ export type PluginDescriptor = {
   activeSource: "installed" | "development" | "none"
   /** 当前选择的本地开发目录 */
   development?: string
+  /** 本次仓库开发会话中的加载状态 */
+  repositoryMode?: "pending" | "active"
   /** 可切回的本地开发目录 */
   savedDevelopment?: string
   /**  */
@@ -2618,6 +2620,7 @@ export type RpcRequests = {
       | "detach"
       | "market"
       | "develop"
+      | "prepare"
       | "uninstall"
       | "reload"
       | "rebuild"
@@ -2680,9 +2683,9 @@ export type RpcRequests = {
   }
   pluginWorkbenchDependency: Record<string, never>
   pluginWorkbenchDevelopment: {
-    /** 启动托管工作台、连接外部服务或断开 */
+    /** 启动仓库开发环境、连接外部工作台或断开并恢复原版本 */
     action: "start" | "connect" | "disconnect" | "stopManaged"
-    /** 启动托管时指定已登记的本地仓库 */
+    /** 启动开发环境时指定已登记的本地仓库 */
     repository?: string
     /** 本机工作台 HTTP 地址，连接时必填 */
     address?: string

@@ -103,6 +103,7 @@
   "backend/plugin-primitives.mjs": "提供插件宿主与共享工具网关可在启动时使用的轻量路径及数据规则。",
   "backend/plugin-processes.mjs": "监管插件命令及常驻进程并回收所属进程树。",
   "backend/plugin-published.mjs": "管理发布仓库目录、共享依赖与所选制品的安装升级。",
+  "backend/plugin-repository-development.mjs": "管理仓库开发会话，按需构建匹配的插件并在停止时恢复原版本。",
   "backend/plugin-resource-resolver.mjs": "校验资源引用并调度插件执行单项或批量资源解析。",
   "backend/plugin-scope.mjs": "维护插件生命周期、资源钩子与定时器。",
   "backend/plugin-sdk/index.d.mts": "声明插件 SDK 公共类型。",

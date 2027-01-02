@@ -171,6 +171,12 @@ const pathKey = (path: string) => path.replaceAll("\\", "/").replace(/\/$/, "")
 
 function available(row: Row, action: Action) {
   const p = row.plugin
+  if (p?.repositoryMode)
+    return (
+      p.enabled &&
+      p.state === "active" &&
+      (action === "rebuild" || action === "reload")
+    )
   if (action === "attach")
     return !!row.item && !p?.development && !p?.savedDevelopment && !p?.safeMode
   if (!p) return false
@@ -287,6 +293,16 @@ export function PluginDeveloper({ plugins }: { plugins: PluginDescriptor[] }) {
       })),
     })
   const rows = groups.flatMap((group) => group.rows)
+  const managed = dependency.status?.managedRepository
+  const managedRows = rows.filter(
+    (row) =>
+      row.repository === managed &&
+      row.plugin?.enabled &&
+      row.plugin.repositoryMode
+  )
+  const activeCount = managedRows.filter(
+    (row) => row.plugin?.repositoryMode === "active"
+  ).length
   const chosen = rows.filter((row) => selected.includes(row.key))
   const refresh = () => {
     setRevision((value) => value + 1)
@@ -410,218 +426,316 @@ export function PluginDeveloper({ plugins }: { plugins: PluginDescriptor[] }) {
         repositories={repositories
           ?.filter((repo) => !repo.error)
           .map((repo) => repo.directory)}
-      />
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-medium">本地开发仓库</h2>
-        <Button size="sm" variant="ghost" onClick={refresh} disabled={busy}>
-          刷新
-        </Button>
-      </div>
-      <CollapsibleCard title="添加本地仓库">
-        <p className="text-xs text-muted-foreground">
-          关联和启用开发版会执行仓库的构建脚本，请只添加可信仓库。
-        </p>
-        <PluginBuildForm
-          mode="develop"
-          service={builds}
-          onRepositoriesChanged={refresh}
-        />
-      </CollapsibleCard>
+      >
+        {repositories && (
+          <p className="text-xs text-muted-foreground">
+            {managedRows.length
+              ? `已匹配 ${managedRows.length} 个已启用插件，${activeCount} 个已加载开发版。重新打开应用时自动检查改动。`
+              : "未匹配到已启用且支持热切换的插件。"}
+          </p>
+        )}
+        {managedRows.map((row) => {
+          const plugin = row.plugin!
+          const task = tasks[plugin.id]
+          const building = task?.action === "build" && !!taskLabel(task)
+          const problem =
+            plugin.buildError || (task?.action === "build" && task.error)
+          if (!problem && !building) return null
+          return (
+            <div
+              key={row.key}
+              className="flex flex-wrap items-center gap-2 text-xs"
+              aria-live="polite"
+            >
+              <span className="font-medium break-all">{row.name}</span>
+              {building ? (
+                "正在构建…"
+              ) : (
+                <>
+                  <span className="min-w-0 flex-1 basis-48 wrap-anywhere text-destructive select-text">
+                    {problem}
+                  </span>
+                  {task?.details && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setLog(task.details!)}
+                    >
+                      构建日志
+                    </Button>
+                  )}
+                  {available(row, "reload") && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy || !!pending[plugin.id]}
+                      onClick={() => void change("reload", [row])}
+                    >
+                      重试
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
+          )
+        })}
+      </PluginWorkbenchLink>
+      {(loadFailed || repositories?.some((repo) => repo.error)) && (
+        <div
+          role="alert"
+          className="grid gap-2 text-sm wrap-anywhere text-destructive"
+        >
+          {loadFailed && "无法读取仓库列表。"}
+          {repositories?.map(
+            (repo) =>
+              repo.error && (
+                <p key={repo.directory}>
+                  {repo.directory} · {repo.error}
+                </p>
+              )
+          )}
+          <Button
+            className="justify-self-start"
+            variant="outline"
+            size="sm"
+            onClick={refresh}
+          >
+            重新读取
+          </Button>
+        </div>
+      )}
       {!repositories && !loadFailed && (
         <p className="text-sm text-muted-foreground">正在读取仓库…</p>
       )}
-      {repositories && !groups.length && (
-        <p className="text-sm text-muted-foreground">尚未关联开发仓库。</p>
+      {repositories && (
+        <CollapsibleCard
+          key={repositories.length ? "another" : "first"}
+          title="添加本地仓库"
+          defaultOpen={!repositories.length}
+        >
+          <p className="text-xs text-muted-foreground">
+            启动开发环境会执行仓库的构建脚本，请只添加可信仓库。
+          </p>
+          <PluginBuildForm
+            mode="develop"
+            service={builds}
+            onRepositoriesChanged={refresh}
+          />
+        </CollapsibleCard>
       )}
-      {!!chosen.length && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="ghost" onClick={() => setSelected([])}>
-            取消选择 ({chosen.length})
-          </Button>
-          {controls(chosen, true)}
-        </div>
-      )}
-      {groups.map((group) => {
-        const keys = group.rows
-          .filter((r) => r.item || r.plugin)
-          .map((r) => r.key)
-        return (
-          <section
-            key={group.directory}
-            className="min-w-0 divide-y rounded-xl border bg-card"
-          >
-            <header className="flex items-center gap-3 p-4">
-              {!!keys.length && (
-                <Checkbox
-                  aria-label="全选该仓库"
-                  disabled={busy}
-                  checked={keys.every((k) => selected.includes(k))}
-                  onCheckedChange={(v) =>
-                    setSelected(
-                      v
-                        ? [...new Set([...selected, ...keys])]
-                        : selected.filter((k) => !keys.includes(k))
-                    )
-                  }
-                />
-              )}
-              <h3 className="min-w-0 text-sm font-medium break-all">
-                {group.directory || "其他关联与构建"}
-              </h3>
-              {group.error && (
-                <PluginStatusTag tone="warning" label="读取失败" />
-              )}
-              {group.directory && (
-                <Button
-                  className="ml-auto"
-                  variant="ghost"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => void forget(group.directory)}
-                >
-                  移除仓库
-                </Button>
-              )}
-            </header>
-            {group.error && (
-              <p
-                role="alert"
-                className="px-4 py-3 text-xs wrap-anywhere text-destructive"
+      <CollapsibleCard title="高级管理">
+        <div className="grid min-w-0 gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-medium">本地开发仓库</h2>
+            <Button size="sm" variant="ghost" onClick={refresh} disabled={busy}>
+              刷新
+            </Button>
+          </div>
+          {repositories && !groups.length && (
+            <p className="text-sm text-muted-foreground">尚未关联开发仓库。</p>
+          )}
+          {!!chosen.length && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="ghost" onClick={() => setSelected([])}>
+                取消选择 ({chosen.length})
+              </Button>
+              {controls(chosen, true)}
+            </div>
+          )}
+          {groups.map((group) => {
+            const keys = group.rows
+              .filter((r) => r.item || r.plugin)
+              .map((r) => r.key)
+            return (
+              <section
+                key={group.directory}
+                className="min-w-0 divide-y rounded-xl border bg-card"
               >
-                {group.error}
-              </p>
-            )}
-            {group.rows.map((row) => {
-              const p = row.plugin
-              const state = p && pluginState(p)
-              const identity = row.item?.id ?? p?.stableId ?? p?.id ?? ""
-              const actionId = p?.id ?? identity
-              const task = tasks[actionId]
-              const script = task?.script
-              const processing =
-                pending[actionId] === "build" ||
-                (task?.action === "build" && !!taskLabel(task))
-              const output = processing ? undefined : task?.details
-              const issue =
-                p?.buildError ||
-                p?.waitingBuild ||
-                p?.error ||
-                (task?.action === "build" ? task.error : undefined)
-              return (
-                <div
-                  key={row.key}
-                  className="flex min-w-0 items-start gap-3 px-4 py-3"
-                >
-                  <Checkbox
-                    className="mt-1"
-                    disabled={busy || (!row.item && !p)}
-                    aria-label={`选择 ${row.name}`}
-                    checked={selected.includes(row.key)}
-                    onCheckedChange={(v) =>
-                      setSelected(
-                        v
-                          ? [...selected, row.key]
-                          : selected.filter((k) => k !== row.key)
-                      )
-                    }
-                  />
-                  <details className="min-w-0 flex-1">
-                    <summary className="cursor-pointer text-sm">
-                      <span className="inline-flex w-[calc(100%-1.5rem)] flex-wrap items-center justify-between gap-2 align-middle">
-                        <span className="min-w-0 font-medium break-all">
-                          {row.name}
-                        </span>
-                        <span
-                          aria-live="polite"
-                          className="inline-flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
-                        >
-                          {(script || processing) && (
-                            <PluginStatusTag
-                              tone="pending"
-                              label={
-                                script === "build:web"
-                                  ? "构建前端中…"
-                                  : script === "build:app"
-                                    ? "构建后端中…"
-                                    : "正在处理…"
+                <header className="flex items-center gap-3 p-4">
+                  {!!keys.length && (
+                    <Checkbox
+                      aria-label="全选该仓库"
+                      disabled={busy}
+                      checked={keys.every((k) => selected.includes(k))}
+                      onCheckedChange={(v) =>
+                        setSelected(
+                          v
+                            ? [...new Set([...selected, ...keys])]
+                            : selected.filter((k) => !keys.includes(k))
+                        )
+                      }
+                    />
+                  )}
+                  <h3 className="min-w-0 text-sm font-medium break-all">
+                    {group.directory || "其他关联与构建"}
+                  </h3>
+                  {group.error && (
+                    <PluginStatusTag tone="warning" label="读取失败" />
+                  )}
+                  {group.directory && (
+                    <Button
+                      className="ml-auto"
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy || group.directory === managed}
+                      onClick={() => void forget(group.directory)}
+                    >
+                      移除仓库
+                    </Button>
+                  )}
+                </header>
+                {group.error && (
+                  <p
+                    role="alert"
+                    className="px-4 py-3 text-xs wrap-anywhere text-destructive"
+                  >
+                    {group.error}
+                  </p>
+                )}
+                {group.rows.map((row) => {
+                  const p = row.plugin
+                  const state = p && pluginState(p)
+                  const identity = row.item?.id ?? p?.stableId ?? p?.id ?? ""
+                  const actionId = p?.id ?? identity
+                  const task = tasks[actionId]
+                  const script = task?.script
+                  const processing =
+                    pending[actionId] === "build" ||
+                    (task?.action === "build" && !!taskLabel(task))
+                  const output = processing ? undefined : task?.details
+                  const issue =
+                    p?.buildError ||
+                    p?.waitingBuild ||
+                    p?.error ||
+                    (task?.action === "build" ? task.error : undefined)
+                  return (
+                    <div
+                      key={row.key}
+                      className="flex min-w-0 items-start gap-3 px-4 py-3"
+                    >
+                      <Checkbox
+                        className="mt-1"
+                        disabled={busy || (!row.item && !p)}
+                        aria-label={`选择 ${row.name}`}
+                        checked={selected.includes(row.key)}
+                        onCheckedChange={(v) =>
+                          setSelected(
+                            v
+                              ? [...selected, row.key]
+                              : selected.filter((k) => k !== row.key)
+                          )
+                        }
+                      />
+                      <details className="min-w-0 flex-1">
+                        <summary className="cursor-pointer text-sm">
+                          <span className="inline-flex w-[calc(100%-1.5rem)] flex-wrap items-center justify-between gap-2 align-middle">
+                            <span className="min-w-0 font-medium break-all">
+                              {row.name}
+                            </span>
+                            <span
+                              aria-live="polite"
+                              className="inline-flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
+                            >
+                              {(script || processing) && (
+                                <PluginStatusTag
+                                  tone="pending"
+                                  label={
+                                    script === "build:web"
+                                      ? "构建前端中…"
+                                      : script === "build:app"
+                                        ? "构建后端中…"
+                                        : "正在处理…"
+                                  }
+                                />
+                              )}
+                              {output && (
+                                <PluginStatusTag
+                                  tone="warning"
+                                  label="查看构建日志"
+                                />
+                              )}
+                              {p?.repositoryMode === "pending" && p.enabled
+                                ? "按需加载"
+                                : (state?.source ??
+                                  (row.item ? "未关联" : "已关联其他仓库"))}
+                              {p?.savedDevelopment && <span>已关联</span>}
+                              {state?.invalid ? (
+                                <PluginStatusTag
+                                  tone="destructive"
+                                  label="关联失效"
+                                />
+                              ) : issue ? (
+                                <PluginStatusTag
+                                  tone="warning"
+                                  label="查看诊断"
+                                />
+                              ) : p?.safeMode && p.development ? (
+                                "安全模式"
+                              ) : state?.usable ? (
+                                state.runtime.label
+                              ) : null}
+                            </span>
+                          </span>
+                        </summary>
+                        <div className="grid gap-3 pt-3 text-xs text-muted-foreground">
+                          <div className="break-all">
+                            {p?.development ||
+                              p?.savedDevelopment ||
+                              row.item?.directory}
+                          </div>
+                          {available(row, "attach") && (
+                            <DirectoryField
+                              service={builds}
+                              label="独立开发数据目录（可选，留空沿用原目录）"
+                              value={dataPaths[row.key] ?? ""}
+                              disabled={busy}
+                              onChange={(value) =>
+                                setDataPaths((paths) => ({
+                                  ...paths,
+                                  [row.key]: value,
+                                }))
                               }
                             />
                           )}
-                          {output && (
-                            <PluginStatusTag
-                              tone="warning"
-                              label="查看构建日志"
-                            />
+                          {p && (
+                            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1.5 tracking-tight empty:hidden">
+                              <BuildIdentifiers plugin={p} />
+                            </dl>
                           )}
-                          {state?.source ??
-                            (row.item ? "未关联" : "已关联其他仓库")}
-                          {p?.savedDevelopment && <span>已关联</span>}
-                          {state?.invalid ? (
-                            <PluginStatusTag
-                              tone="destructive"
-                              label="关联失效"
-                            />
-                          ) : issue ? (
-                            <PluginStatusTag tone="warning" label="查看诊断" />
-                          ) : p?.safeMode && p.development ? (
-                            "安全模式"
-                          ) : state?.usable ? (
-                            state.runtime.label
-                          ) : null}
-                        </span>
-                      </span>
-                    </summary>
-                    <div className="grid gap-3 pt-3 text-xs text-muted-foreground">
-                      <div className="break-all">
-                        {p?.development ||
-                          p?.savedDevelopment ||
-                          row.item?.directory}
-                      </div>
-                      {available(row, "attach") && (
-                        <DirectoryField
-                          service={builds}
-                          label="独立开发数据目录（可选，留空沿用原目录）"
-                          value={dataPaths[row.key] ?? ""}
-                          disabled={busy}
-                          onChange={(value) =>
-                            setDataPaths((paths) => ({
-                              ...paths,
-                              [row.key]: value,
-                            }))
-                          }
-                        />
-                      )}
-                      {p && (
-                        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1.5 tracking-tight empty:hidden">
-                          <BuildIdentifiers plugin={p} />
-                        </dl>
-                      )}
-                      {issue && (
-                        <p className="break-all text-destructive">{issue}</p>
-                      )}
-                      <div className="flex flex-wrap gap-2">
-                        {controls([row])}
-                        {output && (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setLog(output)}
-                          >
-                            构建日志
-                          </Button>
-                        )}
-                      </div>
-                      {p && <PluginBuildEntrypoints plugin={p} />}
+                          {issue && (
+                            <p className="break-all text-destructive">
+                              {issue}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap gap-2">
+                            {controls([row])}
+                            {output && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setLog(output)}
+                              >
+                                构建日志
+                              </Button>
+                            )}
+                          </div>
+                          {p && <PluginBuildEntrypoints plugin={p} />}
+                        </div>
+                      </details>
                     </div>
-                  </details>
-                </div>
-              )
-            })}
-          </section>
-        )
-      })}
-      <CollapsibleCard title="安装本机产物">
-        <PluginBuildForm mode="install" service={builds} onApplied={applied} />
+                  )
+                })}
+              </section>
+            )
+          })}
+          <CollapsibleCard title="安装本机产物">
+            <PluginBuildForm
+              mode="install"
+              service={builds}
+              onApplied={applied}
+            />
+          </CollapsibleCard>
+        </div>
       </CollapsibleCard>
       <Dialog
         open={!!log}

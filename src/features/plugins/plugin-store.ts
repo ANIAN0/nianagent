@@ -533,6 +533,8 @@ export async function runPluginActions<T>(
     const pendingByPluginId = byId(snapshot.pendingByPluginId)
     for (const { id } of actions) delete pendingByPluginId[id]
     update({ pendingByPluginId })
+    if (actions.some(({ id }) => getPluginDescriptor(id)?.repositoryMode))
+      refreshBrowserPlugins()
   }
 }
 
@@ -684,6 +686,20 @@ export async function resolveBuild(
       update({ tasks })
     }
   }
+}
+
+export async function preparePluginPage(id: string) {
+  const plugin = getPluginDescriptor(id)
+  if (!plugin?.repositoryMode || isRemoteWeb()) return
+  await runPluginAction(id, "openApplication", async () => {
+    const result = await rpcCall("pluginChangeBuild", {
+      action: "prepare",
+      id,
+      generation: plugin.generation,
+      webGeneration: pluginWebGeneration(plugin),
+    })
+    await applyPlugin(await resolveBuild(id, result))
+  })
 }
 
 export function configurePlugin(

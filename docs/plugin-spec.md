@@ -502,9 +502,11 @@ MCP 服务、远程访问及日志页面属于核心设置，在应用设置中�
 
 插件市场只接受 `schema: 2` 的发布目录。发布时若上一目录格式不同，重新构建，不复用旧目录坐标。插件包只接受当前入口字段。回退按最后一次发布的类型定位，缺少发布顺序或组合版本不完整时禁止回退。
 
-`pluginChangeBuild` 的 attach、develop、reload、rebuild 及 `pluginConfigure` 启用开发插件时返回构建任务。按插件 ID 调用 `pluginPackageStatus`，核对 taskId 后读取阶段、脚本、失败摘要和脱敏日志，完成时读取 plugin。运行阶段可用 `pluginPackageCancel` 取消，应用阶段不可取消。断开页面不会中断任务，本机 `pluginList.builds` 提供各插件最近任务，宿主退出后不保留任务记录。
+`pluginChangeBuild` 的 attach、develop、prepare、reload、rebuild 及 `pluginConfigure` 启用手动关联的开发插件时返回构建任务。prepare 仅用于当前仓库会话，要求插件代次和前端代次匹配。按插件 ID 调用 `pluginPackageStatus`，核对 taskId 后读取阶段、脚本、失败摘要和脱敏日志，完成时读取 plugin。运行阶段可用 `pluginPackageCancel` 取消，应用阶段不可取消。断开页面不会中断任务，本机 `pluginList.builds` 提供各插件最近任务，宿主退出后不保留任务记录。
 
-在「插件」开启「开发者模式」，进入「开发者 → 添加仓库」关联源码。「开发者 → 工作台开发服务」可连接独立启动的本机工作台。插件依赖以 Manifest 的 `moon.dependencies` 为准，前后端都声明时依赖集合须一致。仓库索引无需重复登记依赖，发布时从 Manifest 生成插件集依赖表。
+在「插件」开启「开发者模式」，进入「开发者 → 添加本地仓库」登记可信源码，点击「启动开发环境」。Moon 按稳定 ID 匹配已安装且支持热切换的插件，跳过已关联到其他源码的插件。不会自动安装或启用插件。通过 Moon 打开应用时按需构建，重新打开时检查改动。本机插件描述中的 `repositoryMode` 为 `pending` 或 `active`，分别表示等待打开和开发版已加载。开发环境沿用当前数据目录，停止后恢复原版本和关联，业务数据的变更会保留。单插件关联和强制构建在「高级管理」中。
+
+插件依赖以 Manifest 的 `moon.dependencies` 为准，前后端都声明时依赖集合须一致。仓库索引无需重复登记依赖，发布时从 Manifest 生成插件集依赖表。
 
 单包目录直接包含 `package.json`，多包仓库使用 `moon.plugins.json`，其 `packages` 和 `backends` 分别列出插件包与独立后台的相对目录。同一稳定 ID 的前后端呈现为一个选项，用户主动关联受信任的本地源码即允许执行其构建脚本。关联、重载或启用开发版时，Moon 按前后端分别检查构建输入指纹和产物，按需执行 `build:web` 或 `build:app`，纯工作台页面跳过。仓库在 `moon.plugins.json` 的 `buildInputs` 中列出额外共享源码和构建脚本的相对路径。若子包依赖工作区内的包而仓库未声明共享输入，跳过构建缓存。手动重新构建强制执行。失败保留上次可用版本。扫描目录、启动恢复和正式安装不执行源码脚本。登记一次仓库后可多选插件；重新打开关联窗口即可从已登记仓库刷新目录。单端开发可以直接关联子包目录。若最近的上级仓库索引登记了该子包，指纹也包含仓库声明的共享输入，仅执行所选子包的构建脚本。可为关联填入独立数据目录。解除关联后，保留插件 ID 并恢复原发布来源。可用 `app.exe --plugin-safe-mode` 或 `MOON_PLUGIN_SAFE_MODE=1` 跳过开发覆盖，再在详情解除关联。
 
@@ -545,7 +547,8 @@ MCP 服务、远程访问及日志页面属于核心设置，在应用设置中�
 - 共享 Next standalone 作为 ID 为 `moon-workbench` 的产物发布，`moon.services.workbench` 声明包内 `entry` 和 `protocol: 1`。`buildId` 与 `.next/BUILD_ID` 一致，同时携带 `.next/static`、运行依赖及站点使用的 `public`。数据格式只支持当前版本，发布包声明 `dataSchemaVersion: 4`、`readableDataRange: [4, 4]` 和 `writableDataRange: [4, 4]`，不接受迁移入口。笔记存放于笔记数据目录下的 `v4/workbench.db`，首次使用创建新库，不读取或迁移旧目录。安装、启动和回退都要检查当前库的 `user_version`。笔记、Skill、会话分别启停并共享工作台进程。
 - Moon 按已启用应用的工作台页面声明登记依赖，首次使用时才启动服务。托管和已连接的开发工作台通过宿主进程对应的运行快照读取实际生效的数据目录，禁止根据保存的开发关联自行推断。独立运行继续使用环境变量和默认目录。
 - 工作台变更期间暂停接收受影响模块的新业务请求。`/api/health` 的 `activeWrites` 统计全局写请求和后台写任务，`moduleWrites` 按工作台模块标识统计。应用重载检查对应模块，停止或切换服务检查全局。后台写任务需登记所属模块，直至任务结束。
-- 在插件仓库运行 `pnpm --filter @moon/workbench dev` 即可独立开发。需要宿主能力时，在 Moon「开发者 → 工作台开发服务」连接 `http://127.0.0.1:19831`。只填写本机地址，实例识别和凭据校验由程序自动完成。数据目录须一致。手动启动的服务在断开连接或退出 Moon 后继续运行。也可登记可信的插件仓库，点击「启动托管」。Moon 使用当前数据目录执行仓库 apps/workbench/dev.mjs，按 MOON_MANAGED_DEV_ID 核对实例，断开、关闭开发者模式或退出时回收托管进程。托管仅对当前会话生效。
+- 仓库包含工作台源码时，「启动开发环境」会使用当前数据目录执行仓库 `apps/workbench/dev.mjs`，按 `MOON_MANAGED_DEV_ID` 核对实例，停止、关闭开发者模式或退出时回收托管进程。开发环境仅对当前会话生效。没有该入口的仓库可使用已安装的工作台。
+- 在插件仓库运行 `pnpm --filter @moon/workbench dev` 即可独立开发。需要宿主能力时，在 Moon「开发者 → 连接外部工作台」连接 `http://127.0.0.1:19831`。只填写本机地址，实例识别和凭据校验由程序自动完成。数据目录须一致。手动启动的服务在断开连接或退出 Moon 后继续运行。
 
 前端工厂返回 `PluginWebModule`，身份必须使用 `sdk.pluginId`。页面、标签和交付类型必须与清单的 kind/id/version 匹配；不允许重复注册。`connectSession` 只用于无界面的会话订阅，返回同步清理函数，所有异步任务必须响应 signal。
 

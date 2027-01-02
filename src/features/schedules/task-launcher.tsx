@@ -6,6 +6,7 @@ import {
   pluginLaunchTarget,
   openNativeApplication,
   openWorkbenchPage,
+  preparePluginPage,
   usePluginStore,
 } from "@/features/plugins/plugin-store"
 import type { PluginDescriptor } from "@/contracts/rpc.generated"
@@ -159,7 +160,10 @@ export function TaskLauncher({
         if (target.host === "native") await openNativeApplication(row.plugin)
         else if (target.host === "workbench")
           await openWorkbenchPage(row.plugin.id, target.id)
-        else onPage(row.plugin.id, target.id)
+        else {
+          await preparePluginPage(row.plugin.id)
+          onPage(row.plugin.id, target.id)
+        }
       } else if ("target" in row)
         await rpcCall("scheduleLaunch", { target: row.target })
       else {

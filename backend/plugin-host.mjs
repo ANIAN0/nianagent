@@ -64,6 +64,7 @@ import {
 } from "./plugin-intent-router.mjs"
 import { PublishedPlugins } from "./plugin-published.mjs"
 import { prepareDevelopment } from "./plugin-development-build.mjs"
+import { RepositoryDevelopment } from "./plugin-repository-development.mjs"
 import { PluginCli } from "./plugin-cli.mjs"
 import { PluginStaticServices } from "./plugin-static.mjs"
 import {
@@ -103,6 +104,7 @@ export class PluginHost {
     this.buildWatchers = new Map()
     this.building = new Set()
     this.buildLifetime = new AbortController()
+    this.repositoryDevelopment = null
     this.publicationQueue = Promise.resolve()
     this.safeMode = process.env.MOON_PLUGIN_SAFE_MODE === "1"
     this.toolOwners = new Map()
@@ -128,6 +130,13 @@ export class PluginHost {
           return { payload: JSON.stringify({ value }) }
         }
         const entry = this.entryForIdentity(id)
+        if (
+          entry?.enabled &&
+          entry.manifest?.workbenchModule &&
+          operation === "status" &&
+          this.repositoryDevelopment?.mode(entry) === "pending"
+        )
+          await this.repositoryDevelopment.prepare(entry, signal)
         if (
           entry?.enabled &&
           entry.state === "active" &&
@@ -425,11 +434,14 @@ export class PluginHost {
 
   // Project only validated, active native launchers, never plugin settings.
   // Keep the last selection when Moon exits so standalone clients can use it.
-  async publishApplications() {
+  async publishApplications(restoring = false) {
     if (this.closed) return
     const applications = Object.create(null)
     for (const entry of this.entries.values()) {
-      const build = entry.backendBuild
+      const build =
+        (restoring &&
+          this.repositoryDevelopment?.originals.get(entry)?.backend) ||
+        entry.backendBuild
       const launcher = build?.cli?.["open-application"]
       if (
         !launcher ||
@@ -569,6 +581,10 @@ export class PluginHost {
 
   async publicationEntry(id, build) {
     const existing = this.entryForIdentity(id)
+    check(
+      !this.repositoryDevelopment?.originals.has(existing),
+      "请先停止仓库开发环境，再更新该插件的正式版本。"
+    )
     if (existing) return existing
     const entry = this.managedEntry(id)
     const saved = (await this.document()).entries[entry.id]
@@ -994,6 +1010,11 @@ export class PluginHost {
             document.repositories.push(root)
         } else {
           check(action === "remove", "未知的仓库操作。")
+          check(
+            !this.changingEnvironment &&
+              !samePath(this.repositoryDevelopment?.repository, root),
+            "请先停止该仓库的开发环境。"
+          )
           const affected = Object.entries(document.development)
             .filter(
               ([, record]) =>
@@ -1125,6 +1146,21 @@ export class PluginHost {
     this.assertLocalManagement()
     await this.discover()
     const input = { generation, webGeneration }
+    check(!this.changingEnvironment, "开发环境正在切换，请稍后重试。")
+    const session = this.repositoryDevelopment
+    const target = this.entries.get(id)
+    if (session?.mode(target)) {
+      this.checkBuildExpectation(target, generation, webGeneration)
+      check(
+        ["prepare", "reload", "rebuild"].includes(action),
+        "该插件正由仓库开发环境管理，请先停止开发环境再更改来源。"
+      )
+      return this.taskSnapshot(
+        id,
+        session.start(target, signal, action === "rebuild")
+      )
+    }
+    check(action !== "prepare", "开发环境已变化，请刷新插件列表。")
     if (["attach", "develop", "reload", "rebuild"].includes(action))
       return this.startBuildTask(id, signal, (lifetime, task) =>
         this.applyBuildAction(
@@ -1508,6 +1544,7 @@ export class PluginHost {
 
   async refreshDevelopment(entry, record, expectation, signal) {
     if (
+      this.repositoryDevelopment?.mode(entry) ||
       this.safeMode ||
       this.building.has(record.id) ||
       entry.development !== record
@@ -1515,7 +1552,15 @@ export class PluginHost {
       return
     try {
       const build = await readDevelopmentBuild(record)
-      if (this.building.has(record.id) || entry.development !== record) return
+      if (
+        this.repositoryDevelopment?.mode(entry) ||
+        this.building.has(record.id) ||
+        entry.development !== record
+      )
+        return
+      // A delayed watcher event must not persist the session's build after stop.
+      if (!expectation && entry.sessionBuildId === build.buildId) return
+      entry.sessionBuildId = undefined
       entry.buildError =
         (await buildDiagnostic(record.directory)) ||
         (record.webDirectory && (await buildDiagnostic(record.webDirectory)))
@@ -1565,6 +1610,21 @@ export class PluginHost {
     if (module && !entry.enabled) await this.workbench.releaseUnused()
   }
 
+  // Keep the normal exclusion and activation/rollback path, without committing
+  // session-only associations or aliases to configuration.json.
+  async changeDevelopment(temporary, action, signal) {
+    if (!temporary) return this.mutate(action, signal, false)
+    this.assertLocalManagement()
+    this.assertRunAllowed()
+    signal?.throwIfAborted()
+    this.changing = true
+    try {
+      await action(null)
+    } finally {
+      this.changing = false
+    }
+  }
+
   async switchDevelopment(
     entry,
     record,
@@ -1585,12 +1645,14 @@ export class PluginHost {
         entry.backendBuild || entry.originalBuild,
         "前端制品需要对应的已安装应用。"
       )
-    if (record && build?.manifest.workbenchModule)
+    if (record && !expectation?.restore && build?.manifest.workbenchModule)
       check(
         await this.workbenchAvailable(),
         "请先启用工作台基座或连接开发服务。"
       )
-    const targetData = record?.dataDirectory
+    const temporary = expectation?.temporary
+    const restore = expectation?.restore
+    const targetData = restore ? restore.dataDirectory : record?.dataDirectory
     const nextConfiguration =
       !this.baseBuild(entry) &&
       entry.configuration === "{}" &&
@@ -1605,29 +1667,49 @@ export class PluginHost {
           JSON.parse(nextConfiguration)
         )
     }
-    const purelyWeb =
-      !!entry.manifest &&
-      targetData === entry.activeDataDirectory &&
-      ((record &&
-        build.changedEntries?.length === 1 &&
-        build.changedEntries[0] === "web" &&
-        (build.manifest.frontendOnly === true ||
-          (previous &&
-            samePath(previous.directory, record.directory) &&
-            Boolean(build.manifest.entries.app) ===
-              Boolean(entry.manifest.entries.app) &&
-            Boolean(build.manifest.entries.pi) ===
-              Boolean(entry.manifest.entries.pi)))) ||
-        (!record && (entry.backendBuild || entry.originalBuild) === build))
+    const purelyWeb = restore
+      ? entry.backendBuild === restore.backend
+      : !!entry.manifest &&
+        targetData === entry.activeDataDirectory &&
+        ((record &&
+          build.changedEntries?.length === 1 &&
+          build.changedEntries[0] === "web" &&
+          (build.manifest.frontendOnly === true ||
+            (previous &&
+              samePath(previous.directory, record.directory) &&
+              Boolean(build.manifest.entries.app) ===
+                Boolean(entry.manifest.entries.app) &&
+              Boolean(build.manifest.entries.pi) ===
+                Boolean(entry.manifest.entries.pi)))) ||
+          (!record && (entry.backendBuild || entry.originalBuild) === build))
     const restart = !purelyWeb && this.requiresRestart(entry)
+    if (temporary) {
+      check(!restart, "该插件需重启 Moon 才能切换，已保留当前版本。")
+      check(!build?.incompatibleReason, "开发版本不兼容，已保留当前版本。")
+      const web = restore
+        ? restore.web
+        : build.manifest.webEntry
+          ? build
+          : this.baseWebBuild(entry)
+      assertPluginPair(
+        web,
+        build.manifest.frontendOnly ? this.baseBuild(entry) : build
+      )
+      check(
+        !deniedPluginCapabilities(web?.manifest.capabilities).length,
+        "开发前端所需能力未获授权。"
+      )
+    }
     const hot =
       !purelyWeb &&
       !restart &&
       entry.state === "active" &&
-      build?.manifest.appRuntime === "on-demand-process"
+      (temporary || build?.manifest.appRuntime === "on-demand-process")
     if (hot) {
       const reason = this.buildWaitReason(entry)
       if (reason) {
+        if (temporary)
+          throw operationError("plugin_build_waiting", reason, "retry")
         check(
           previous && record && samePath(previous.directory, record.directory),
           reason
@@ -1653,7 +1735,8 @@ export class PluginHost {
     const oldConfiguration = entry.configuration
     let displaced = false
     try {
-      await this.mutate(
+      await this.changeDevelopment(
+        temporary,
         async (document) => {
           if (expectation)
             this.checkBuildExpectation(
@@ -1670,13 +1753,13 @@ export class PluginHost {
               !this.buildWaitReason(entry),
               "插件刚收到新调用，请稍后重试。"
             )
-          if (record) {
+          if (document && record) {
             document.development[entry.id] = record
             if (record.id !== entry.id) document.aliases[record.id] = entry.id
-          } else if (rememberDirectory) {
+          } else if (document && rememberDirectory) {
             document.development[entry.id] = { ...previous, inactive: true }
-          } else delete document.development[entry.id]
-          if (!this.baseBuild(entry) && !record) {
+          } else if (document) delete document.development[entry.id]
+          if (document && !this.baseBuild(entry) && !record) {
             document.entries[entry.id] = {
               enabled: false,
               policyOverride: entry.policyOverride,
@@ -1691,7 +1774,8 @@ export class PluginHost {
             entry.switching = true
             entry.configuration = nextConfiguration
             this.useBackendBuild(entry, build, targetData)
-            entry.warmBuild = hadWorker
+            entry.warmBuild =
+              !restore && (hadWorker || (temporary && !!this.runPolicy(entry)))
             try {
               await this.start(entry)
             } finally {
@@ -1703,8 +1787,7 @@ export class PluginHost {
             )
           }
         },
-        signal,
-        false
+        signal
       )
     } catch (error) {
       if (displaced) {
@@ -1741,20 +1824,30 @@ export class PluginHost {
       if (!build) entry.enabled = false
       this.useBackendBuild(entry, build, targetData)
     }
-    this.useWebBuild(entry, record ? build : this.baseWebBuild(entry) || build)
+    this.useWebBuild(
+      entry,
+      restore ? restore.web : record ? build : this.baseWebBuild(entry) || build
+    )
     if (!purelyWeb) await this.staticServices.retire(entry.id, build?.buildId)
     if (!purelyWeb && !hot && entry.enabled) await this.start(entry)
-    if (record) {
+    if (record && !restore) {
+      const original = this.repositoryDevelopment?.originals.get(entry)
       const cliBuilds = [...this.cli.running.values()]
         .filter((item) => item.pluginId === entry.id)
         .map((item) => item.build.buildRoot)
       if (record.webDirectory)
         await pruneDevelopmentBuilds(record.webDirectory, [
           entry.webBuild?.webRoot,
+          oldWeb?.webRoot,
+          original?.web?.webRoot,
         ]).catch(() => {})
       await pruneDevelopmentBuilds(record.directory, [
         entry.backendBuild?.buildRoot,
         entry.webBuild?.buildRoot,
+        oldBackend?.buildRoot,
+        oldWeb?.buildRoot,
+        original?.backend?.buildRoot,
+        original?.web?.buildRoot,
         ...cliBuilds,
       ]).catch(() => {})
     }
@@ -1783,6 +1876,15 @@ export class PluginHost {
     this.assertLocalManagement()
     await this.initialize()
     const entry = this.entries.get(id)
+    if (
+      name === "open-application" &&
+      this.repositoryDevelopment?.mode(entry)
+    ) {
+      this.checkBuildExpectation(entry, generation, webGeneration)
+      await this.repositoryDevelopment.prepare(entry, signal)
+      generation = entry.generation
+      webGeneration = entry.webGeneration
+    }
     const build = entry?.backendBuild
     const validate = () => {
       this.checkBuildExpectation(entry, generation, webGeneration)
@@ -1808,6 +1910,12 @@ export class PluginHost {
     this.assertLocalManagement()
     await this.initialize()
     const entry = this.entries.get(id)
+    if (this.repositoryDevelopment?.mode(entry)) {
+      this.checkBuildExpectation(entry, generation, webGeneration)
+      await this.repositoryDevelopment.prepare(entry)
+      generation = entry.generation
+      webGeneration = entry.webGeneration
+    }
     const build = entry?.backendBuild
     this.checkBuildExpectation(entry, generation, webGeneration)
     check(
@@ -1840,6 +1948,9 @@ export class PluginHost {
     const entry = this.entryForIdentity(pluginId)
     if (expected !== undefined || expectedWeb !== undefined)
       this.checkBuildExpectation(entry, expected, expectedWeb)
+    // A notification carries a pinned generation. Never silently retarget it.
+    else if (entry?.enabled && this.repositoryDevelopment?.mode(entry))
+      await this.repositoryDevelopment.prepare(entry, signal)
     if (
       pluginId === "moon-workbench" &&
       pageId === "home" &&
@@ -1927,13 +2038,28 @@ export class PluginHost {
   async workbenchDependency() {
     this.assertLocalManagement()
     await this.discover()
-    return this.workbench.dependencyStatus()
+    const status = await this.workbench.dependencyStatus()
+    if (this.repositoryDevelopment)
+      status.managedRepository = this.repositoryDevelopment.repository
+    return status
   }
 
-  async workbenchDevelopment(action, address, repository) {
+  async workbenchDevelopment(action, address, repository, instance) {
     this.assertLocalManagement()
+    check(!this.changingEnvironment, "开发环境正在切换，请稍后重试。")
+    this.changingEnvironment = true
+    try {
+      return await this.changeEnvironment(action, address, repository, instance)
+    } finally {
+      this.changingEnvironment = false
+    }
+  }
+
+  async changeEnvironment(action, address, repository, instance) {
     await this.discover()
     if (action === "start") {
+      this.assertRunAllowed()
+      check(!this.safeMode, "安全模式下不能启动仓库开发环境。")
       const roots = (await this.document()).repositories
       check(
         typeof repository === "string" &&
@@ -1941,16 +2067,60 @@ export class PluginHost {
           roots.includes(repository),
         "请先添加可信的本地开发仓库。"
       )
-      const directory = join(repository, "apps", "workbench")
-      const entry = join(directory, "dev.mjs")
-      check(
-        samePath(await realpath(entry), entry) &&
-          JSON.parse(await readFile(join(directory, "package.json"), "utf8"))
-            .name === "@moon/workbench",
-        "请选择包含共享工作台源码的仓库。"
-      )
-      await this.workbench.connectDevelopment(19831, undefined, repository)
+      if (this.repositoryDevelopment) {
+        check(
+          samePath(this.repositoryDevelopment.repository, repository),
+          "请先停止当前仓库的开发环境。"
+        )
+      } else {
+        check(!this.workbench.developmentConnected, "请先断开外部工作台。")
+        check(
+          samePath(await realpath(repository), repository),
+          "仓库路径已变化，请重新添加。"
+        )
+        const session = new RepositoryDevelopment(
+          this,
+          repository,
+          await developmentPackages(repository)
+        )
+        check(
+          ![...session.targets.keys()].some((target) => {
+            const task = this.packageTasks.get(target.id)
+            return task && !task.terminal
+          }),
+          "仓库中的插件任务尚未完成，请稍后重试。"
+        )
+        const directory = join(repository, "apps", "workbench")
+        const entry = join(directory, "dev.mjs")
+        const script = await realpath(entry).catch((error) => {
+          if (error.code !== "ENOENT") throw error
+        })
+        if (script) {
+          check(
+            samePath(script, entry) &&
+              JSON.parse(
+                await readFile(join(directory, "package.json"), "utf8")
+              ).name === "@moon/workbench",
+            "共享工作台源码路径或包名不匹配。"
+          )
+          await this.workbench.connectDevelopment(19831, undefined, repository)
+        } else {
+          check(
+            session.targets.size,
+            "未找到可开发的已安装插件或共享工作台源码。"
+          )
+          if (
+            [...session.targets.values()].some((item) => item.workbenchModule)
+          )
+            check(
+              await this.workbenchAvailable(),
+              "仓库不含工作台源码，请先启用已安装的共享工作台。"
+            )
+        }
+        this.repositoryDevelopment = session
+      }
     } else if (action === "connect") {
+      check(!this.repositoryDevelopment, "请先停止仓库开发环境。")
       const match =
         typeof address === "string" &&
         /^http:\/\/(?:127\.0\.0\.1|localhost):([1-9]\d{3,4})\/?$/i.exec(
@@ -1962,13 +2132,35 @@ export class PluginHost {
         "请输入本机工作台地址，例如 http://127.0.0.1:19831。"
       )
       await this.workbench.connectDevelopment(port)
-    } else if (action === "stopManaged") {
-      const status = await this.workbench.dependencyStatus()
-      if (!status.managedRepository) return this.workbench.runtimeSnapshot()
-      await this.workbench.connectDevelopment(null, status.developmentId)
     } else {
-      check(action === "disconnect", "未知的工作台连接操作。")
-      await this.workbench.connectDevelopment(null)
+      check(
+        action === "disconnect" || action === "stopManaged",
+        "未知的工作台连接操作。"
+      )
+      const session = this.repositoryDevelopment
+      if (action === "stopManaged" && !session)
+        return this.workbench.runtimeSnapshot()
+      if (session) await session.drain()
+      try {
+        if (session && !this.workbench.developmentConnected) {
+          const hasModule = [...session.originals.keys()].some(
+            (entry) => entry.manifest?.workbenchModule
+          )
+          await this.workbench.withIdle(hasModule ? "*" : undefined, () =>
+            session.restore()
+          )
+        } else {
+          await this.workbench.connectDevelopment(
+            null,
+            instance,
+            undefined,
+            session && (() => session.restore())
+          )
+        }
+        this.repositoryDevelopment = null
+      } finally {
+        if (session) session.stopping = false
+      }
     }
     await this.syncWorkbenchModules()
     return this.workbench.runtimeSnapshot()
@@ -3314,6 +3506,10 @@ export class PluginHost {
     return {
       id: entry.id,
       stableId: entry.declaredId || entry.id,
+      repositoryMode:
+        requestContext().source === "local"
+          ? this.repositoryDevelopment?.mode(entry)
+          : undefined,
       name: display?.name || entry.id,
       description:
         display?.ui?.summary ||
@@ -3386,9 +3582,10 @@ export class PluginHost {
             waitingBuild: entry.waitingBuild,
             buildError:
               requestContext().source === "local"
-                ? entry.development && !fromDevelopment
-                  ? entry.developmentError || entry.buildError
-                  : entry.buildError
+                ? this.repositoryDevelopment?.errors.get(entry) ||
+                  (entry.development && !fromDevelopment
+                    ? entry.developmentError || entry.buildError
+                    : entry.buildError)
                 : undefined,
             restartRequired: entry.restartRequired === true,
             dataDirectory:
@@ -3517,8 +3714,12 @@ export class PluginHost {
     if (id === "moon-workbench") {
       check(confirmed, "请先确认停止共享工作台。")
       if (this.workbench.developmentConnected) {
-        await this.workbench.connectDevelopment(null, instance)
-        await this.syncWorkbenchModules()
+        await this.workbenchDevelopment(
+          "disconnect",
+          undefined,
+          undefined,
+          instance
+        )
       } else await this.workbench.stopManaged(instance)
     } else {
       const entry = this.entries.get(id)
@@ -3762,7 +3963,13 @@ export class PluginHost {
         webGeneration,
         task
       )
-    if (enabled && entry?.development && !entry.enabled && !this.safeMode)
+    if (
+      enabled &&
+      entry?.development &&
+      !entry.enabled &&
+      !this.safeMode &&
+      !this.repositoryDevelopment?.mode(entry)
+    )
       return this.startBuildTask(id, signal, apply)
     return apply(signal)
   }
@@ -4951,6 +5158,7 @@ export class PluginHost {
     )
   }
   async close({ strict = false } = {}) {
+    if (this.repositoryDevelopment) void this.publishApplications(true)
     this.closed = true
     this.buildLifetime.abort()
     await this.pluginObserver.closeAll("宿主已关闭。")

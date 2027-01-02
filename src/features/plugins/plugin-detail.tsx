@@ -406,7 +406,8 @@ export function PluginDetail({
   const canPackageUpdate =
     !plugin.buildId &&
     (plugin.sourceKind === "npm" || plugin.sourceKind === "git")
-  const canRemove = plugin.removableBuild || !plugin.buildId
+  const canRemove =
+    !plugin.repositoryMode && (plugin.removableBuild || !plugin.buildId)
   const showFooter =
     local && (Boolean(taskLabel(task)) || canPackageUpdate || canRemove)
   const summary = plugin.ui?.summary || plugin.description

@@ -84,6 +84,7 @@ import {
   navigatePlugin,
   openNativeApplication,
   openWorkbenchPage,
+  preparePluginPage,
   packagePlugin,
   refreshPlugins,
   reportPluginRenderFailure,
@@ -931,10 +932,13 @@ export function PluginWorkbench({ active }: { active: boolean }) {
     const open = () => {
       if (page.host === "workbench")
         return apply(() => openWorkbenchPage(plugin.id, page.id))
-      navigatePlugin({
-        kind: "workspace",
-        pluginId: plugin.id,
-        pageId: page.id,
+      return apply(async () => {
+        await preparePluginPage(plugin.id)
+        navigatePlugin({
+          kind: "workspace",
+          pluginId: plugin.id,
+          pageId: page.id,
+        })
       })
     }
     if (page.host === "workbench") void open()
@@ -1189,6 +1193,7 @@ export function PluginWorkbench({ active }: { active: boolean }) {
                           await rpcCall("pluginWorkbenchDevelopment", {
                             action: "stopManaged",
                           })
+                          await refreshPlugins()
                         } catch (error) {
                           notifyToast(feedbackFromError(error).message, {
                             tone: "error",
@@ -1198,8 +1203,11 @@ export function PluginWorkbench({ active }: { active: boolean }) {
                       }
                       changePluginView({
                         developerMode: enabled,
-                        tab:
-                          !enabled && tab === "developer" ? "installed" : tab,
+                        tab: enabled
+                          ? "developer"
+                          : tab === "developer"
+                            ? "installed"
+                            : tab,
                       })
                     }}
                   />
@@ -1590,6 +1598,7 @@ export function PluginWorkbench({ active }: { active: boolean }) {
                                 }
                                 onRemove={
                                   local &&
+                                  !plugin.repositoryMode &&
                                   (plugin.removableBuild || !plugin.buildId)
                                     ? () => setRemoveTarget(plugin)
                                     : undefined

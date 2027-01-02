@@ -2,6 +2,7 @@
 // 内置插件本机回环托管的公共构件：子进程监管与 JSON 响应。
 // Host/Origin 校验由各插件执行（MCP 使用官方 SDK 校验器），此处只沉淀双方重复的实现。
 import { homedir } from "node:os"
+import { stripVTControlCharacters } from "node:util"
 import { spawn } from "node:child_process"
 import { createHash, createHmac, randomBytes } from "node:crypto"
 import { access, mkdir, readFile, unlink, writeFile } from "node:fs/promises"
@@ -17,6 +18,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { replaceJson } from "./atomic-file.mjs"
 import { redactSensitive } from "./redact.mjs"
+import { operationError } from "./operation-issue.mjs"
 import {
   workbenchSettingsFile,
   readWorkbenchSettings,
@@ -207,7 +209,7 @@ export function createWorkbenchSupervisor(
         cwd,
         windowsHide: true,
         detached: process.platform !== "win32",
-        stdio: ["pipe", "ignore", "ignore"],
+        stdio: ["pipe", "ignore", "pipe"],
         env: {
           ...env,
           NODE_ENV: "development",
@@ -219,16 +221,20 @@ export function createWorkbenchSupervisor(
         },
       }
     )
-    let failed = false
-    proc.once("error", () => {
-      failed = true
+    let failure = ""
+    let stderr = ""
+    proc.stderr?.setEncoding("utf8").on("data", (chunk) => {
+      stderr = (stderr + chunk).slice(-4096)
+    })
+    proc.once("error", (error) => {
+      failure = error.message
     })
     const service = { proc, key, identity, repository }
     try {
-      const until = Date.now() + 45000
+      const until = Date.now() + 90000
       while (!closed && Date.now() < until) {
         check(
-          !failed && proc.exitCode === null && !proc.signalCode,
+          !failure && proc.exitCode === null && !proc.signalCode,
           "开发服务启动失败，请检查仓库依赖和 Next.js 开发锁。"
         )
         if (!(await portIsFree(port)) && (await exists(key))) return service
@@ -237,6 +243,18 @@ export function createWorkbenchSupervisor(
       throw new Error("开发工作台启动超时，请检查依赖和 dev.mjs 版本。")
     } catch (error) {
       await stopDevelopment(service)
+      const detail = redactSensitive(
+        stripVTControlCharacters(failure || stderr)
+      ).trim()
+      if (detail)
+        throw operationError(
+          "workbench_development_failed",
+          error.message.startsWith("开发")
+            ? error.message
+            : "开发工作台启动失败。",
+          "retry",
+          detail.slice(-1500)
+        )
       throw error
     }
   }
@@ -942,7 +960,8 @@ export function createWorkbenchSupervisor(
     async connectDevelopment(
       port,
       expectedInstance = undefined,
-      repository = undefined
+      repository = undefined,
+      beforeDetach = undefined
     ) {
       return change(async () => {
         if (
@@ -971,23 +990,29 @@ export function createWorkbenchSupervisor(
           check(!recovery && !unverifiedData, "请先完成共享工作台迁移恢复。")
           let candidate = null
           if (port) {
-            const result = await developmentHealth(port, 30000, null).catch(
-              (error) => {
-                if (error.code === "ENOENT")
-                  throw new Error(
-                    "未找到当前用户的工作台实例，请重启工作台开发服务。"
-                  )
-                if (
-                  error instanceof TypeError ||
-                  error instanceof SyntaxError ||
-                  error.name === "TimeoutError"
+            const result = await developmentHealth(
+              port,
+              launched ? 90000 : 30000,
+              null
+            ).catch((error) => {
+              if (error.code === "ENOENT")
+                throw new Error(
+                  "未找到当前用户的工作台实例，请重启工作台开发服务。"
                 )
-                  throw new Error(
-                    "无法连接工作台，请检查启动命令和本机地址后重试。"
-                  )
-                throw error
-              }
-            )
+              if (launched && error.name === "TimeoutError")
+                throw new Error(
+                  "开发工作台已监听端口，但首次编译或健康检查超时。请查看 apps/workbench/.dev/next/19831/dev/logs。"
+                )
+              if (
+                error instanceof TypeError ||
+                error instanceof SyntaxError ||
+                error.name === "TimeoutError"
+              )
+                throw new Error(
+                  "无法连接工作台，请检查启动命令和本机地址后重试。"
+                )
+              throw error
+            })
             check(
               matchingProcess(result.body, port, result.candidate, null),
               "工作台数据目录或模块与当前 Moon 不匹配，请检查开发服务的数据目录。"
@@ -1018,9 +1043,13 @@ export function createWorkbenchSupervisor(
               check(body.activeWrites === 0, "开发工作台仍有任务，请稍后重试。")
             }
             if (child) await stopIdleChild()
+            const detach = async () => {
+              await beforeDetach?.()
+              await detachDevelopmentRpc()
+            }
             if (development && !(await portIsFree(development.port)))
-              await withIdle("*", detachDevelopmentRpc)
-            else await detachDevelopmentRpc()
+              await withIdle("*", detach)
+            else await detach()
             development = null
             external = false
             running = false

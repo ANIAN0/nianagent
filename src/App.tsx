@@ -57,6 +57,7 @@ import {
 import {
   navigatePlugin,
   openWorkbenchPage,
+  preparePluginPage,
   resolvePluginAlias,
   startPluginStore,
 } from "@/features/plugins/plugin-store"
@@ -176,6 +177,8 @@ export default function App() {
       if (match.host === "workbench") {
         await openWorkbenchPage(match.pluginId, match.pageId, projectId)
       } else {
+        await preparePluginPage(match.pluginId)
+        if (signal.aborted) return
         showPlugins(() =>
           navigatePlugin(
             {
