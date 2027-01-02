@@ -180,6 +180,7 @@
   "packages/plugin-sdk/capabilities.d.mts": "声明插件能力供需、提供者及发现结果的类型。",
   "packages/plugin-sdk/capabilities.mjs": "规范化插件能力声明并提供匹配规则。",
   "packages/plugin-sdk/host-types.d.ts": "声明独立 Web 插件可消费的宿主返回类型。",
+  "packages/plugin-sdk/management.tsx": "使用宿主基础控件组装可随插件分发的管理组件。",
   "packages/plugin-sdk/observe.d.mts": "声明插件订阅主题、事件与观察接口类型。",
   "packages/plugin-sdk/observe.mjs": "解析订阅主题、规范化事件并匹配观察提供者。",
   "packages/plugin-sdk/package.json": "声明独立插件 SDK 的公开导出及构建依赖。",

@@ -40,6 +40,7 @@ import {
   pluginContributionRecords,
   unsupportedPluginSchema,
   validatePluginManifest,
+  negotiatedFeatures,
 } from "./plugin-contract.mjs"
 import { ActivityLog } from "./activity-log.mjs"
 import { operationError } from "./operation-issue.mjs"
@@ -69,7 +70,7 @@ import { PluginCli } from "./plugin-cli.mjs"
 import { PluginStaticServices } from "./plugin-static.mjs"
 import {
   buildDiagnostic,
-  checkMinimumHost,
+  checkHostRequirements,
   mergePluginContributions,
   workbenchModuleFor,
   developmentPackages,
@@ -2675,8 +2676,7 @@ export class PluginHost {
           return
         }
         validatePluginManifest(moon, metadata)
-        await checkMinimumHost(moon)
-        check(moon.apiVersion === 1, "该插件的Moon Web接口版本不兼容。")
+        await checkHostRequirements(moon)
         const contributionRecords = pluginContributionRecords(moon)
         this.validateContributions(contributionRecords)
         const pi = moon.pi
@@ -2702,6 +2702,8 @@ export class PluginHost {
           },
           schemaVersion: moon.schemaVersion,
           ui: moon.ui,
+          requires: moon.requires,
+          optional: moon.optional,
           capabilities: moon.capabilities,
           dependencies: moon.dependencies,
           compatibility: moon.compatibility,
@@ -3655,6 +3657,9 @@ export class PluginHost {
       webPluginId: entry.webBuild?.id,
       cliCommands: Object.keys(entry.backendBuild?.cli || {}),
       staticService: Boolean(entry.backendBuild?.staticRoot),
+      hostFeatures: negotiatedFeatures(
+        entry.webBuild?.manifest ?? entry.manifest?.webRequirements ?? entry.manifest
+      ),
       webApiVersion: 1,
       effects: entry.manifest?.effects || [],
       registrations: entry.registrations || {

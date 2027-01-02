@@ -850,6 +850,8 @@ export type PluginDescriptor = {
   /**  */
   staticService?: boolean
   /**  */
+  hostFeatures: string[]
+  /**  */
   webApiVersion?: 1
   /**  */
   effects?: string[]

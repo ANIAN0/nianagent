@@ -1,3 +1,9 @@
+export interface NavigationTarget {
+  pluginId: string
+  pageId: string
+  context?: Record<string, unknown>
+}
+
 export type PluginOpenResult =
   | { kind: "url"; url: string }
   | { kind: "settings"; message?: string }

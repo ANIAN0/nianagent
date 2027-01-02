@@ -81,6 +81,7 @@ export type PluginWebSDK = {
   portalContainer: HTMLElement
   ui: typeof pluginWebUi
   host: {
+    features: readonly string[]
     isRemote: boolean
     isDesktop: boolean
     readConfiguration(

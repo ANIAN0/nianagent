@@ -356,6 +356,7 @@ async function activate(options) {
   } = grants
   application = await module.activate({
     ...groups,
+    features: options.features,
     ...desktopCapabilities,
     ...(workbenchFactory ? { workbench: workbenchFactory } : {}),
     ...(observeCapability ? { observe: observeCapability } : {}),

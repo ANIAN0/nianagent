@@ -1,15 +1,11 @@
-import { assertPluginPair } from "./plugin-contract.mjs"
+import { assertPluginPair, hostCompatibilityIssue } from "./plugin-contract.mjs"
 import { mkdir, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { createHash, randomUUID } from "node:crypto"
 import { check, identifier, samePath, safeError } from "./plugin-primitives.mjs"
 import { replaceJson } from "./atomic-file.mjs"
 import { fetchMarketResource, fetchPinnedPlugin } from "./plugin-artifacts.mjs"
-import {
-  readPluginBuild,
-  currentHostVersion,
-  satisfiesMinVersion,
-} from "./plugin-builds.mjs"
+import { readPluginBuild, currentHostVersion } from "./plugin-builds.mjs"
 import { operationError, publicFailure } from "./operation-issue.mjs"
 import { currentTraceId } from "./request-context.mjs"
 
@@ -329,28 +325,19 @@ export class PublishedPlugins {
       const candidate = Object.values(pins).map((pin) => pin.buildId)
       const primaryPin = pins.plugin || pins.backend
       const hostVersion = await currentHostVersion()
-      const requiredVersions = Object.values(pins)
-        .map((pin) => pin.minHostVersion)
-        .filter((value) => typeof value === "string" && value.trim())
-      const unsatisfiedVersion = requiredVersions.find(
-        (minimum) => !satisfiesMinVersion(hostVersion, minimum)
-      )
+      const requirementIssue = Object.values(pins)
+        .map((pin) => hostCompatibilityIssue(pin, hostVersion))
+        .find(Boolean)
       const hostPlatform = `${process.platform}-${process.arch}`
       const incompatiblePin = Object.values(pins).find(
         (pin) => pin.platform !== "any" && pin.platform !== hostPlatform
       )
-      const supportsManifest = Object.values(pins).every(
-        (pin) => pin.schemaVersion === 2
-      )
-      const compatible =
-        supportsManifest && !unsatisfiedVersion && !incompatiblePin
-      const incompatibleReason = !supportsManifest
-        ? "版本不兼容，请更新或重新安装"
-        : unsatisfiedVersion
-          ? `需要 Moon ${unsatisfiedVersion} 及以上版本（当前 ${hostVersion}）`
-          : incompatiblePin
-            ? `此制品需要 ${incompatiblePin.platform}（当前 ${hostPlatform}）。`
-            : ""
+      const incompatibleReason =
+        requirementIssue ||
+        (incompatiblePin
+          ? `此制品需要 ${incompatiblePin.platform}（当前 ${hostPlatform}）。`
+          : "")
+      const compatible = !incompatibleReason
       const displayName = firstText(primaryPin?.name, entry?.manifest?.name, id)
       const displayDescription = firstText(
         primaryPin?.description,

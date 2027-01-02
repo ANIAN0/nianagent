@@ -752,6 +752,7 @@ export function createProcessApplication(build, runtime, options) {
                 {
                   url: options.url,
                   pluginId: build.id,
+                  features: caps.features,
                   configuration: caps.configuration,
                   generation: caps.generation,
                   directory: caps.directory,

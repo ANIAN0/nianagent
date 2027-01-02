@@ -223,6 +223,7 @@ export async function loadPluginWeb(
             descriptor.capabilities?.web ?? [],
             combineSignal
           ),
+          features: descriptor.hostFeatures,
           isRemote: isRemoteWeb(),
           isDesktop: isTauri(),
           async readConfiguration(signal) {

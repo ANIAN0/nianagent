@@ -33,6 +33,7 @@ import {
 
 import {
   assertPluginPair,
+  hostCompatibilityIssue,
   pluginContributionRecords,
   unsupportedPluginSchema,
   validatePluginManifest,
@@ -63,31 +64,9 @@ export async function currentHostVersion() {
   return cachedHostVersion
 }
 
-function parseSemver(version) {
-  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version || "").trim())
-  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null
-}
-
-export function satisfiesMinVersion(actual, minimum) {
-  if (minimum === undefined) return true
-  if (typeof minimum !== "string" || !/^\d+\.\d+\.\d+$/.test(minimum))
-    return false
-  const current = parseSemver(actual)
-  const required = parseSemver(minimum)
-  if (!current || !required) return false
-  for (let i = 0; i < 3; i++) {
-    if (current[i] !== required[i]) return current[i] > required[i]
-  }
-  return true
-}
-
-export async function checkMinimumHost(moon) {
-  if (moon.minHostVersion === undefined) return
-  const version = await currentHostVersion()
-  check(
-    satisfiesMinVersion(version, moon.minHostVersion),
-    `插件要求 Moon ${moon.minHostVersion} 及以上版本（当前 ${version}）。`
-  )
+export async function checkHostRequirements(moon) {
+  const issue = hostCompatibilityIssue(moon, await currentHostVersion())
+  check(!issue, issue)
 }
 
 export const buildIdentifier = /^[a-zA-Z0-9_-]{1,100}$/
@@ -95,7 +74,6 @@ export const readyFile = ".moon-ready.json"
 export const diagnosticFile = ".moon-build-error.json"
 const repositoryFile = "moon.plugins.json"
 const entryKinds = new Set(["web", "app", "pi", "cli", "services"])
-const supportedWebSdkMinor = 4
 const missingDevelopmentBuild = "plugin_development_build_missing"
 
 async function json(path, optional = false) {
@@ -264,6 +242,10 @@ export async function readDevelopmentBuild(record, restore = false) {
     webRoot: web.webRoot,
     manifest: {
       ...app.manifest,
+      webRequirements: {
+        requires: web.manifest.requires,
+        optional: web.manifest.optional,
+      },
       webEntry: web.manifest.webEntry,
       webStyle: web.manifest.webStyle,
       ui: web.manifest.ui,
@@ -293,35 +275,6 @@ export function mergePluginContributions(backend, frontend) {
   return [...records.values()]
 }
 
-function supportsApi(range) {
-  if (range === undefined || range === "*") return true
-  if (typeof range !== "string" || !range.trim()) return false
-  return range.split("||").some((branch) =>
-    branch
-      .trim()
-      .split(/\s+/)
-      .every((condition) => {
-        const match = /^(>=|<=|>|<|=|\^|~)?(\d+)(?:\.0(?:\.0)?)?$/.exec(
-          condition
-        )
-        if (!match) return false
-        const version = Number(match[2])
-        switch (match[1]) {
-          case ">=":
-            return 1 >= version
-          case "<=":
-            return 1 <= version
-          case ">":
-            return 1 > version
-          case "<":
-            return 1 < version
-          default:
-            return version === 1
-        }
-      })
-  )
-}
-
 async function packageMetadata(directory, allowIncompatible = false) {
   const metadata = await json(join(directory, "package.json"))
   return validatePackageMetadata(directory, metadata, allowIncompatible)
@@ -335,15 +288,7 @@ async function validatePackageMetadata(directory, metadata, allowIncompatible) {
   )
   if (allowIncompatible && moon.schemaVersion !== 2) return { metadata, moon }
   validatePluginManifest(moon, metadata)
-  check(moon.apiVersion === 1, "插件入口须声明 Moon API 1。")
-  check(supportsApi(moon.hostRange), "插件声明的宿主 API 范围不兼容。")
-  if (moon.webSdkMinor !== undefined)
-    check(
-      Number.isSafeInteger(moon.webSdkMinor) &&
-        moon.webSdkMinor >= 0 &&
-        moon.webSdkMinor <= supportedWebSdkMinor,
-      "插件需要更新版本的 Moon Web SDK。"
-    )
+  await checkHostRequirements(moon)
   check(
     typeof metadata.version === "string" && metadata.version.length <= 100,
     "插件缺少有效发布版本。"
@@ -580,7 +525,6 @@ export async function readPluginBuild(
 ) {
   const root = await realpath(directory)
   const { metadata, moon } = await packageMetadata(root, true)
-  if (moon.schemaVersion === 2) await checkMinimumHost(moon)
   if (moon.schemaVersion !== 2) {
     const marker =
       pinned ?? (await json(join(root, readyFile), true).catch(() => undefined))

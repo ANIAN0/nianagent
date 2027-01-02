@@ -14,6 +14,7 @@
 /* The app and plugin views supply utilities for the shared stylesheet. */
 @source "../backend/plugins";
 @source "../index.html";
+@source "../packages/plugin-sdk/management.tsx";
 @font-face {
   font-family: "Source Han Sans SC";
   src: url("/fonts/source-han-sans/SourceHanSansSC-VF.woff2") format("woff2");

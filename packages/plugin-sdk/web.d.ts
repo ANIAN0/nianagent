@@ -1,4 +1,4 @@
-export type { PluginOpenResult } from "./page-open.mjs"
+export type { NavigationTarget, PluginOpenResult } from "./page-open.mjs"
 import type * as React from "react"
 import type {
   ConversationChatTool,
@@ -23,6 +23,8 @@ export interface PluginWebSDK {
   React: typeof React
   portalContainer: HTMLElement
   ui: Record<
+    | "Spinner"
+    | "SettingsConfirmDialog"
     | "ActionGroup"
     | "ConfigurationForm"
     | "OperationFeedback"
@@ -111,6 +113,7 @@ export interface PluginWebSDK {
     signal?: AbortSignal
   ): Promise<T>
   host: {
+    features: readonly string[]
     isRemote: boolean
     isDesktop: boolean
     readConfiguration(

@@ -344,6 +344,7 @@ export interface PluginWorkbench {
 }
 
 export interface PluginHostContext<TConfig = Record<string, unknown>> {
+  features: readonly string[]
   directory: string
   configuration: TConfig
   generation: number

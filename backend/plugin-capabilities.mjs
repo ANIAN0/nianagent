@@ -1,3 +1,4 @@
+import { negotiatedFeatures } from "./plugin-contract.mjs"
 import { bounded, createPluginScope, settle } from "./plugin-scope.mjs"
 import { createPluginProcesses } from "./plugin-processes.mjs"
 import { createPluginTasks } from "./plugin-tasks.mjs"
@@ -52,6 +53,7 @@ export function createPluginRuntime(entry, common, privileged) {
   const { directory, configuration, generation, emit } = common
   const storage = createPluginStorage(directory)
   const capabilities = {
+    features: negotiatedFeatures(entry.manifest),
     directory,
     configuration,
     generation,

@@ -1,3 +1,5 @@
+import { Spinner } from "@/components/ui/spinner"
+import { SettingsConfirmDialog } from "@/components/operations/settings-confirmation"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { OperationFeedback } from "@/components/feedback/operation-feedback"
 import {
@@ -107,6 +109,8 @@ function MarkdownEditor(props: ComponentProps<typeof MarkdownEditorContent>) {
 }
 
 export const pluginWebUi = {
+  Spinner,
+  SettingsConfirmDialog,
   ActionGroup,
   ConfigurationForm,
   OperationFeedback,

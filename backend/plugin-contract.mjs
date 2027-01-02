@@ -23,9 +23,71 @@ const uniqueList = (items, validate, label) => {
   check(keys.length === new Set(keys).size, `插件清单 ${label} 存在重复。`)
 }
 
+// Protocol versions describe available interfaces, never runtime grants.
+const hostFeatures = Object.freeze({
+  "pages.local": "1.0.0",
+  "pages.workbench": "1.0.0",
+  "process.supervise": "1.0.0",
+  "ui.management": "1.0.0",
+  "intents.dispatch": "1.0.0",
+  "resources.resolve": "1.0.0",
+  "observe.subscribe": "1.0.0",
+})
+
+function supports([name, range]) {
+  return (
+    Object.hasOwn(hostFeatures, name) &&
+    semver.satisfies(hostFeatures[name], range)
+  )
+}
+
+export function negotiatedFeatures(moon) {
+  return Object.entries({ ...moon?.optional?.host, ...moon?.requires?.host })
+    .filter(supports)
+    .map(([name]) => name)
+}
+
+export function hostCompatibilityIssue(moon, version) {
+  if (moon.schemaVersion !== 2) return upgradeMessage
+  if (
+    (moon.apiVersion !== undefined && moon.apiVersion !== 1) ||
+    (moon.hostRange !== undefined && !semver.satisfies("1.0.0", moon.hostRange))
+  )
+    return "插件声明的宿主 API 范围不兼容。"
+  const minimum = moon.minHostVersion
+  if (
+    minimum !== undefined &&
+    (!semver.valid(minimum) || semver.lt(version, minimum))
+  )
+    return `需要 Moon ${minimum} 及以上版本（当前 ${version}）`
+  if (
+    moon.compatibility?.webSdk &&
+    !semver.satisfies("2.0.0", moon.compatibility.webSdk)
+  )
+    return "插件需要兼容的 Moon Web SDK。"
+  const minor = moon.webSdkMinor
+  if (
+    minor !== undefined &&
+    (!Number.isSafeInteger(minor) || minor < 0 || minor > 4)
+  )
+    return "插件需要更新版本的 Moon Web SDK。"
+  for (const group of [moon.requires, moon.optional]) {
+    if (group === undefined) continue
+    if (!record(group.host)) return "宿主能力声明需要 host 版本表。"
+    for (const [name, range] of Object.entries(group.host)) {
+      if (!text(range) || !semver.validRange(range))
+        return `宿主能力 ${name} 版本范围无效。`
+      if (group === moon.requires && !supports([name, range]))
+        return `缺少宿主能力 ${name} ${range}。`
+    }
+  }
+  return ""
+}
+
 export function validatePluginManifest(moon, metadata) {
   if (moon?.schemaVersion !== 2)
     throw operationError(unsupportedPluginSchema, upgradeMessage, "settings")
+  check(moon.apiVersion === 1, "插件入口须声明 Moon API 1。")
   check(moon.appStartup === undefined, "请使用 appPolicy 声明启动策略。")
   check(moon.legacyPi === undefined, "插件入口已失效，请改用 pi。")
   check(
@@ -143,11 +205,7 @@ export function validatePluginManifest(moon, metadata) {
             semver.validRange(compatibility.backend)))),
     "插件清单 compatibility 无效。"
   )
-  if (moon.web)
-    check(
-      compatibility && semver.satisfies("2.0.0", compatibility.webSdk),
-      "插件需要兼容的 Moon Web SDK。"
-    )
+  if (moon.web) check(compatibility, "插件需要兼容的 Moon Web SDK。")
   if (moon.frontendOnly)
     check(compatibility?.backend, "独立前端必须声明所需后台版本范围。")
 }
@@ -524,6 +582,7 @@ export const pluginSchemas = {
       webPluginId: id,
       cliCommands: a(id),
       staticService: { type: "boolean" },
+      hostFeatures: a(s("当前前端协商成功的宿主能力")),
       webApiVersion: { type: "integer", enum: [1] },
       effects: a(s("作者声明的文件、网络、浏览器或进程影响")),
       registrations: o({
@@ -546,6 +605,7 @@ export const pluginSchemas = {
       "revision",
       "generation",
       "state",
+      "hostFeatures",
       "businessState",
       "error",
       "configuration",

@@ -61,6 +61,10 @@ Windows 上可对正在运行的 Moon 执行 `./scripts/measure-memory.ps1 -Root
 
 `AGENTS.md` 维护本地协作规则，保持 Git 忽略；内部过程材料放在 `.dev/`。
 
+插件 SDK 单独按包版本交付，运行 `pnpm sdk:pack` 生成归档，无需构建桌面程序。管理组件通过 `@moon/plugin-sdk/management` 的 `createManagementUi(sdk.ui)` 组装，插件样式入口用 `@source` 包含该包的 management.tsx。组合组件随插件发布，复用宿主 React 和基础控件。
+
+清单的 `requires.host` 和 `optional.host` 分别声明必需和可选接口的 semver 范围。市场和宿主使用同一版本表。前端读取 `sdk.host.features`，后台读取 `host.features`，只返回本入口声明且可用的接口名称。实际访问仍按 capabilities 分配，进程是否就绪由调用方查询。
+
 插件前端公开类型位于 `packages/plugin-sdk/web.d.ts`。官方插件包位于插件仓库的 `plugins/` 与 `packages/plugin-apps/`。
 
 从设置中的“对外 MCP 共享”启用网关、设置固定端口、选择共享工具并复制 Codex/DSH 配置。可为每个 Agent 分配独立凭据，按需显示、轮换或撤销。会话绑定凭据身份。工作台 publish_version/open_version 返回不含访问凭据的固定版本深链（`#v2?draft=&version=&compare=`），聊天交付卡片和插件详情可直接打开页面。本机浏览器访问工作台无需登录。工作台校验 Host 和请求来源，写入笔记、Skill 等业务数据需同源请求或有效的本机服务凭据。调用 Moon 宿主能力需单独通过 RPC 鉴权。

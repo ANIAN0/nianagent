@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from "node:path"
 import { stripVTControlCharacters } from "node:util"
 import { replaceJson } from "./atomic-file.mjs"
 import {
-  checkMinimumHost,
+  checkHostRequirements,
   developmentPackages,
   inside,
   readDevelopmentBuild,
@@ -208,7 +208,7 @@ export async function prepareDevelopment(
       const { moon, scripts } = manifest
       check(moon.id === record.id, "开发包身份已变化，请重新关联。")
       check(moon.schemaVersion === 2, "插件版本不兼容，请更新开发源码。")
-      await checkMinimumHost(moon)
+      await checkHostRequirements(moon)
       if (
         moon.frontendOnly &&
         !moon.web &&
