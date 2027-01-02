@@ -33,18 +33,23 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version: "24.16.0"
-          package-manager-cache: false
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
         with:
           version: "11.24.0"
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "24.16.0"
+          cache: "pnpm"
       - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d
         with:
           toolchain: "1.99.0"
           targets: x86_64-pc-windows-msvc
           components: rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            src-tauri -> target
+            scripts/release-verifier -> target
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
       - name: Check product version and tag
@@ -60,7 +65,6 @@ jobs:
           pnpm format:check
           cargo fmt --manifest-path src-tauri/Cargo.toml --check
           cargo fmt --manifest-path scripts/release-verifier/Cargo.toml --check
-          cargo check --locked --manifest-path src-tauri/Cargo.toml
       - name: Prepare release public key
         run: pnpm release:prepare
       - name: Prepare unpublished draft
@@ -79,7 +83,7 @@ jobs:
           releaseDraft: true
           prerelease: false
           tauriScript: pnpm exec tauri
-          args: --config src-tauri/tauri.production.conf.json --config .dev/release/updater-config.json --target x86_64-pc-windows-msvc --bundles nsis
+          args: --config src-tauri/tauri.production.conf.json --config .dev/release/updater-config.json --target x86_64-pc-windows-msvc --bundles nsis -- --locked
           uploadUpdaterJson: true
           uploadUpdaterSignatures: true
           updaterJsonPreferNsis: true
@@ -118,6 +122,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d
         with:
           toolchain: "1.99.0"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: scripts/release-verifier -> target
       - name: Validate original signed tag build and existing draft
         id: resume
         env:
