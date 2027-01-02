@@ -472,11 +472,6 @@ async function validatePackageMetadata(directory, metadata, allowIncompatible) {
               !sharedTools.has(name),
             "共享工具名须唯一且符合小写字母开头的 1–48 位小写字母、数字或下划线格式，请设置 sharedName。"
           )
-          check(
-            tool.disabledWhenReadOnly === undefined ||
-              (tool.disabledWhenReadOnly === true && tool.effect === "write"),
-            "只读模式限制仅适用于写工具。"
-          )
           if (tool.summaryCommands !== undefined) {
             check(
               Array.isArray(tool.summaryCommands) &&

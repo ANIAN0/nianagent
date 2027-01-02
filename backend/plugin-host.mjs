@@ -88,6 +88,29 @@ import {
 
 const executedSources = new Set()
 
+// Adapt saved configurations only. Older manifests may still declare this
+// field, and unrelated unknown keys must still fail normal schema validation.
+function savedPluginConfiguration(schema, text) {
+  if (
+    schema?.type !== "object" ||
+    schema.additionalProperties !== false ||
+    !schema.properties ||
+    Object.hasOwn(schema.properties, "readOnly") ||
+    typeof text !== "string" ||
+    !text.includes('"readOnly"')
+  )
+    return text
+  try {
+    const value = JSON.parse(text)
+    if (typeof value?.readOnly !== "boolean") return text
+    delete value.readOnly
+    return JSON.stringify(value)
+  } catch {
+    // A damaged configuration must remain visible and possible to disable.
+    return text
+  }
+}
+
 /** Generic app/Pi/web assembly. Tool definitions belong to native Pi modules. */
 export class PluginHost {
   constructor(directory, ports) {
@@ -1664,10 +1687,11 @@ export class PluginHost {
         : entry.configuration
     if (build && entry.enabled) {
       const { validatePluginValue } = await import("./plugin-helpers.mjs")
-      if (build.manifest.configurationSchema)
+      const schema = build.manifest.configurationSchema
+      if (schema)
         validatePluginValue(
-          build.manifest.configurationSchema,
-          JSON.parse(nextConfiguration)
+          schema,
+          JSON.parse(savedPluginConfiguration(schema, nextConfiguration))
         )
     }
     const purelyWeb = restore
@@ -2931,7 +2955,12 @@ export class PluginHost {
           let ownsOverlay = false
           const common = {
             directory,
-            configuration: JSON.parse(configuration),
+            configuration: JSON.parse(
+              savedPluginConfiguration(
+                entry.manifest.configurationSchema,
+                configuration
+              )
+            ),
             generation,
             dispatch: (operation, input, signal) =>
               this.dispatchFromPlugin(operation, input, signal),
@@ -3605,7 +3634,10 @@ export class PluginHost {
       businessState: entry.application?.status?.() || "",
       error: entry.error,
       integrityChanged: entry.integrityChanged === true,
-      configuration: entry.configuration,
+      configuration: savedPluginConfiguration(
+        entry.manifest?.configurationSchema,
+        entry.configuration
+      ),
       configurationSchema: JSON.stringify(
         entry.manifest?.configurationSchema || {
           type: "object",
@@ -4054,10 +4086,10 @@ export class PluginHost {
     // configuration. New configuration and every enable still validate fully.
     if (enabled || configuration !== entry.configuration) {
       const { validatePluginValue } = await import("./plugin-helpers.mjs")
-      validatePluginValue(
-        entry.manifest.configurationSchema,
-        JSON.parse(configuration)
-      )
+      const schema = entry.manifest.configurationSchema
+      if (configuration === entry.configuration)
+        configuration = savedPluginConfiguration(schema, configuration)
+      validatePluginValue(schema, JSON.parse(configuration))
     }
     const module = entry.manifest?.workbenchModule
     const release = entry.backendBuild?.standalone
@@ -4848,11 +4880,6 @@ export class PluginHost {
               ) {
                 const { validatePluginValue } =
                   await import("./plugin-helpers.mjs")
-                check(
-                  !tool.disabledWhenReadOnly ||
-                    !JSON.parse(entry.configuration)?.readOnly,
-                  "插件当前处于只读模式，已拒绝写入。"
-                )
                 validatePluginValue(definition.input, input)
                 lastToolContext = { ...(await toolContext()), ...identity }
                 const result = await definition.execute(
@@ -4876,7 +4903,12 @@ export class PluginHost {
           }
           await module?.default(native, {
             application: entry.application,
-            configuration: JSON.parse(entry.configuration),
+            configuration: JSON.parse(
+              savedPluginConfiguration(
+                entry.manifest?.configurationSchema,
+                entry.configuration
+              )
+            ),
             cwd,
             context: toolContext,
             lastToolContext: () => lastToolContext,

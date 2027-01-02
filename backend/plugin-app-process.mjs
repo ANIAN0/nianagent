@@ -897,7 +897,6 @@ export function createProcessApplication(build, runtime, options) {
       .map((tool) => ({
         name: tool.sharedName || tool.name,
         commands: tool.commands ?? [],
-        disabledWhenReadOnly: tool.disabledWhenReadOnly === true,
         ...(tool.summaryCommands && {
           summarize({ phase, input, result }) {
             if (phase === "result")

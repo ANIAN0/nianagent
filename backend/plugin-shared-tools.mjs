@@ -160,9 +160,7 @@ export function createSharedToolGateway({
             generation: entry.generation,
             description: tool.description,
             commands: tool.commands ?? [],
-            available:
-              !tool.disabledWhenReadOnly ||
-              !JSON.parse(entry.configuration)?.readOnly,
+            available: true,
             inputSchema: tool.inputSchema,
             annotations: tool.annotations || {},
             ...(meta.capabilities.length

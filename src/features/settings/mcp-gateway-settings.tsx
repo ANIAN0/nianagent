@@ -1393,7 +1393,7 @@ export function Page({
                                 </button>
                                 <span className="text-xs text-muted-foreground">
                                   {!tool.available
-                                    ? "只读模式暂停"
+                                    ? "暂不可用"
                                     : tool.annotations.readOnlyHint
                                       ? "只读"
                                       : tool.annotations.destructiveHint
@@ -1576,11 +1576,6 @@ export function Page({
                   <p className="rounded-lg border bg-muted/30 p-3 text-xs leading-5 wrap-anywhere text-foreground">
                     {inspectTool.description || "未提供描述"}
                   </p>
-                  {!inspectTool.available && (
-                    <p className="text-xs">
-                      插件处于只读模式，写入工具暂停共享。退出只读模式后会恢复保留的授权。
-                    </p>
-                  )}
                   {inspectTool.commands.length > 0 && (
                     <div className="mt-2 min-w-0 space-y-2 text-xs">
                       <p className="text-muted-foreground">
