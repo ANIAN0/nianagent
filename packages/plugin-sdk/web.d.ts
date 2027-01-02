@@ -1,3 +1,4 @@
+export type { PluginOpenResult } from "./page-open.mjs"
 import type * as React from "react"
 import type {
   ConversationChatTool,

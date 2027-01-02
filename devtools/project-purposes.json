@@ -183,6 +183,8 @@
   "packages/plugin-sdk/observe.d.mts": "声明插件订阅主题、事件与观察接口类型。",
   "packages/plugin-sdk/observe.mjs": "解析订阅主题、规范化事件并匹配观察提供者。",
   "packages/plugin-sdk/package.json": "声明独立插件 SDK 的公开导出及构建依赖。",
+  "packages/plugin-sdk/page-open.d.mts": "声明本机页面打开结果及公共契约。",
+  "packages/plugin-sdk/page-open.mjs": "提供本机页面打开结果的输出模式与解析器。",
   "packages/plugin-sdk/project-config.d.mts": "声明项目用途及全局指令、技能和 MCP 继承配置类型。",
   "packages/plugin-sdk/project-config.mjs": "统一项目配置的默认值、校验与继承策略。",
   "packages/plugin-sdk/project-registry.d.mts": "声明跨仓共享项目登记只读与读写接口的类型契约。",

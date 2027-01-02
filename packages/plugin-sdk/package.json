@@ -1,8 +1,10 @@
 {
   "name": "@moon/plugin-sdk",
-  "version": "1.4.3",
+  "version": "1.5.0",
   "files": [
     "web.d.ts",
+    "page-open.mjs",
+    "page-open.d.mts",
     "vite.mjs",
     "vite.d.mts",
     "host-types.d.ts",
@@ -22,6 +24,10 @@
   "exports": {
     ".": {
       "types": "./web.d.ts"
+    },
+    "./page-open": {
+      "types": "./page-open.d.mts",
+      "default": "./page-open.mjs"
     },
     "./vite": {
       "types": "./vite.d.mts",

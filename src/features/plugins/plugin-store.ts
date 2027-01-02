@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react"
+import { parsePluginOpenResult, type PluginOpenResult } from "@moon/plugin-sdk/page-open"
 import { isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { notifyToast } from "@/components/ui/notification-toast"
@@ -775,30 +776,6 @@ export function pluginLaunchTarget(plugin: PluginDescriptor) {
   if (page) return page
   if (!isRemoteWeb() && plugin.cliCommands?.includes("open-application"))
     return { host: "native" as const, id: "open-application" }
-}
-
-export type PluginOpenResult =
-  | { kind: "url"; url: string }
-  | { kind: "settings"; message?: string }
-
-function parsePluginOpenResult(value: unknown): PluginOpenResult {
-  if (!value || typeof value !== "object")
-    throw new Error("插件未返回有效的打开结果。")
-  const record = value as Record<string, unknown>
-  if (record.kind === "url") {
-    if (typeof record.url !== "string" || !record.url)
-      throw new Error("插件未返回可打开的本机页面地址。")
-    return { kind: "url", url: record.url }
-  }
-  if (record.kind === "settings") {
-    return {
-      kind: "settings",
-      ...(typeof record.message === "string" && record.message.trim()
-        ? { message: record.message.trim() }
-        : {}),
-    }
-  }
-  throw new Error("插件返回了不支持的打开结果类型。")
 }
 
 export async function openPluginSettings(
